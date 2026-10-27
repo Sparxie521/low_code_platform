@@ -26,7 +26,7 @@
 在一台干净机器上：
 
 ```bash
-git clone <仓库地址> && cd lowcode-platform
+git clone https://github.com/Sparxie521/low_code_platform.git && cd low_code_platform
 pnpm install        # 应看到 prepare$ husky / Done
 pnpm verify         # lint → typecheck → test → build，四步全绿
 pnpm dev            # 5173 出页面，3000/api/health 返回 {"status":"ok"}

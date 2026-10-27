@@ -21,8 +21,8 @@ git --version
 ## 1. 拉代码
 
 ```bash
-git clone <仓库地址>
-cd lowcode-platform
+git clone https://github.com/Sparxie521/low_code_platform.git
+cd low_code_platform
 ```
 
 ## 2. 装依赖

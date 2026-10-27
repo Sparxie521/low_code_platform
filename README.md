@@ -54,13 +54,16 @@ lowcode-platform/
 
 各包当前都是**能编译、能测试的占位实现**：真正的逻辑按第 2–6 周的分工往里填，接口草案见各包 `src/index.ts` 的注释。
 
+> `flow-designer-prototype/` 是 C 在第 1 周交的画布原型（独立的 Vite spike，自带 `package.json`，不在 pnpm workspace 里）。
+> 它的结论已经够用，第 2 周把可复用的部分并进 `apps/web`，这个目录随后删除——不要在原型里继续加功能。
+
 ## 快速开始
 
 前置：Node ≥ 22、pnpm 11（`corepack enable` 或 `npm i -g pnpm@11`）、Git。
 
 ```bash
-git clone <仓库地址>
-cd lowcode-platform
+git clone https://github.com/Sparxie521/low_code_platform.git
+cd low_code_platform
 pnpm install          # 会顺带装好 husky 钩子
 pnpm dev              # 前端 5173 / 后端 3000
 ```
