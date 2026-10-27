@@ -1,0 +1,29 @@
+{
+  "name": "@lowcode/dsl-schema",
+  "version": "0.1.0",
+  "private": true,
+  "description": "表单与流程 DSL 的 TypeScript 类型、JSON Schema 与 Ajv 校验入口（第 2 周由 A 交付 v1）",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./src/*": "./src/*"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.5"
+  }
+}

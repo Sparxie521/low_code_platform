@@ -1,0 +1,49 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-family:
+    'PingFang SC',
+    'Microsoft YaHei',
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  background: #f5f7fa;
+  color: #1f1f1f;
+}
+
+.app-shell {
+  min-height: 100%;
+  background: #f5f7fa;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  padding-inline: 24px;
+  background: #ffffff;
+  border-bottom: 1px solid #e8e8e8;
+}
+
+.app-content {
+  padding: 24px;
+  max-width: 1200px;
+  width: 100%;
+  margin: 0 auto;
+}
+
+.app-footer {
+  text-align: center;
+  color: #8c8c8c;
+  background: transparent;
+  font-size: 12px;
+}
