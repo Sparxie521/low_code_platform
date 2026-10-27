@@ -1,0 +1,47 @@
+name: 任务
+description: 拆一个能在一次例会周期里做完的任务
+title: '[W?] '
+labels: ['任务']
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: 要做什么
+      description: 一句话说清结果，不要写过程
+      placeholder: 例：表单设计器支持把组件拖进容器
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 例会上怎么判断"做完了"
+      placeholder: |
+        - 能从左侧面板拖 3 个组件到画布
+        - 拖拽后 DSL 里 fields 顺序正确
+    validations:
+      required: true
+
+  - type: dropdown
+    id: owner
+    attributes:
+      label: 负责人
+      options: [A, B, C, D, E, 待定]
+    validations:
+      required: true
+
+  - type: dropdown
+    id: week
+    attributes:
+      label: 周次
+      options: [W1, W2, W3, W4, W5, W6, W7, W8]
+    validations:
+      required: true
+
+  - type: textarea
+    id: block
+    attributes:
+      label: 卡点 / 依赖
+      description: 依赖谁的产出、有没有不确定的地方
+      placeholder: 依赖 A 的 Schema v1 合入
