@@ -11,7 +11,7 @@
 
 | 会上要的            | 现在的状态                                                 | 在哪                                                              |
 | ------------------- | ---------------------------------------------------------- | ----------------------------------------------------------------- |
-| monorepo 目录       | 完成，8 个 workspace 包                                    | `apps/web`、`apps/api`、`packages/*`                              |
+| monorepo 目录       | 完成，7 个 workspace 包（2 个应用 + 5 个包）               | `apps/web`、`apps/api`、`packages/*`                              |
 | ESLint              | 完成，全仓库一份扁平配置                                   | `eslint.config.mjs`                                               |
 | Prettier            | 完成，配 EditorConfig 与忽略清单                           | `.prettierrc.json`、`.editorconfig`                               |
 | Husky               | 完成，提交时 lint + 格式化 + 校验提交信息                  | `.husky/pre-commit`、`.husky/commit-msg`、`commitlint.config.mjs` |
