@@ -39,3 +39,21 @@ model FlowDefinition {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+model FlowInstance {
+  id           Int      @id @default(autoincrement())
+  flowDefId    Int
+  formData     Json     // 填写的表单数据
+  status       String   @default("RUNNING") // CREATED, RUNNING, COMPLETED, REJECTED
+  currentNode  String?  // 当前停留在哪个节点（如 t1, gw1）
+  createdAt    DateTime @default(now())
+}
+
+model Task {
+  id           Int      @id @default(autoincrement())
+  instanceId   Int
+  nodeId       String
+  assignee     String   // 审批人
+  status       String   @default("PENDING") // PENDING, APPROVED, REJECTED
+  createdAt    DateTime @default(now())
+}
