@@ -100,7 +100,7 @@ pnpm --filter @lowcode/api dev
 - 提交信息：`<type>(<scope>): <中文简述>`，例：`feat(renderer): 支持 visibleWhen 联动`
 - 一次提交只做一件事；不要提交 `dist/`、`node_modules/`
 
-完整规则见 [CONTRIBUTING.md](CONTRIBUTING.md)，新人上手见 [docs/onboarding.md](docs/onboarding.md)。
+完整规则见 [CONTRIBUTING.md](docs/CONTRIBUTING.md)，新人上手见 [docs/onboarding.md](docs/onboarding.md)。
 
 ## 分工
 
@@ -128,7 +128,7 @@ pnpm --filter @lowcode/api dev
 ## 文档索引
 
 - [组员上手指南](docs/onboarding.md)
-- [协作约定](CONTRIBUTING.md)
+- [协作约定](docs/CONTRIBUTING.md)
 - [看板与里程碑配置](docs/kanban-setup.md)
 - [竞品对比与我们的取舍](docs/competitor-analysis.md)
 - [第 1 周交付说明](docs/week1-report.md)

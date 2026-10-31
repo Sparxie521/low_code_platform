@@ -57,7 +57,7 @@ pnpm verify          # lint + typecheck + test + build
 1. 打开 GitHub Projects 看板，找自己名下的卡
 2. 卡拖到「进行中」
 3. 从 `dev` 切分支：`git switch -c feat/<scope>-<简述>`
-4. 写完提交（提交信息规范见 [CONTRIBUTING.md](../CONTRIBUTING.md)）
+4. 写完提交（提交信息规范见 [CONTRIBUTING.md](CONTRIBUTING.md)）
 5. 提 PR，把卡拖到「评审中」
 
 ## 我该往哪个目录写代码

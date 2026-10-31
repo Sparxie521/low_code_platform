@@ -1,7 +1,7 @@
 /**
  * 提交信息规范：<type>(<scope>): <中文简述>
  * 例：feat(materials): 增加日期选择器物料
- * 详见 CONTRIBUTING.md
+ * 详见 docs/CONTRIBUTING.md
  */
 export default {
   extends: ['@commitlint/config-conventional'],

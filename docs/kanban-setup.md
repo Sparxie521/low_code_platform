@@ -75,7 +75,7 @@ pwsh ./scripts/setup-github.ps1 -ProjectNumber 1     # 顺便把 Issue 加进 1 
 - **公开仓库**：免费，Settings → Branches → 添加规则，保护 `main` 和 `dev`：禁止直接 push、要求 PR、要求至少 1 个 approve、要求 CI 通过。
 - **私有仓库**：GitHub Free 不支持分支保护规则，会出现"规则保存不了"或直接没入口。两个办法：
   1. 把仓库改成公开（课程项目一般无所谓）；
-  2. 用约定代替：写进 [CONTRIBUTING.md](../CONTRIBUTING.md)，`main` / `dev` 只接受 PR，例会时互相检查。
+  2. 用约定代替：写进 [CONTRIBUTING.md](CONTRIBUTING.md)，`main` / `dev` 只接受 PR，例会时互相检查。
 
 如果只能用私有仓库，至少把 **Require status checks** 里的 CI 用起来：PR 上 CI 红了就不合并，这个不需要 Pro。
 

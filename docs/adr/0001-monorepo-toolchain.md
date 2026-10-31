@@ -53,7 +53,7 @@
 
 ### 7. 版本钉死：Node 22 + pnpm 11
 
-`packageManager` 字段 + `.nvmrc` + `engines` 三处一致；CI 的 `pnpm/action-setup` 直接读 `packageManager`，不会出现"本地 11、CI 9"的惨案。
+`packageManager` 字段 + `engines` 两处一致（`.nvmrc` 已删，少一处要同步的版本号）；CI 的 `pnpm/action-setup` 直接读 `packageManager`，不会出现"本地 11、CI 9"的惨案。
 
 ### 8. 依赖安装脚本走白名单
 
