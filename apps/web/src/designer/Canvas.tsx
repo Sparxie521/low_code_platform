@@ -1,4 +1,4 @@
-import { Button, Card, Empty, Space, Tag, Typography } from 'antd';
+import { Button, Card, Checkbox, Empty, Space, Tag, Typography } from 'antd';
 
 import { FIELD_MATERIAL_MAP } from '../materials';
 import type { DesignerField } from '../model/dsl';
@@ -9,9 +9,17 @@ interface CanvasProps {
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
   onMove: (from: number, to: number) => void;
+  onToggleRequired: (id: string, required: boolean) => void;
 }
 
-export function Canvas({ fields, selectedId, onSelect, onRemove, onMove }: CanvasProps) {
+export function Canvas({
+  fields,
+  selectedId,
+  onSelect,
+  onRemove,
+  onMove,
+  onToggleRequired,
+}: CanvasProps) {
   return (
     <Card size="small" title={`画布（${fields.length} 个字段）`} className="panel">
       {fields.length === 0 ? (
@@ -32,6 +40,17 @@ export function Canvas({ fields, selectedId, onSelect, onRemove, onMove }: Canva
                   <Tag>{field.name}</Tag>
                 </div>
                 <Space size={4}>
+                  <Checkbox
+                    checked={field.required === true}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                    }}
+                    onChange={(event) => {
+                      onToggleRequired(field.id, event.target.checked);
+                    }}
+                  >
+                    必填
+                  </Checkbox>
                   <Button
                     size="small"
                     disabled={index === 0}

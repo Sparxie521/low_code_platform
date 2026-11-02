@@ -20,7 +20,14 @@ import type { FieldMaterial } from './materials/types';
 import { createField, toFormSchema } from './model/dsl';
 import { clearDraft, saveDraft } from './model/storage';
 import { FormRenderer } from './renderer/FormRenderer';
-import { addField, clearFields, moveField, removeField, select } from './store/designerSlice';
+import {
+  addField,
+  clearFields,
+  moveField,
+  removeField,
+  select,
+  updateField,
+} from './store/designerSlice';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 
 const { Header, Content, Footer } = Layout;
@@ -88,6 +95,9 @@ export function App() {
             }}
             onMove={(from, to) => {
               dispatch(moveField({ from, to }));
+            }}
+            onToggleRequired={(id, required) => {
+              dispatch(updateField({ id, patch: { required } }));
             }}
           />
         </Col>
