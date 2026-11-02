@@ -28,7 +28,8 @@ export default {
       'always',
       [
         'web',
-        'server',
+        'api',
+        'flow',
         'dsl',
         'expr',
         'materials',

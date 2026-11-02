@@ -24,6 +24,27 @@ git push -u origin feat/materials-date-picker
 
 周五要演示的东西，周四晚上前合进 `dev`；演示当天只做合并和修小问题，不写新功能。
 
+### 合并硬规则（2026-11 补，之前踩过坑）
+
+1. **PR 的目标分支写 `dev`**，不要开向 `main`。`main` 只在周五演示通过后由 `dev` 合入。
+2. **Checks 不全绿不点 Merge**。仓库是私有的，GitHub Free 没有分支保护，这条只能靠人守；点 Merge 前看一眼 PR 页面底部的检查结果。
+3. **用 Squash and merge**，一个 PR 在 `dev` 上只留一个提交。
+4. **`dev` 只向前快进到 `main`，不要反向**。周五演示通过后：
+
+   ```bash
+   git switch main && git pull
+   git merge --ff-only dev && git push
+   ```
+
+   万一又出现"有人直接合到 `main`"（之前发生过一次），**马上把 `dev` 追平**，别让两条线继续分叉：
+
+   ```bash
+   git switch dev && git pull
+   git merge --ff-only origin/main && git push
+   ```
+
+5. 分支合并后删掉远端分支，避免下次有人从旧分支接着写。
+
 ## 2. 提交信息
 
 格式：`<type>(<scope>): <中文简述>`，不超过 100 字。
@@ -42,7 +63,7 @@ git push -u origin feat/materials-date-picker
 | `chore`    | 杂项                   |
 | `revert`   | 回滚                   |
 
-`scope` 用目录名：`web` `server` `dsl` `expr` `materials` `renderer` `codegen` `repo` `ci` `docs` `deps`。
+`scope` 用目录名：`web` `api` `flow` `dsl` `expr` `materials` `renderer` `codegen` `repo` `ci` `docs` `deps`。
 
 ```text
 feat(renderer): 支持 visibleWhen 字段联动
