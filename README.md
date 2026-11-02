@@ -10,10 +10,10 @@
 
 第 1 周只搭骨架，目标是把「装依赖 → 起前端 → 起后端 → 提交 → CI 变绿」这条链路打通。
 
-- `pnpm dev` 同时起前端（<http://localhost:5173>）和后端（<http://localhost:3000>）
+- `pnpm dev` 同时起三个应用：前端 <http://localhost:5173>、后端 <http://localhost:3000>、流程设计器 <http://localhost:5174>
 - 前端 `/api/*` 通过 Vite 代理转给后端，开发时不用配跨域
 - `GET /api/health` 返回 `{ "status": "ok" }`
-- 7 个 workspace 包（2 个应用 + 5 个包）各就各位，B / C / D 可以直接在自己的目录里开工
+- 8 个 workspace 包（3 个应用 + 5 个包）各就各位，B / C / D 可以直接在自己的目录里开工
 - 提交前自动 lint + 格式化，提交信息不合规范会被拦下；PR 上 CI 跑 lint / 类型检查 / 单测 / 构建
 
 ![第 1 周工程骨架页](docs/assets/week1-web-shell.png)
@@ -38,8 +38,9 @@
 ```
 lowcode-platform/
 ├─ apps/
-│  ├─ web/                 前端：表单设计器 / 流程设计器 / 运行时页面（B、C、E）
-│  └─ server/              后端：DSL 校验与版本、流程引擎、代码生成、用户（D）
+│  ├─ web/                 前端：表单设计器 / 运行时页面（B、E）
+│  ├─ api/                 后端：DSL 校验与版本、流程引擎、代码生成、用户（D）
+│  └─ flow-designer/       流程设计器原型：画布、节点面板、连线、DSL 导出（C）
 ├─ packages/
 │  ├─ dsl-schema/          表单与流程 DSL 的类型 + JSON Schema + Ajv（A）
 │  ├─ expression/          条件表达式解析与求值（A）
@@ -54,8 +55,8 @@ lowcode-platform/
 
 各包当前都是**能编译、能测试的占位实现**：真正的逻辑按第 2–6 周的分工往里填，接口草案见各包 `src/index.ts` 的注释。
 
-> `flow-designer-prototype/` 是 C 在第 1 周交的画布原型（独立的 Vite spike，自带 `package.json`，不在 pnpm workspace 里）。
-> 它的结论已经够用，第 2 周把可复用的部分并进 `apps/web`，这个目录随后删除——不要在原型里继续加功能。
+> `apps/flow-designer` 是 C 在第 2 周交的画布原型，独立跑在 5174，和 `apps/web` 用同一套 React / Vite / Ant Design 版本。
+> 第 3 周把可复用的画布与 DSL 代码并进 `apps/web`，这个应用随后删除——不要在两处并行加功能。
 
 ## 快速开始
 
@@ -65,24 +66,25 @@ lowcode-platform/
 git clone https://github.com/Sparxie521/low_code_platform.git
 cd low_code_platform
 pnpm install          # 会顺带装好 husky 钩子
-pnpm dev              # 前端 5173 / 后端 3000
+pnpm dev              # web 5173 / api 3000 / flow-designer 5174
 ```
 
 浏览器打开 <http://localhost:5173>，页面能出来、控制台无报错，就说明环境没问题。
-后端自检：<http://localhost:3000/api/health>。
+后端自检：<http://localhost:3000/api/health>。流程设计器：<http://localhost:5174>。
 
 只想起其中一个：
 
 ```bash
 pnpm --filter @lowcode/web dev
 pnpm --filter @lowcode/api dev
+pnpm --filter @lowcode/flow-designer dev
 ```
 
 ## 常用命令
 
 | 命令                      | 作用                                            |
 | ------------------------- | ----------------------------------------------- |
-| `pnpm dev`                | 并行起前端 + 后端                               |
+| `pnpm dev`                | 并行起所有应用（web / api / flow-designer）     |
 | `pnpm build`              | 递归构建所有包（后端 `tsc`，前端 `vite build`） |
 | `pnpm lint`               | ESLint（零警告才算过）                          |
 | `pnpm lint:fix`           | ESLint 自动修复                                 |

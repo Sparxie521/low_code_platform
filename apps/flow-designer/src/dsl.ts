@@ -35,10 +35,7 @@ export interface FlowDSL {
 /** 画布节点的 data 结构 */
 export type FlowCanvasNode = Node<{ nodeType: FlowNodeType; label: string }>;
 
-export const NODE_TYPE_META: Record<
-  FlowNodeType,
-  { label: string; color: string; bg: string }
-> = {
+export const NODE_TYPE_META: Record<FlowNodeType, { label: string; color: string; bg: string }> = {
   start: { label: '开始', color: '#389e0d', bg: '#f6ffed' },
   end: { label: '结束', color: '#cf1322', bg: '#fff1f0' },
   userTask: { label: '审批', color: '#0958d9', bg: '#e6f4ff' },
