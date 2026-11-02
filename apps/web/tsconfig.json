@@ -7,7 +7,9 @@
     "types": ["vite/client", "node"],
     "baseUrl": ".",
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@lowcode/materials": ["../../packages/materials/src"],
+      "@lowcode/dsl-schema": ["../../packages/dsl-schema/src"]
     }
   },
   "include": ["src", "vite.config.ts"]

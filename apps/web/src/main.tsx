@@ -6,7 +6,11 @@ import 'antd/dist/reset.css';
 import './styles.css';
 
 import { App } from './App';
+import { registerFieldMaterials } from './materials';
 import { store } from './store';
+
+// 物料注册进注册中心，渲染器 / 代码生成器以后都从这里查
+registerFieldMaterials();
 
 const container = document.getElementById('root');
 if (!container) {
