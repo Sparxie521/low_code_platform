@@ -1,21 +1,23 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
+import type { DesignerField } from '../model/dsl';
+
 /**
- * 设计器状态（第 1 周占位）
+ * 设计器状态。
  *
- * 第 2 周 B 接手：fieldIds 换成符合 DSL 的字段对象数组，
- * 并补上"拖拽中""容器嵌套""撤销重做"等状态。
+ * 第 2 周：把 fieldIds 换成真正的字段对象（符合 DSL 的字段 + 本地 id）。
+ * 第 3 周 B 接手：加"拖拽中""容器嵌套""撤销重做"。
  */
 export interface DesignerState {
+  /** 画布上的字段，顺序 = 渲染顺序 */
+  fields: DesignerField[];
   /** 画布上当前选中的字段 id */
   selectedId: string | null;
-  /** 画布上的字段顺序（先只存 id） */
-  fieldIds: string[];
 }
 
 const initialState: DesignerState = {
+  fields: [],
   selectedId: null,
-  fieldIds: [],
 };
 
 const designerSlice = createSlice({
@@ -25,12 +27,12 @@ const designerSlice = createSlice({
     select(state, action: PayloadAction<string | null>) {
       state.selectedId = action.payload;
     },
-    addField(state, action: PayloadAction<string>) {
-      state.fieldIds.push(action.payload);
-      state.selectedId = action.payload;
+    addField(state, action: PayloadAction<DesignerField>) {
+      state.fields.push(action.payload);
+      state.selectedId = action.payload.id;
     },
     removeField(state, action: PayloadAction<string>) {
-      state.fieldIds = state.fieldIds.filter((id) => id !== action.payload);
+      state.fields = state.fields.filter((field) => field.id !== action.payload);
       if (state.selectedId === action.payload) {
         state.selectedId = null;
       }
@@ -38,18 +40,30 @@ const designerSlice = createSlice({
     moveField(state, action: PayloadAction<{ from: number; to: number }>) {
       const { from, to } = action.payload;
       if (from === to || from < 0 || to < 0) return;
-      if (from >= state.fieldIds.length || to >= state.fieldIds.length) return;
-      const [moved] = state.fieldIds.splice(from, 1);
+      if (from >= state.fields.length || to >= state.fields.length) return;
+      const [moved] = state.fields.splice(from, 1);
       if (moved === undefined) return;
-      state.fieldIds.splice(to, 0, moved);
+      state.fields.splice(to, 0, moved);
+    },
+    updateField(state, action: PayloadAction<{ id: string; patch: Partial<DesignerField> }>) {
+      const target = state.fields.find((field) => field.id === action.payload.id);
+      if (target) {
+        Object.assign(target, action.payload.patch);
+      }
+    },
+    /** 从本地草稿恢复整张画布 */
+    replaceFields(state, action: PayloadAction<DesignerField[]>) {
+      state.fields = action.payload;
+      state.selectedId = null;
     },
     clearFields(state) {
-      state.fieldIds = [];
+      state.fields = [];
       state.selectedId = null;
     },
   },
 });
 
-export const { select, addField, removeField, moveField, clearFields } = designerSlice.actions;
+export const { select, addField, removeField, moveField, updateField, replaceFields, clearFields } =
+  designerSlice.actions;
 
 export const designerReducer = designerSlice.reducer;

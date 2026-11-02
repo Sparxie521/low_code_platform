@@ -1,68 +1,134 @@
-import { Alert, Button, Card, Col, Divider, Layout, Row, Space, Tag, Typography } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Card,
+  Col,
+  Empty,
+  Layout,
+  Row,
+  Space,
+  Tabs,
+  Tag,
+  Typography,
+  message,
+} from 'antd';
 
-import { addField, clearFields, removeField } from './store/designerSlice';
+import { Canvas } from './designer/Canvas';
+import { Palette } from './designer/Palette';
+import type { FieldMaterial } from './materials/types';
+import { createField, toFormSchema } from './model/dsl';
+import { clearDraft, saveDraft } from './model/storage';
+import { FormRenderer } from './renderer/FormRenderer';
+import { addField, clearFields, moveField, removeField, select } from './store/designerSlice';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 
 const { Header, Content, Footer } = Layout;
 const { Title, Paragraph, Text } = Typography;
 
-interface ModuleStatus {
-  name: string;
-  owner: string;
-  status: string;
-  color: string;
-  note: string;
-}
-
-const moduleStatus: ModuleStatus[] = [
-  {
-    name: '仓库与工程化',
-    owner: 'E',
-    status: '第 1 周已完成',
-    color: 'green',
-    note: 'pnpm monorepo、ESLint / Prettier / Husky、GitHub Actions',
-  },
-  {
-    name: '表单 DSL / 流程 DSL',
-    owner: 'A',
-    status: '第 2 周交付',
-    color: 'blue',
-    note: '当前是草案类型，在 packages/dsl-schema',
-  },
-  {
-    name: '表单设计器',
-    owner: 'B',
-    status: '第 2–3 周',
-    color: 'default',
-    note: 'React-DnD 画布，替换本页的占位画布',
-  },
-  {
-    name: '流程设计器',
-    owner: 'C',
-    status: '第 2–3 周',
-    color: 'default',
-    note: 'React Flow 画布，节点 + 连线 + 条件',
-  },
-  {
-    name: '后端服务',
-    owner: 'D',
-    status: '第 2 周',
-    color: 'default',
-    note: 'NestJS + Prisma + MySQL，DSL 校验与版本',
-  },
-  {
-    name: '运行时 / 测试',
-    owner: 'E',
-    status: '第 3 周起',
-    color: 'default',
-    note: '渲染器、待办审批页、Playwright 端到端',
-  },
-];
-
 export function App() {
   const dispatch = useAppDispatch();
-  const fieldIds = useAppSelector((state) => state.designer.fieldIds);
+  const fields = useAppSelector((state) => state.designer.fields);
   const selectedId = useAppSelector((state) => state.designer.selectedId);
+  const schema = useMemo(() => toFormSchema(fields), [fields]);
+  const [submitted, setSubmitted] = useState<string | null>(null);
+
+  // 每次改动自动存草稿：刷新页面表单还在（第 3 周换成后端接口）
+  useEffect(() => {
+    saveDraft(schema);
+  }, [schema]);
+
+  const handleAdd = (material: FieldMaterial) => {
+    dispatch(addField(createField(material, fields)));
+  };
+
+  const handleClear = () => {
+    dispatch(clearFields());
+    clearDraft();
+    setSubmitted(null);
+    message.success('画布已清空');
+  };
+
+  const handleCopy = () => {
+    if (!navigator.clipboard) {
+      message.warning('当前浏览器不支持剪贴板');
+      return;
+    }
+    navigator.clipboard
+      .writeText(JSON.stringify(schema, null, 2))
+      .then(() => {
+        message.success('DSL 已复制');
+      })
+      .catch(() => {
+        message.error('复制失败，手动选中复制吧');
+      });
+  };
+
+  const designerTab = (
+    <>
+      <Alert
+        type="info"
+        showIcon
+        message="第 2 周：6 个基础组件 + 预览渲染"
+        description="点左边的组件加到画布，画布会自动存到浏览器本地（刷新还在）；右侧 DSL 就是给 A 的 Schema 和 D 的接口用的合同。"
+      />
+      <Row gutter={16} style={{ marginTop: 16 }}>
+        <Col xs={24} md={7} lg={6}>
+          <Palette onAdd={handleAdd} />
+        </Col>
+        <Col xs={24} md={17} lg={18}>
+          <Canvas
+            fields={fields}
+            selectedId={selectedId}
+            onSelect={(id) => {
+              dispatch(select(id));
+            }}
+            onRemove={(id) => {
+              dispatch(removeField(id));
+            }}
+            onMove={(from, to) => {
+              dispatch(moveField({ from, to }));
+            }}
+          />
+        </Col>
+      </Row>
+    </>
+  );
+
+  const previewTab =
+    fields.length === 0 ? (
+      <Empty description="画布还是空的，先去「设计器」加几个字段" />
+    ) : (
+      <Row gutter={16}>
+        <Col xs={24} lg={12}>
+          <Card size="small" title="预览（可以真的填）">
+            <FormRenderer
+              schema={schema}
+              onSubmit={(values) => setSubmitted(JSON.stringify(values, null, 2))}
+            />
+          </Card>
+        </Col>
+        <Col xs={24} lg={12}>
+          <Card size="small" title="提交结果">
+            {submitted ? (
+              <pre className="json-block">{submitted}</pre>
+            ) : (
+              <Text type="secondary">在上面填完点「提交」，这里显示 JSON。</Text>
+            )}
+          </Card>
+        </Col>
+      </Row>
+    );
+
+  const dslTab = (
+    <Card size="small" title="表单 DSL" extra={<Button onClick={handleCopy}>复制</Button>}>
+      <Paragraph type="secondary" style={{ marginTop: 0 }}>
+        {schema.fields.length} 个字段 · schemaVersion: {schema.schemaVersion} · 第 3 周由 A 的
+        Schema v1 接管
+      </Paragraph>
+      <pre className="json-block">{JSON.stringify(schema, null, 2)}</pre>
+    </Card>
+  );
 
   return (
     <Layout className="app-shell">
@@ -71,81 +137,23 @@ export function App() {
           <Title level={4} style={{ margin: 0 }}>
             低代码表单与流程设计器
           </Title>
-          <Tag color="geekblue">v0.1.0 · 第 1 周脚手架</Tag>
+          <Tag color="geekblue">v0.2.0 · 第 2 周</Tag>
+          <Text type="secondary">{fields.length} 个字段</Text>
         </Space>
+        <Button danger size="small" disabled={fields.length === 0} onClick={handleClear}>
+          清空画布
+        </Button>
       </Header>
 
       <Content className="app-content">
-        <Alert
-          type="info"
-          showIcon
-          message="这是第 1 周的工程骨架页"
-          description="它只用来验证 pnpm install / dev / build / CI 这条链路是通的。真正的表单设计器（B）、流程设计器（C）、运行时（E）会在第 2–3 周替换掉这里的占位内容。"
+        <Tabs
+          defaultActiveKey="designer"
+          items={[
+            { key: 'designer', label: '设计器', children: designerTab },
+            { key: 'preview', label: '预览', children: previewTab },
+            { key: 'dsl', label: 'DSL', children: dslTab },
+          ]}
         />
-
-        <Divider orientation="left" plain>
-          模块状态
-        </Divider>
-        <Row gutter={[16, 16]}>
-          {moduleStatus.map((item) => (
-            <Col key={item.name} xs={24} sm={12} lg={8}>
-              <Card
-                size="small"
-                title={item.name}
-                extra={<Tag color={item.color}>{item.status}</Tag>}
-              >
-                <Paragraph style={{ marginBottom: 4 }}>
-                  <Text type="secondary">负责人：{item.owner}</Text>
-                </Paragraph>
-                <Text>{item.note}</Text>
-              </Card>
-            </Col>
-          ))}
-        </Row>
-
-        <Divider orientation="left" plain>
-          画布占位 · Redux 自检
-        </Divider>
-        <Card
-          size="small"
-          title="字段列表"
-          extra={
-            <Space>
-              <Button
-                size="small"
-                onClick={() => dispatch(addField(`field-${fieldIds.length + 1}`))}
-              >
-                添加一个字段
-              </Button>
-              <Button
-                size="small"
-                disabled={fieldIds.length === 0}
-                onClick={() => dispatch(clearFields())}
-              >
-                清空
-              </Button>
-            </Space>
-          }
-        >
-          {fieldIds.length === 0 ? (
-            <Text type="secondary">画布是空的。点「添加一个字段」验证 Redux 状态流转。</Text>
-          ) : (
-            <Space wrap>
-              {fieldIds.map((id) => (
-                <Tag
-                  key={id}
-                  color={id === selectedId ? 'blue' : undefined}
-                  closable
-                  onClose={() => {
-                    dispatch(removeField(id));
-                  }}
-                >
-                  {id}
-                </Tag>
-              ))}
-            </Space>
-          )}
-        </Card>
       </Content>
 
       <Footer className="app-footer">软件设计与体系结构 · 2026 秋 · 低代码表单与流程设计器</Footer>
