@@ -29,12 +29,7 @@ export default function App() {
         </header>
         <div className="app-body">
           <NodePanel />
-          <FlowCanvas
-            nodes={nodes}
-            edges={edges}
-            setNodes={setNodes}
-            setEdges={setEdges}
-          />
+          <FlowCanvas nodes={nodes} edges={edges} setNodes={setNodes} setEdges={setEdges} />
           <JsonPanel dsl={dsl} errors={errors} />
         </div>
       </div>

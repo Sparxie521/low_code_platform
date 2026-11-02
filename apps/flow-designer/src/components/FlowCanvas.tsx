@@ -14,11 +14,7 @@ import {
 } from '@xyflow/react';
 import DesignerNode from './DesignerNode';
 import { DND_MIME } from './NodePanel';
-import {
-  NODE_TYPE_META,
-  type FlowCanvasNode,
-  type FlowNodeType,
-} from '../dsl';
+import { NODE_TYPE_META, type FlowCanvasNode, type FlowNodeType } from '../dsl';
 
 const nodeTypes = { designer: DesignerNode };
 
@@ -61,8 +57,7 @@ export default function FlowCanvas({ nodes, edges, setNodes, setEdges }: Props) 
   const idRef = useRef(2);
 
   const onNodesChange = useCallback(
-    (changes: NodeChange<FlowCanvasNode>[]) =>
-      setNodes((ns) => applyNodeChanges(changes, ns)),
+    (changes: NodeChange<FlowCanvasNode>[]) => setNodes((ns) => applyNodeChanges(changes, ns)),
     [setNodes],
   );
 
