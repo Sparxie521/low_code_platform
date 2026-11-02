@@ -4,7 +4,7 @@
   "private": true,
   "description": "后端：DSL 校验与版本、流程引擎、代码生成、用户角色部门",
   "scripts": {
-    "dev": "tsx watch src/main.ts",
+    "dev": "node --watch -r ts-node/register src/main.ts",
     "build": "tsc -p tsconfig.build.json",
     "start": "node dist/main.js",
     "typecheck": "tsc -p tsconfig.json --noEmit",
@@ -21,7 +21,7 @@
   "devDependencies": {
     "@types/express": "^5.0.0",
     "@types/node": "^22.9.1",
-    "tsx": "^4.19.2",
+    "ts-node": "10.9.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.5"
   }
