@@ -1,61 +1,96 @@
-// This is your Prisma schema file,
-// learn more about it in the docs: https://pris.ly/d/prisma-schema
+import { Injectable, BadRequestException } from '@nestjs/common';
+import { PrismaService } from '../prisma/prisma.service';
 
-// Get a free hosted Postgres database in seconds: `npx create-db`
+@Injectable()
+export class EngineService {
+  constructor(private prisma: PrismaService) {}
 
-generator client {
-  provider = "prisma-client-js"
-}
+  // 发起申请
+  async startProcess(flowDefId: number, formData: any) {
+    const flowDef = await this.prisma.flowDefinition.findUnique({ where: { id: flowDefId } });
+    if (!flowDef) throw new BadRequestException('流程定义不存在');
 
-datasource db {
-  provider = "mysql"
-}
+    const dsl: any = flowDef.dslJson;
+    const firstNodeId = dsl.edges?.find((e: any) => e.from === 'start')?.to || 't1';
+    const firstNode = dsl.nodes?.find((n: any) => n.id === firstNodeId);
 
-model User {
-  id        Int      @id @default(autoincrement())
-  username  String   @unique
-  realName  String?
-  role      String   @default("user")
-  createdAt DateTime @default(now())
-}
+    const instance = await this.prisma.flowInstance.create({
+      data: {
+        flowDefId,
+        formSnapshot: formData || {},
+        status: 'RUNNING',
+        currentNode: firstNodeId,
+      },
+    });
 
-model FormDefinition {
-  id        Int      @id @default(autoincrement())
-  name      String
-  dslJson   Json
-  version   Int      @default(1)
-  status    String   @default("draft")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
+    // 如果是会签节点，生成多条任务；否则生成单条
+    if (firstNode?.type === 'countersign') {
+      const assignees = firstNode.assignees || ['user1', 'user2'];
+      for (const person of assignees) {
+        await this.prisma.task.create({
+          data: { instanceId: instance.id, nodeId: firstNodeId, assignee: person },
+        });
+      }
+    } else {
+      await this.prisma.task.create({
+        data: { instanceId: instance.id, nodeId: firstNodeId, assignee: 'tutor' },
+      });
+    }
+    return instance;
+  }
 
-model FlowDefinition {
-  id        Int      @id @default(autoincrement())
-  name      String
-  formRef   Int
-  dslJson   Json
-  version   Int      @default(1)
-  status    String   @default("draft")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-}
+  // 获取待办
+  async getMyTodo(assignee: string) {
+    return this.prisma.task.findMany({ where: { status: 'PENDING' } });
+  }
 
-model FlowInstance {
-  id           Int      @id @default(autoincrement())
-  flowDefId    Int
-  versionId    Int      @default(1) // 记录版本快照
-  initiator    String   @default("applicant") // 发起人
-  formSnapshot Json     // 专门存提交时的表单数据快照
-  status       String   @default("RUNNING")
-  currentNode  String?
-  createdAt    DateTime @default(now())
-}
+  // 获取详情
+  async getInstanceDetail(id: number) {
+    const instance = await this.prisma.flowInstance.findUnique({ where: { id } });
+    const tasks = await this.prisma.task.findMany({ where: { instanceId: id } });
+    return { instance, tasks };
+  }
 
-model Task {
-  id           Int      @id @default(autoincrement())
-  instanceId   Int
-  nodeId       String
-  assignee     String
-  status       String   @default("PENDING")
-  createdAt    DateTime @default(now())
+  // 审批操作（含会签一票否决与全员通过）
+  async approveTask(taskId: number, action: 'APPROVED' | 'REJECTED') {
+    const task = await this.prisma.task.findUnique({ where: { id: taskId } });
+    if (!task) throw new BadRequestException('任务不存在');
+
+    await this.prisma.task.update({ where: { id: taskId }, data: { status: action } });
+
+    if (action === 'REJECTED') {
+      return this.prisma.flowInstance.update({
+        where: { id: task.instanceId },
+        data: { status: 'REJECTED' },
+      });
+    }
+
+    const tasksAtNode = await this.prisma.task.findMany({
+      where: { instanceId: task.instanceId, nodeId: task.nodeId },
+    });
+    const allApproved = tasksAtNode.every((t) => t.status === 'APPROVED');
+
+    if (allApproved) {
+      const instance = await this.prisma.flowInstance.findUnique({ where: { id: task.instanceId } });
+      const flowDef = await this.prisma.flowDefinition.findUnique({ where: { id: instance!.flowDefId } });
+      const dsl: any = flowDef!.dslJson;
+
+      const nextEdge = dsl.edges?.find((e: any) => e.from === task.nodeId);
+      const nextNodeId = nextEdge ? nextEdge.to : 'end';
+
+      const updatedInstance = await this.prisma.flowInstance.update({
+        where: { id: task.instanceId },
+        data: { currentNode: nextNodeId, status: nextNodeId === 'end' ? 'COMPLETED' : 'RUNNING' },
+      });
+
+      if (nextNodeId !== 'end') {
+        await this.prisma.task.create({
+          data: { instanceId: task.instanceId, nodeId: nextNodeId, assignee: 'admin' },
+        });
+      }
+      return { message: '全员通过，流程已推进', instance: updatedInstance };
+    } else {
+      return { message: '当前人员已同意，等待其他会签人员' };
+    }
+  }
 }
