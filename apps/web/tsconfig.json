@@ -9,7 +9,8 @@
     "paths": {
       "@/*": ["src/*"],
       "@lowcode/materials": ["../../packages/materials/src"],
-      "@lowcode/dsl-schema": ["../../packages/dsl-schema/src"]
+      "@lowcode/dsl-schema": ["../../packages/dsl-schema/src"],
+      "@lowcode/expression": ["../../packages/expression/src"]
     }
   },
   "include": ["src", "vite.config.ts"]

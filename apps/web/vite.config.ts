@@ -12,6 +12,9 @@ export default defineConfig({
       '@lowcode/dsl-schema': fileURLToPath(
         new URL('../../packages/dsl-schema/src', import.meta.url),
       ),
+      '@lowcode/expression': fileURLToPath(
+        new URL('../../packages/expression/src', import.meta.url),
+      ),
     },
   },
   build: {

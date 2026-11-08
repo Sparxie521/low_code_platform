@@ -31,6 +31,23 @@ export interface FormFieldSchema {
   props?: Record<string, unknown>;
 }
 
+/** 联动规则的作用 */
+export type RuleEffect = 'show' | 'hide' | 'require' | 'optional' | 'readonly' | 'editable';
+
+/**
+ * 联动规则：`when` 为真时，对 `target` 字段执行 `effect`。
+ * 例：{ when: 'days > 7', target: 'reason', effect: 'require' }
+ */
+export interface FormRule {
+  /** 条件表达式，如 days > 7（由 @lowcode/expression 求值） */
+  when: string;
+  /** 目标字段 name */
+  target: string;
+  effect: RuleEffect;
+  /** 可读描述，给属性面板和调试用 */
+  description?: string;
+}
+
 /** 一张表单的 DSL */
 export interface FormSchema {
   schemaVersion: string;
@@ -38,6 +55,8 @@ export interface FormSchema {
   name: string;
   description?: string;
   fields: FormFieldSchema[];
+  /** 字段联动规则（第 4 周新增，可选，向后兼容） */
+  rules?: FormRule[];
 }
 
 /** 流程节点类型：只做常用节点，不追求完整 BPMN 2.0 */

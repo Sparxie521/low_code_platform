@@ -22,6 +22,7 @@ import { DEVICE_BORROW_SCHEMA } from './model/examples';
 import { clearDraft, saveDraft } from './model/storage';
 import { FormRenderer } from './renderer/FormRenderer';
 import type { ValidationResult } from './renderer/validate';
+import { TodoPage } from './runtime/TodoPage';
 import {
   addField,
   clearFields,
@@ -185,6 +186,7 @@ export function App() {
             { key: 'designer', label: '设计器', children: designerTab },
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },
+            { key: 'todo', label: '待办', children: <TodoPage /> },
           ]}
         />
       </Content>
