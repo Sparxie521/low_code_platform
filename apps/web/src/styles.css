@@ -98,6 +98,13 @@ body {
 
 /* ---- DSL / 结果展示 ---- */
 
+.error-list {
+  margin: 8px 0;
+  padding-left: 18px;
+  color: #cf1322;
+  font-size: 13px;
+}
+
 .json-block {
   margin: 0;
   padding: 12px;

@@ -1,20 +1,27 @@
 import { registerMaterial } from '@lowcode/materials';
 
 import { dateMaterial } from './fields/date';
+import { dateRangeMaterial } from './fields/dateRange';
 import { numberMaterial } from './fields/number';
 import { selectMaterial } from './fields/select';
 import { switchMaterial } from './fields/switch';
 import { textMaterial } from './fields/text';
 import { textareaMaterial } from './fields/textarea';
+import { userSelectMaterial } from './fields/userSelect';
 import type { FieldMaterial } from './types';
 
-/** 第 2 周的 6 个基础组件。顺序就是组件面板里的顺序。 */
+/**
+ * 字段物料清单，顺序就是组件面板里的顺序。
+ * 第 2 周 6 个；第 3 周补了「日期范围」「人员选择」，对应会上渲染器 v1 的组件清单。
+ */
 export const FIELD_MATERIALS: FieldMaterial[] = [
   textMaterial,
   textareaMaterial,
   numberMaterial,
   selectMaterial,
   dateMaterial,
+  dateRangeMaterial,
+  userSelectMaterial,
   switchMaterial,
 ];
 

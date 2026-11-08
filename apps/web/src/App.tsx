@@ -17,14 +17,17 @@ import {
 import { Canvas } from './designer/Canvas';
 import { Palette } from './designer/Palette';
 import type { FieldMaterial } from './materials/types';
-import { createField, toFormSchema } from './model/dsl';
+import { createField, fromFormSchema, toFormSchema } from './model/dsl';
+import { DEVICE_BORROW_SCHEMA } from './model/examples';
 import { clearDraft, saveDraft } from './model/storage';
 import { FormRenderer } from './renderer/FormRenderer';
+import type { ValidationResult } from './renderer/validate';
 import {
   addField,
   clearFields,
   moveField,
   removeField,
+  replaceFields,
   select,
   updateField,
 } from './store/designerSlice';
@@ -38,7 +41,7 @@ export function App() {
   const fields = useAppSelector((state) => state.designer.fields);
   const selectedId = useAppSelector((state) => state.designer.selectedId);
   const schema = useMemo(() => toFormSchema(fields), [fields]);
-  const [submitted, setSubmitted] = useState<string | null>(null);
+  const [result, setResult] = useState<ValidationResult | null>(null);
 
   // 每次改动自动存草稿：刷新页面表单还在（第 3 周换成后端接口）
   useEffect(() => {
@@ -52,8 +55,14 @@ export function App() {
   const handleClear = () => {
     dispatch(clearFields());
     clearDraft();
-    setSubmitted(null);
+    setResult(null);
     message.success('画布已清空');
+  };
+
+  const handleLoadExample = () => {
+    dispatch(replaceFields(fromFormSchema(DEVICE_BORROW_SCHEMA)));
+    setResult(null);
+    message.success('已加载示例：设备借用申请');
   };
 
   const handleCopy = () => {
@@ -107,23 +116,32 @@ export function App() {
 
   const previewTab =
     fields.length === 0 ? (
-      <Empty description="画布还是空的，先去「设计器」加几个字段" />
+      <Empty description="画布还是空的，先去「设计器」加几个字段，或点右上角「加载示例」" />
     ) : (
       <Row gutter={16}>
         <Col xs={24} lg={12}>
           <Card size="small" title="预览（可以真的填）">
-            <FormRenderer
-              schema={schema}
-              onSubmit={(values) => setSubmitted(JSON.stringify(values, null, 2))}
-            />
+            <FormRenderer schema={schema} onResult={setResult} />
           </Card>
         </Col>
         <Col xs={24} lg={12}>
-          <Card size="small" title="提交结果">
-            {submitted ? (
-              <pre className="json-block">{submitted}</pre>
+          <Card size="small" title="校验结果">
+            {result ? (
+              <>
+                <Tag color={result.valid ? 'green' : 'red'}>
+                  {result.valid ? '校验通过' : `${result.errors.length} 处不通过`}
+                </Tag>
+                {result.errors.length > 0 ? (
+                  <ul className="error-list">
+                    {result.errors.map((error) => (
+                      <li key={`${error.field}-${error.message}`}>{error.message}</li>
+                    ))}
+                  </ul>
+                ) : null}
+                <pre className="json-block">{JSON.stringify(result.values, null, 2)}</pre>
+              </>
             ) : (
-              <Text type="secondary">在上面填完点「提交」，这里显示 JSON。</Text>
+              <Text type="secondary">在上面填完点「提交」，这里显示校验结果和提交的 JSON。</Text>
             )}
           </Card>
         </Col>
@@ -133,8 +151,8 @@ export function App() {
   const dslTab = (
     <Card size="small" title="表单 DSL" extra={<Button onClick={handleCopy}>复制</Button>}>
       <Paragraph type="secondary" style={{ marginTop: 0 }}>
-        {schema.fields.length} 个字段 · schemaVersion: {schema.schemaVersion} · 第 3 周由 A 的
-        Schema v1 接管
+        {schema.fields.length} 个字段 · schemaVersion: {schema.schemaVersion} · 字段结构以 A 的
+        Schema v1 为准，这里先按草案输出
       </Paragraph>
       <pre className="json-block">{JSON.stringify(schema, null, 2)}</pre>
     </Card>
@@ -147,12 +165,17 @@ export function App() {
           <Title level={4} style={{ margin: 0 }}>
             低代码表单与流程设计器
           </Title>
-          <Tag color="geekblue">v0.2.0 · 第 2 周</Tag>
+          <Tag color="geekblue">v0.3.0 · 第 3 周</Tag>
           <Text type="secondary">{fields.length} 个字段</Text>
         </Space>
-        <Button danger size="small" disabled={fields.length === 0} onClick={handleClear}>
-          清空画布
-        </Button>
+        <Space>
+          <Button size="small" onClick={handleLoadExample}>
+            加载示例
+          </Button>
+          <Button danger size="small" disabled={fields.length === 0} onClick={handleClear}>
+            清空画布
+          </Button>
+        </Space>
       </Header>
 
       <Content className="app-content">
