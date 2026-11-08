@@ -25,7 +25,12 @@ export function nextFieldId(type: string): string {
 export function createField(material: FieldMaterial, existing: DesignerField[]): DesignerField {
   const sameType = existing.filter((field) => field.type === material.name).length;
   const index = sameType + 1;
-  const { label, placeholder, options, required } = material.defaultProps;
+  const { label, placeholder, options, required, min, max } = material.defaultProps;
+
+  const props: Record<string, unknown> = {};
+  if (options) props.options = options;
+  if (min !== undefined) props.min = min;
+  if (max !== undefined) props.max = max;
 
   return {
     id: nextFieldId(material.name),
@@ -34,7 +39,7 @@ export function createField(material: FieldMaterial, existing: DesignerField[]):
     label: index === 1 ? label : `${label} ${index}`,
     required: required ?? false,
     placeholder,
-    props: options ? { options } : undefined,
+    props: Object.keys(props).length > 0 ? props : undefined,
   };
 }
 

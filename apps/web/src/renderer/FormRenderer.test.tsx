@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { selectMaterial } from '../materials/fields/select';
 import { textMaterial } from '../materials/fields/text';
 import { createField, toFormSchema } from '../model/dsl';
+import { DEVICE_BORROW_SCHEMA } from '../model/examples';
 import { FormRenderer } from './FormRenderer';
 
 describe('FormRenderer', () => {
@@ -13,14 +14,33 @@ describe('FormRenderer', () => {
 
     const html = renderToStaticMarkup(<FormRenderer schema={toFormSchema(fields)} />);
 
-    // 标签出来了
     expect(html).toContain('单行文本');
     expect(html).toContain('下拉选择');
-    // 控件出来了
     expect(html).toContain('ant-input');
     expect(html).toContain('ant-select');
-    // 提交按钮出来了（antd 会在两个汉字之间插空格，所以断言 type）
+    // 提交按钮（antd 会在两个汉字间插空格，所以断言 type）
     expect(html).toContain('type="submit"');
+  });
+
+  it('能把示例表单（设备借用申请）完整画出来', () => {
+    const html = renderToStaticMarkup(<FormRenderer schema={DEVICE_BORROW_SCHEMA} />);
+
+    // 7 个字段的标签
+    for (const label of [
+      '设备名称',
+      '设备价值(元)',
+      '借用时间',
+      '设备类型',
+      '借用事由',
+      '申请人',
+      '需要培训',
+    ]) {
+      expect(html).toContain(label);
+    }
+    // 日期范围渲染出两个日期框
+    expect(html.match(/type="date"/g)?.length).toBe(2);
+    // 开关是 checkbox 形态
+    expect(html).toContain('ant-switch');
   });
 
   it('必填字段带校验规则标记', () => {

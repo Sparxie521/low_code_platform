@@ -8,12 +8,20 @@ export interface SelectOption {
   value: string;
 }
 
+/** 日期范围的值：两个 YYYY-MM-DD 字符串 */
+export interface DateRangeValue {
+  start?: string;
+  end?: string;
+}
+
 /** 每个物料在「运行态」和「设计态」都只接收这几个属性，由 Form.Item 注入 value / onChange */
 export interface FieldControlProps {
   value?: unknown;
   onChange?: (value: unknown) => void;
   placeholder?: string;
   options?: SelectOption[];
+  min?: number;
+  max?: number;
   disabled?: boolean;
 }
 
@@ -32,5 +40,7 @@ export interface FieldMaterial extends MaterialDefinition {
     placeholder?: string;
     options?: SelectOption[];
     required?: boolean;
+    min?: number;
+    max?: number;
   };
 }
