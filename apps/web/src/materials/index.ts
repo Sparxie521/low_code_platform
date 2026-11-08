@@ -1,5 +1,6 @@
 import { registerMaterial } from '@lowcode/materials';
 
+import { computedMaterial } from './fields/computed';
 import { dateMaterial } from './fields/date';
 import { dateRangeMaterial } from './fields/dateRange';
 import { numberMaterial } from './fields/number';
@@ -12,7 +13,7 @@ import type { FieldMaterial } from './types';
 
 /**
  * 字段物料清单，顺序就是组件面板里的顺序。
- * 第 2 周 6 个；第 3 周补了「日期范围」「人员选择」，对应会上渲染器 v1 的组件清单。
+ * 第 2 周 6 个；第 3 周补日期范围 / 人员选择；第 4 周补计算字段。
  */
 export const FIELD_MATERIALS: FieldMaterial[] = [
   textMaterial,
@@ -23,6 +24,7 @@ export const FIELD_MATERIALS: FieldMaterial[] = [
   dateRangeMaterial,
   userSelectMaterial,
   switchMaterial,
+  computedMaterial,
 ];
 
 /** name -> 物料，渲染器按 DSL 里的 type 查它 */

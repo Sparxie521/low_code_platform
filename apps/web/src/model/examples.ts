@@ -1,8 +1,12 @@
 import { DSL_SCHEMA_VERSION, type FormSchema } from '@lowcode/dsl-schema';
 
 /**
- * 示例表单：设备借用申请。
- * 用途有两个：演示时一键加载；给 D 的接口和 A 的 Schema 当联调样例。
+ * 示例表单：设备借用申请（第 4 周演示用）。
+ *
+ * 包含本周需要验证的三件事：
+ * - 联动：借用天数 > 7 时，延期理由变为必填（rules）
+ * - 计算字段：总价 = 单价 × 数量（computed）
+ * - 常规校验：必填、数字范围、日期范围
  */
 export const DEVICE_BORROW_SCHEMA: FormSchema = {
   schemaVersion: DSL_SCHEMA_VERSION,
@@ -18,10 +22,16 @@ export const DEVICE_BORROW_SCHEMA: FormSchema = {
     },
     {
       type: 'number',
-      name: 'value',
-      label: '设备价值(元)',
-      placeholder: '0',
-      props: { min: 0, max: 1000000 },
+      name: 'days',
+      label: '借用天数',
+      placeholder: '例如 10',
+      props: { min: 1, max: 365 },
+    },
+    {
+      type: 'textarea',
+      name: 'reason',
+      label: '延期理由',
+      placeholder: '超过 7 天需要说明原因',
     },
     {
       type: 'dateRange',
@@ -40,11 +50,24 @@ export const DEVICE_BORROW_SCHEMA: FormSchema = {
       },
     },
     {
-      type: 'textarea',
-      name: 'reason',
-      label: '借用事由',
-      required: true,
-      placeholder: '说明用途和使用场景',
+      type: 'number',
+      name: 'price',
+      label: '单价(元)',
+      placeholder: '0',
+      props: { min: 0 },
+    },
+    {
+      type: 'number',
+      name: 'qty',
+      label: '数量',
+      placeholder: '1',
+      props: { min: 1, max: 99 },
+    },
+    {
+      type: 'computed',
+      name: 'total',
+      label: '总价(元)',
+      computed: 'price * qty',
     },
     {
       type: 'userSelect',
@@ -55,6 +78,14 @@ export const DEVICE_BORROW_SCHEMA: FormSchema = {
       type: 'switch',
       name: 'needTraining',
       label: '需要培训',
+    },
+  ],
+  rules: [
+    {
+      when: 'days > 7',
+      target: 'reason',
+      effect: 'require',
+      description: '借用天数超过 7 天时，延期理由必填',
     },
   ],
 };

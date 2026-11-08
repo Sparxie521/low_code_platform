@@ -25,13 +25,15 @@ describe('FormRenderer', () => {
   it('能把示例表单（设备借用申请）完整画出来', () => {
     const html = renderToStaticMarkup(<FormRenderer schema={DEVICE_BORROW_SCHEMA} />);
 
-    // 7 个字段的标签
     for (const label of [
       '设备名称',
-      '设备价值(元)',
+      '借用天数',
+      '延期理由',
       '借用时间',
       '设备类型',
-      '借用事由',
+      '单价(元)',
+      '数量',
+      '总价(元)',
       '申请人',
       '需要培训',
     ]) {
@@ -39,8 +41,15 @@ describe('FormRenderer', () => {
     }
     // 日期范围渲染出两个日期框
     expect(html.match(/type="date"/g)?.length).toBe(2);
-    // 开关是 checkbox 形态
+    // 开关
     expect(html).toContain('ant-switch');
+    // 计算字段是只读的，带「自动」标记
+    expect(html).toContain('自动');
+  });
+
+  it('只读模式下不渲染提交按钮（审批详情页用）', () => {
+    const html = renderToStaticMarkup(<FormRenderer schema={DEVICE_BORROW_SCHEMA} readOnly />);
+    expect(html).not.toContain('type="submit"');
   });
 
   it('必填字段带校验规则标记', () => {
