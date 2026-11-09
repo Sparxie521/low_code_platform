@@ -21,11 +21,11 @@ export const DEVICE_BORROW_SCHEMA: FormSchema = {
       placeholder: '请输入设备名称',
     },
     {
-      type: 'number',
+      // 借用天数由借用时间算出来（含首尾：11-01 → 11-10 是 10 天），用户不用手填
+      type: 'computed',
       name: 'days',
       label: '借用天数',
-      placeholder: '例如 10',
-      props: { min: 1, max: 365 },
+      computed: 'dateDiff(period.start, period.end) + 1',
     },
     {
       type: 'textarea',

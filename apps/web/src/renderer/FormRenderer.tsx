@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Button, Form, Typography } from 'antd';
 
 import type { FormSchema } from '@lowcode/dsl-schema';
-import { evaluate } from '@lowcode/expression';
 
 import { FIELD_MATERIAL_MAP } from '../materials';
 import type { SelectOption } from '../materials/types';
+import { computeValue } from './compute';
 import { applyFieldStates, resolveFieldStates } from './rules';
 import { validateValues, type ValidationResult } from './validate';
 
@@ -51,12 +51,7 @@ export function FormRenderer({ schema, onResult, readOnly = false }: FormRendere
     const patch: Record<string, unknown> = {};
     for (const field of visibleFields) {
       if (field.type !== 'computed' || !field.computed) continue;
-      let next: unknown;
-      try {
-        next = evaluate(field.computed, values);
-      } catch {
-        next = undefined;
-      }
+      const next = computeValue(field.computed, values);
       if (next !== values[field.name]) patch[field.name] = next;
     }
     if (Object.keys(patch).length === 0) return;
