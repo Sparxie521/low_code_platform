@@ -5,6 +5,7 @@ interface DslNode {
   id: string;
   type: string;
   assignees?: string[];
+  assignee?: { value?: string };
 }
 
 interface DslEdge {
@@ -23,97 +24,13 @@ interface Dsl {
 export class EngineService {
   constructor(private prisma: PrismaService) {}
 
-  async startProcess(flowDefId: number, formData: Record<string, unknown>) {
-    const flowDef = await this.prisma.flowDefinition.findUnique({
-      where: { id: flowDefId },
-    });
-    if (!flowDef) throw new BadRequestException('流程定义不存在');
-
-    const dsl = flowDef.dslJson as unknown as Dsl;
-    const firstNodeId = dsl.edges?.find((e) => e.from === 'start')?.to || 't1';
-    const firstNode = dsl.nodes?.find((n) => n.id === firstNodeId);
-
-    const instance = await this.prisma.flowInstance.create({
-      data: {
-        flowDefId,
-        formSnapshot: formData || {},
-        status: 'RUNNING',
-        currentNode: firstNodeId,
-      },
-    });
-
-    if (firstNode?.type === 'countersign') {
-      const assignees = firstNode.assignees || ['user1', 'user2'];
-      for (const person of assignees) {
-        await this.prisma.task.create({
-          data: {
-            instanceId: instance.id,
-            nodeId: firstNodeId,
-            assignee: person,
-          },
-        });
-      }
-    } else {
-      await this.prisma.task.create({
-        data: {
-          instanceId: instance.id,
-          nodeId: firstNodeId,
-          assignee: 'tutor',
-        },
-      });
-    }
-    return instance;
-  }
-
-  async getMyTodo(_assignee: string) {
-    return this.prisma.task.findMany({ where: { status: 'PENDING' } });
-  }
-
-  async getInstanceDetail(id: number) {
-    const instance = await this.prisma.flowInstance.findUnique({
-      where: { id },
-    });
-    const tasks = await this.prisma.task.findMany({
-      where: { instanceId: id },
-    });
-    return { instance, tasks };
-  }
-
-  async approveTask(taskId: number, action: 'APPROVED' | 'REJECTED') {
-    const task = await this.prisma.task.findUnique({ where: { id: taskId } });
-    if (!task) throw new BadRequestException('任务不存在');
-
-    await this.prisma.task.update({
-      where: { id: taskId },
-      data: { status: action },
-    });
-
-    if (action === 'REJECTED') {
-      return this.prisma.flowInstance.update({
-        where: { id: task.instanceId },
-        data: { status: 'REJECTED' },
-      });
-    }
-
-    const allTasksForNode = await this.prisma.task.findMany({
-      where: { instanceId: task.instanceId, nodeId: task.nodeId },
-    });
-    const allApproved = allTasksForNode.every((t) => t.status === 'APPROVED');
-
-    if (!allApproved) {
-      return { message: '当前人员已同意，等待其他会签人员' };
-    }
-
-    const instance = await this.prisma.flowInstance.findUnique({
-      where: { id: task.instanceId },
-    });
-    const flowDef = await this.prisma.flowDefinition.findUnique({
-      where: { id: instance!.flowDefId },
-    });
-
-    const dsl = flowDef!.dslJson as unknown as Dsl;
-    const formData = instance!.formSnapshot as Record<string, unknown>;
-    const outEdges = dsl.edges?.filter((e) => e.from === task.nodeId) || [];
+  private async moveToNextNode(
+    instanceId: number,
+    currentNodeId: string,
+    dsl: Dsl,
+    formData: Record<string, unknown>,
+  ) {
+    const outEdges = dsl.edges?.filter((e) => e.from === currentNodeId) || [];
 
     let nextEdge = outEdges.find((e) => {
       if (!e.condition) return false;
@@ -134,40 +51,143 @@ export class EngineService {
     const nextNodeId = nextEdge ? nextEdge.to : 'end';
     const nextNode = dsl.nodes?.find((n) => n.id === nextNodeId);
 
-    const updatedInstance = await this.prisma.flowInstance.update({
-      where: { id: task.instanceId },
+    if (nextNodeId === 'end') {
+      return this.prisma.flowInstance.update({
+        where: { id: instanceId },
+        data: { currentNode: nextNodeId, status: 'COMPLETED' },
+      });
+    }
+
+    if (nextNode?.type === 'exclusiveGateway') {
+      return this.moveToNextNode(instanceId, nextNodeId, dsl, formData);
+    }
+
+    // 修复 any 报错 1：使用 DslNode 里定义的结构
+    const rawAssignees = nextNode?.assignees ||
+      nextNode?.assignee?.value || ['admin'];
+    const assignees = Array.isArray(rawAssignees)
+      ? rawAssignees
+      : [rawAssignees];
+
+    for (const person of assignees) {
+      await this.prisma.task.create({
+        data: { instanceId, nodeId: nextNodeId, assignee: person },
+      });
+    }
+
+    return this.prisma.flowInstance.update({
+      where: { id: instanceId },
+      data: { currentNode: nextNodeId, status: 'RUNNING' },
+    });
+  }
+
+  async startProcess(flowDefId: number, formData: Record<string, unknown>) {
+    const flowDef = await this.prisma.flowDefinition.findUnique({
+      where: { id: flowDefId },
+    });
+    if (!flowDef) throw new BadRequestException('流程定义不存在');
+
+    const dsl = flowDef.dslJson as unknown as Dsl;
+    const firstNodeId = dsl.edges?.find((e) => e.from === 'start')?.to || 't1';
+    const firstNode = dsl.nodes?.find((n) => n.id === firstNodeId);
+
+    const instance = await this.prisma.flowInstance.create({
       data: {
-        currentNode: nextNodeId,
-        status: nextNodeId === 'end' ? 'COMPLETED' : 'RUNNING',
+        flowDefId,
+        formSnapshot: (formData || {}) as never,
+        status: 'RUNNING',
+        currentNode: firstNodeId,
       },
     });
 
-    if (nextNodeId !== 'end') {
-      if (nextNode?.type === 'countersign') {
-        const assignees = nextNode.assignees || ['admin'];
-        for (const person of assignees) {
-          await this.prisma.task.create({
-            data: {
-              instanceId: task.instanceId,
-              nodeId: nextNodeId,
-              assignee: person,
-            },
-          });
-        }
-      } else {
-        await this.prisma.task.create({
-          data: {
-            instanceId: task.instanceId,
-            nodeId: nextNodeId,
-            assignee: 'admin',
-          },
-        });
-      }
+    // 修复 any 报错 2：使用 DslNode 里定义的结构
+    const rawAssignees = firstNode?.assignees ||
+      firstNode?.assignee?.value || ['tutor'];
+    const assignees = Array.isArray(rawAssignees)
+      ? rawAssignees
+      : [rawAssignees];
+
+    for (const person of assignees) {
+      await this.prisma.task.create({
+        data: {
+          instanceId: instance.id,
+          nodeId: firstNodeId,
+          assignee: person,
+        },
+      });
+    }
+    return instance;
+  }
+
+  // 修复 any 报错 3：用 Record<string, string | object> 替代 any
+  async getMyTodo(assignee: string) {
+    const where: Record<string, string | object> = { status: 'PENDING' };
+    if (assignee && assignee !== 'all') {
+      where.assignee = assignee;
+    }
+    return this.prisma.task.findMany({ where });
+  }
+
+  async getInstanceDetail(id: number) {
+    const instance = await this.prisma.flowInstance.findUnique({
+      where: { id },
+    });
+    const tasks = await this.prisma.task.findMany({
+      where: { instanceId: id },
+    });
+    return { instance, tasks };
+  }
+
+  async approveTask(taskId: number, action: 'APPROVED' | 'REJECTED') {
+    const task = await this.prisma.task.findUnique({ where: { id: taskId } });
+    if (!task) throw new BadRequestException('任务不存在');
+
+    const instance = await this.prisma.flowInstance.findUnique({
+      where: { id: task.instanceId },
+    });
+    if (instance?.status !== 'RUNNING') {
+      throw new BadRequestException(
+        `流程实例已 ${instance?.status}，无法继续审批`,
+      );
     }
 
-    return {
-      message: '全员通过，流程已流转至下一节点',
-      instance: updatedInstance,
-    };
+    await this.prisma.task.update({
+      where: { id: taskId },
+      data: { status: action },
+    });
+
+    if (action === 'REJECTED') {
+      await this.prisma.task.updateMany({
+        where: { instanceId: task.instanceId, status: 'PENDING' },
+        data: { status: 'CANCELLED' },
+      });
+      return this.prisma.flowInstance.update({
+        where: { id: task.instanceId },
+        data: { status: 'REJECTED' },
+      });
+    }
+
+    const allTasksForNode = await this.prisma.task.findMany({
+      where: { instanceId: task.instanceId, nodeId: task.nodeId },
+    });
+    const allApproved = allTasksForNode.every((t) => t.status === 'APPROVED');
+
+    if (!allApproved) {
+      return { message: '当前人员已同意，等待其他会签人员' };
+    }
+
+    const flowDef = await this.prisma.flowDefinition.findUnique({
+      where: { id: instance!.flowDefId },
+    });
+    const dsl = flowDef!.dslJson as unknown as Dsl;
+    const formData = instance!.formSnapshot as Record<string, unknown>;
+
+    const updatedInstance = await this.moveToNextNode(
+      task.instanceId,
+      task.nodeId,
+      dsl,
+      formData,
+    );
+    return { message: '节点已通过，流程自动流转', instance: updatedInstance };
   }
 }
