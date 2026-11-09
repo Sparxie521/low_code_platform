@@ -295,7 +295,7 @@ export function validateConditionExpression(
   const fieldSet = new Set(formFieldNames);
   for (const id of identifiers) {
     if (reserved.has(id)) continue;
-    const base = id.split('.')[0];
+    const base = id.split('.')[0] ?? id;
     if (reserved.has(base)) continue;
     if (fieldSet.size > 0 && !fieldSet.has(base)) {
       problems.push(`引用了表单中不存在的字段「${id}」`);
