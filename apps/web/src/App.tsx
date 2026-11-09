@@ -44,7 +44,7 @@ export function App() {
   const schema = useMemo(() => toFormSchema(fields), [fields]);
   const [result, setResult] = useState<ValidationResult | null>(null);
 
-  // 每次改动自动存草稿：刷新页面表单还在（第 3 周换成后端接口）
+  // 每次改动自动存草稿：刷新页面表单还在（D 的接口上线后换成后端保存）
   useEffect(() => {
     saveDraft(schema);
   }, [schema]);
@@ -166,7 +166,7 @@ export function App() {
           <Title level={4} style={{ margin: 0 }}>
             低代码表单与流程设计器
           </Title>
-          <Tag color="geekblue">v0.3.0 · 第 3 周</Tag>
+          <Tag color="geekblue">v0.4.0 · 第 4 周</Tag>
           <Text type="secondary">{fields.length} 个字段</Text>
         </Space>
         <Space>
