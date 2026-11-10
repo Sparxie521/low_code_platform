@@ -1,22 +1,27 @@
 import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
 
+import type { FormRule } from '@lowcode/dsl-schema';
+
 import type { DesignerField } from '../model/dsl';
 
 /**
  * 设计器状态。
  *
- * 第 2 周：把 fieldIds 换成真正的字段对象（符合 DSL 的字段 + 本地 id）。
- * 第 3 周 B 接手：加"拖拽中""容器嵌套""撤销重做"。
+ * 注意：联动规则（rules）也放在这里。之前只存字段，导致
+ * "画布 -> DSL" 时规则被丢掉，预览里联动永远不生效（第 4 周踩过）。
  */
 export interface DesignerState {
   /** 画布上的字段，顺序 = 渲染顺序 */
   fields: DesignerField[];
+  /** 字段联动规则，随 DSL 一起保存 */
+  rules: FormRule[];
   /** 画布上当前选中的字段 id */
   selectedId: string | null;
 }
 
 const initialState: DesignerState = {
   fields: [],
+  rules: [],
   selectedId: null,
 };
 
@@ -51,13 +56,15 @@ const designerSlice = createSlice({
         Object.assign(target, action.payload.patch);
       }
     },
-    /** 从本地草稿恢复整张画布 */
-    replaceFields(state, action: PayloadAction<DesignerField[]>) {
-      state.fields = action.payload;
+    /** 从本地草稿 / 示例恢复整张画布（字段 + 规则） */
+    replaceFields(state, action: PayloadAction<{ fields: DesignerField[]; rules?: FormRule[] }>) {
+      state.fields = action.payload.fields;
+      state.rules = action.payload.rules ?? [];
       state.selectedId = null;
     },
     clearFields(state) {
       state.fields = [];
+      state.rules = [];
       state.selectedId = null;
     },
   },
