@@ -1,0 +1,191 @@
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  font-family: -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif;
+}
+
+.app {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.app-header {
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 16px;
+  border-bottom: 1px solid #e8e8e8;
+  background: #fff;
+}
+
+.app-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.app-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+
+/* 左侧节点面板 */
+.node-panel {
+  width: 160px;
+  border-right: 1px solid #e8e8e8;
+  background: #fafafa;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.node-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #595959;
+  margin-bottom: 4px;
+}
+
+.node-panel-item {
+  padding: 8px 10px;
+  border: 1px solid #e8e8e8;
+  border-left: 4px solid;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: grab;
+  user-select: none;
+}
+
+.node-panel-item:active {
+  cursor: grabbing;
+}
+
+.node-panel-tip {
+  margin-top: auto;
+  font-size: 11px;
+  color: #8c8c8c;
+  line-height: 1.6;
+}
+
+/* 画布 */
+.flow-canvas {
+  flex: 1;
+  min-width: 0;
+}
+
+.designer-node {
+  position: relative;
+  min-width: 96px;
+  padding: 8px 14px 8px 18px;
+  border: 1px solid;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.designer-node-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 5px;
+  border-radius: 6px 0 0 6px;
+}
+
+.designer-node-label {
+  font-weight: 600;
+}
+
+/* 右侧 JSON 面板 */
+.json-panel {
+  width: 340px;
+  border-left: 1px solid #e8e8e8;
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  padding: 12px;
+  gap: 10px;
+  overflow: hidden;
+}
+
+.json-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+}
+
+.badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+}
+
+.badge.ok {
+  color: #389e0d;
+  background: #f6ffed;
+  border: 1px solid #b7eb8f;
+}
+
+.badge.err {
+  color: #cf1322;
+  background: #fff1f0;
+  border: 1px solid #ffa39e;
+}
+
+.error-list {
+  margin: 0;
+  padding-left: 18px;
+  color: #cf1322;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+.json-view {
+  flex: 1;
+  margin: 0;
+  padding: 10px;
+  background: #0d1117;
+  color: #7ee787;
+  border-radius: 6px;
+  font-size: 12px;
+  overflow: auto;
+  white-space: pre;
+}
+
+.json-panel-actions {
+  display: flex;
+  gap: 8px;
+}
+
+button {
+  padding: 6px 14px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  background: #fff;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+button:hover {
+  border-color: #1677ff;
+  color: #1677ff;
+}
+
+button.primary {
+  background: #1677ff;
+  border-color: #1677ff;
+  color: #fff;
+}
+
+button.primary:hover {
+  background: #0958d9;
+}
