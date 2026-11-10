@@ -40,8 +40,9 @@ const { Title, Paragraph, Text } = Typography;
 export function App() {
   const dispatch = useAppDispatch();
   const fields = useAppSelector((state) => state.designer.fields);
+  const rules = useAppSelector((state) => state.designer.rules);
   const selectedId = useAppSelector((state) => state.designer.selectedId);
-  const schema = useMemo(() => toFormSchema(fields), [fields]);
+  const schema = useMemo(() => toFormSchema(fields, rules), [fields, rules]);
   const [result, setResult] = useState<ValidationResult | null>(null);
 
   // 每次改动自动存草稿：刷新页面表单还在（D 的接口上线后换成后端保存）
@@ -61,7 +62,12 @@ export function App() {
   };
 
   const handleLoadExample = () => {
-    dispatch(replaceFields(fromFormSchema(DEVICE_BORROW_SCHEMA)));
+    dispatch(
+      replaceFields({
+        fields: fromFormSchema(DEVICE_BORROW_SCHEMA),
+        rules: DEVICE_BORROW_SCHEMA.rules ?? [],
+      }),
+    );
     setResult(null);
     message.success('已加载示例：设备借用申请');
   };

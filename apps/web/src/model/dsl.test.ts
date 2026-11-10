@@ -55,6 +55,18 @@ describe('toFormSchema / fromFormSchema', () => {
     expect(restored.every((field) => field.id.length > 0)).toBe(true);
     expect(new Set(restored.map((field) => field.id)).size).toBe(restored.length);
   });
+
+  it('联动规则要一起带进 DSL（否则预览里联动不生效）', () => {
+    const fields = [add(textMaterial, [])];
+    const rules = [{ when: 'text_1 != ""', target: 'text_1', effect: 'require' as const }];
+
+    const withRules = toFormSchema(fields, rules);
+    expect(withRules.rules).toEqual(rules);
+    expect(isFormSchema(withRules)).toBe(true);
+
+    // 没有规则时不要塞一个空数组进 DSL
+    expect(toFormSchema(fields).rules).toBeUndefined();
+  });
 });
 
 describe('isFormSchema', () => {

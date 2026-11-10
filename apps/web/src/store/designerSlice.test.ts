@@ -65,9 +65,28 @@ describe('designerSlice', () => {
     state = designerReducer(state, select('a'));
     expect(state.selectedId).toBe('a');
 
-    state = designerReducer(state, replaceFields([field('x'), field('y')]));
+    state = designerReducer(
+      state,
+      replaceFields({
+        fields: [field('x'), field('y')],
+        rules: [{ when: 'days > 7', target: 'reason', effect: 'require' }],
+      }),
+    );
     expect(state.fields.map((item) => item.id)).toEqual(['x', 'y']);
+    expect(state.rules).toHaveLength(1);
     expect(state.selectedId).toBeNull();
+  });
+
+  it('不带规则恢复时，规则清空（避免旧草稿的规则串到新表单）', () => {
+    let state = designerReducer(
+      initial,
+      replaceFields({
+        fields: [field('x')],
+        rules: [{ when: 'a > 1', target: 'x', effect: 'hide' }],
+      }),
+    );
+    state = designerReducer(state, replaceFields({ fields: [field('y')] }));
+    expect(state.rules).toEqual([]);
   });
 
   it('清空画布', () => {

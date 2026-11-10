@@ -1,4 +1,9 @@
-import { DSL_SCHEMA_VERSION, type FormFieldSchema, type FormSchema } from '@lowcode/dsl-schema';
+import {
+  DSL_SCHEMA_VERSION,
+  type FormFieldSchema,
+  type FormRule,
+  type FormSchema,
+} from '@lowcode/dsl-schema';
 
 import type { FieldMaterial } from '../materials/types';
 
@@ -43,14 +48,21 @@ export function createField(material: FieldMaterial, existing: DesignerField[]):
   };
 }
 
-/** 画布字段 -> DSL（去掉本地 id） */
-export function toFormSchema(fields: DesignerField[]): FormSchema {
-  return {
+/**
+ * 画布字段 + 联动规则 -> DSL
+ *
+ * 注意：rules 必须一起带出来，否则预览/保存的 DSL 里没有联动规则，
+ * 渲染器算出来的字段状态就永远是"默认值"（第 4 周踩过这个坑）。
+ */
+export function toFormSchema(fields: DesignerField[], rules: FormRule[] = []): FormSchema {
+  const schema: FormSchema = {
     schemaVersion: DSL_SCHEMA_VERSION,
     id: DRAFT_FORM_ID,
     name: DRAFT_FORM_NAME,
     fields: fields.map(({ id: _id, ...field }) => field),
   };
+  if (rules.length > 0) schema.rules = rules;
+  return schema;
 }
 
 /** DSL -> 画布字段（用于刷新后恢复草稿） */
