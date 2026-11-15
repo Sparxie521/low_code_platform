@@ -33,7 +33,8 @@ export function autoLayout(
 
   // 起点：入度为 0 的节点；整张图成环时退化为第一个节点
   let roots = nodes.filter((n) => (indegree.get(n.id) ?? 0) === 0).map((n) => n.id);
-  if (roots.length === 0) roots = [nodes[0].id];
+  const firstNode = nodes[0];
+  if (roots.length === 0 && firstNode) roots = [firstNode.id];
 
   const level = new Map<string, number>();
   const queue: string[] = [];
