@@ -6,6 +6,7 @@ import FlowCanvas, { defaultNodes, defaultEdges } from './components/FlowCanvas'
 import JsonPanel from './components/JsonPanel';
 import NodeConfigPanel from './components/NodeConfigPanel';
 import EdgeConfigPanel from './components/EdgeConfigPanel';
+import ProgressModal from './components/ProgressModal';
 import {
   toFlowDSL,
   validateFlowDSL,
@@ -26,6 +27,7 @@ export default function App() {
   const [errors, setErrors] = useState<string[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [progressOpen, setProgressOpen] = useState(false);
 
   const exportDSL = () => {
     const result = toFlowDSL(nodes, edges);
@@ -78,11 +80,14 @@ export default function App() {
       <div className="app">
         <header className="app-header">
           <span className="app-title">
-            流程设计器 · 于宏越 · 第 4 周（分支条件 / 会签参数 / 驳回目标）
+            流程设计器 · 于宏越 · 第 5 周（自动排版 / 小地图 / 流程进度）
           </span>
-          <button className="primary" onClick={exportDSL}>
-            导出 DSL
-          </button>
+          <div className="app-actions">
+            <button onClick={() => setProgressOpen(true)}>流程进度</button>
+            <button className="primary" onClick={exportDSL}>
+              导出 DSL
+            </button>
+          </div>
         </header>
         <div className="app-body">
           <NodePanel />
@@ -121,6 +126,13 @@ export default function App() {
           )}
           <JsonPanel dsl={dsl} errors={errors} />
         </div>
+        {progressOpen && (
+          <ProgressModal
+            nodes={nodes}
+            edges={edges}
+            onClose={() => setProgressOpen(false)}
+          />
+        )}
       </div>
     </ReactFlowProvider>
   );

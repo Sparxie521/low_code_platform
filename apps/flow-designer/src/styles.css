@@ -572,3 +572,217 @@ button:disabled {
   word-break: break-all;
 }
 
+/* ---------- 第 5 周：自动排版 / 小地图 / 流程进度 ---------- */
+
+.app-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.canvas-action {
+  padding: 5px 12px;
+  font-size: 12px;
+  background: #fff;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+
+/* 小地图 */
+.react-flow__minimap {
+  border: 1px solid #e8e8e8;
+  border-radius: 6px;
+  background: #fff;
+}
+
+/* 运行态节点标记 */
+.node-progress {
+  position: absolute;
+  top: -9px;
+  right: -6px;
+  padding: 1px 7px;
+  border-radius: 10px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+  color: #fff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+}
+
+.node-progress.done {
+  background: #389e0d;
+}
+
+.node-progress.current {
+  background: #1677ff;
+}
+
+.node-progress.pending {
+  background: #d9d9d9;
+  color: #595959;
+}
+
+.node-progress.rejected {
+  background: #cf1322;
+}
+
+.designer-node.progress-done {
+  border-style: solid;
+  box-shadow: 0 0 0 2px rgba(56, 158, 13, 0.18);
+}
+
+.designer-node.progress-current {
+  border-style: solid;
+  box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.35);
+  animation: progress-pulse 1.6s ease-in-out infinite;
+}
+
+.designer-node.progress-rejected {
+  box-shadow: 0 0 0 2px rgba(207, 19, 34, 0.25);
+}
+
+.designer-node.progress-pending {
+  opacity: 0.72;
+}
+
+@keyframes progress-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.35);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(22, 119, 255, 0.12);
+  }
+}
+
+/* 进度弹窗 */
+.modal-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  background: #fff;
+  border-radius: 10px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+}
+
+.modal-progress {
+  width: min(1080px, 92vw);
+  max-height: 90vh;
+  padding: 16px 18px 18px;
+  gap: 10px;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.modal-title {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.progress-toolbar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.progress-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 10px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  font-size: 12px;
+}
+
+.progress-input-id {
+  flex: 0 0 160px;
+}
+
+.progress-error {
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #fff1f0;
+  color: #cf1322;
+  font-size: 12px;
+}
+
+.progress-summary {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  padding: 8px 12px;
+  border-radius: 6px;
+  background: #fafafa;
+  font-size: 12px;
+  color: #595959;
+}
+
+.progress-legend {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+
+.progress-legend .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-left: 8px;
+}
+
+.progress-legend .dot.done {
+  background: #389e0d;
+}
+
+.progress-legend .dot.current {
+  background: #1677ff;
+}
+
+.progress-legend .dot.rejected {
+  background: #cf1322;
+}
+
+.progress-canvas {
+  height: 420px;
+  border: 1px solid #f0f0f0;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.progress-raw {
+  font-size: 12px;
+  color: #595959;
+}
+
+.progress-raw summary {
+  cursor: pointer;
+  padding: 4px 0;
+}
+
+.progress-raw textarea {
+  width: 100%;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  font-family: Consolas, Monaco, monospace;
+  font-size: 11px;
+  resize: vertical;
+}
+
+
