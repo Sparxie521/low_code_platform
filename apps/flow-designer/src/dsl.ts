@@ -160,6 +160,17 @@ export interface FlowDSL {
   edges: FlowDSLEdge[];
 }
 
+/** 运行态节点状态（第 5 周：流程进度图） */
+export type NodeProgressStatus = 'done' | 'current' | 'pending' | 'rejected';
+
+export interface NodeProgress {
+  status: NodeProgressStatus;
+  /** 会签节点已同意人数 */
+  approved?: number;
+  /** 会签节点应参与人数（不含已取消） */
+  total?: number;
+}
+
 /** 画布节点的 data 结构 */
 export interface FlowCanvasNodeData extends Record<string, unknown> {
   nodeType: FlowNodeType;
@@ -168,6 +179,8 @@ export interface FlowCanvasNodeData extends Record<string, unknown> {
   countersign?: CountersignConfig;
   reject?: RejectConfig;
   fieldPermissions?: FieldPermission[];
+  /** 仅在流程进度图中注入，编辑态为空 */
+  progress?: NodeProgress;
 }
 
 export type FlowCanvasNode = Node<FlowCanvasNodeData>;

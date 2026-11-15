@@ -3,6 +3,8 @@ import {
   ReactFlow,
   Background,
   Controls,
+  MiniMap,
+  Panel,
   addEdge,
   applyNodeChanges,
   applyEdgeChanges,
@@ -13,6 +15,7 @@ import {
 } from '@xyflow/react';
 import DesignerNode from './DesignerNode';
 import { DND_MIME } from './NodePanel';
+import { autoLayout } from '../layout';
 import {
   NODE_TYPE_META,
   type FlowCanvasEdge,
@@ -122,8 +125,14 @@ export default function FlowCanvas({
   setNodes,
   setEdges,
 }: Props) {
-  const { screenToFlowPosition } = useReactFlow();
+  const { screenToFlowPosition, fitView } = useReactFlow();
   const idRef = useRef(2);
+
+  /** 一键自动排版：按层级从左到右重排，并回到合适视野 */
+  const handleAutoLayout = useCallback(() => {
+    setNodes((ns) => autoLayout(ns, edges));
+    window.setTimeout(() => fitView({ padding: 0.2, duration: 300 }), 60);
+  }, [edges, setNodes, fitView]);
 
   const onNodesChange = useCallback(
     (changes: NodeChange<FlowCanvasNode>[]) =>
@@ -240,6 +249,20 @@ export default function FlowCanvas({
       >
         <Background gap={16} />
         <Controls />
+        <MiniMap
+          pannable
+          zoomable
+          nodeStrokeWidth={2}
+          maskColor="rgba(240, 242, 245, 0.65)"
+          nodeColor={(n) =>
+            NODE_TYPE_META[(n.data as FlowCanvasNodeData).nodeType]?.color ?? '#d9d9d9'
+          }
+        />
+        <Panel position="top-right">
+          <button className="canvas-action" onClick={handleAutoLayout}>
+            自动排版
+          </button>
+        </Panel>
       </ReactFlow>
       {selectedNodeId == null && selectedEdgeId == null && (
         <div className="canvas-tip">点击节点配置审批/会签/驳回；点击连线配置分支条件</div>

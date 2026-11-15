@@ -19,10 +19,11 @@ function DesignerNode({ data, selected }: NodeProps<FlowCanvasNode>) {
   const readonlyCount = data.fieldPermissions?.filter((p) => p.readonly).length ?? 0;
   const assigneeCount = data.countersign?.assignees.length ?? 0;
   const modeLabel = COUNTERSIGN_MODE_META[data.countersign?.policy.mode ?? 'all'].label;
+  const progress = data.progress;
 
   return (
     <div
-      className="designer-node"
+      className={`designer-node${progress ? ` progress-${progress.status}` : ''}`}
       style={{
         borderColor: selected ? meta.color : '#d9d9d9',
         background: meta.bg,
@@ -33,6 +34,18 @@ function DesignerNode({ data, selected }: NodeProps<FlowCanvasNode>) {
       <span className="designer-node-label" style={{ color: meta.color }}>
         {data.label}
       </span>
+
+      {progress && (
+        <span className={`node-progress ${progress.status}`}>
+          {progress.status === 'done' && '✓ 已完成'}
+          {progress.status === 'current' && '● 进行中'}
+          {progress.status === 'pending' && '○ 待审批'}
+          {progress.status === 'rejected' && '✗ 已驳回'}
+          {isCountersign && progress.total != null && progress.total > 0
+            ? ` · ${progress.approved ?? 0}/${progress.total}`
+            : ''}
+        </span>
+      )}
 
       {isApproval && (
         <span
