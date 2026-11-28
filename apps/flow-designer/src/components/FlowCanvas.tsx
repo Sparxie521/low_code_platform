@@ -27,48 +27,79 @@ import {
 const nodeTypes = { designer: DesignerNode };
 
 /**
- * 第 4 周验收链路：
- * 开始 → 导师审批（可驳回发起人）→ 排他网关
- *   ├─ days > 7 → 三人会签 → 结束
- *   └─ 默认分支 → 结束
+ * 验收场景链路（需求规格说明书 4.6）：
+ * 开始 → 导师审批 → 价值排他网关
+ *   ├─ value > 50000 → 院系领导审批 → 天数网关
+ *   └─ 默认分支 → 天数网关
+ * 天数网关
+ *   ├─ days > 7 → 抄送实验中心主任 → 管理员与设备负责人会签
+ *   └─ 默认分支 → 管理员与设备负责人会签
+ * 会签（两人全票通过）→ 结束
  */
 const defaultNodes: FlowCanvasNode[] = [
   {
     id: 'start',
     type: 'designer',
-    position: { x: 40, y: 190 },
+    position: { x: 40, y: 220 },
     data: { nodeType: 'start', label: '开始' },
   },
   {
     id: 't1',
     type: 'designer',
-    position: { x: 210, y: 190 },
+    position: { x: 250, y: 220 },
     data: {
       nodeType: 'userTask',
       label: '导师审批',
-      assignee: { source: 'user', value: 'u-3001' },
+      assignee: { source: 'user', value: 'u-3002' },
       fieldPermissions: [{ field: 'deviceName', readonly: true }],
       reject: { enabled: true, target: 'initiator' },
     },
   },
   {
-    id: 'gw',
+    id: 'gwValue',
     type: 'designer',
-    position: { x: 420, y: 190 },
+    position: { x: 470, y: 220 },
+    data: { nodeType: 'exclusiveGateway', label: '价值分支' },
+  },
+  {
+    id: 't2',
+    type: 'designer',
+    position: { x: 690, y: 100 },
+    data: {
+      nodeType: 'userTask',
+      label: '院系领导审批',
+      assignee: { source: 'user', value: 'u-3001' },
+      fieldPermissions: [{ field: 'value', readonly: true }],
+      reject: { enabled: true, target: 'previous' },
+    },
+  },
+  {
+    id: 'gwDays',
+    type: 'designer',
+    position: { x: 920, y: 220 },
     data: { nodeType: 'exclusiveGateway', label: '天数分支' },
+  },
+  {
+    id: 'cc',
+    type: 'designer',
+    position: { x: 1140, y: 60 },
+    data: {
+      nodeType: 'cc',
+      label: '抄送实验中心主任',
+      ccTo: [{ source: 'user', value: 'u-1002' }],
+    },
   },
   {
     id: 'cs',
     type: 'designer',
-    position: { x: 630, y: 60 },
+    position: { x: 1370, y: 220 },
     data: {
       nodeType: 'countersign',
-      label: '设备会签',
+      label: '管理员与设备负责人会签',
       countersign: {
         assignees: [
-          { source: 'user', value: 'u-1001' },
-          { source: 'user', value: 'u-1002' },
           { source: 'user', value: 'u-2001' },
+          { source: 'user', value: 'u-2002' },
         ],
         policy: { mode: 'all', rejectPolicy: 'oneVoteVeto' },
       },
@@ -77,18 +108,35 @@ const defaultNodes: FlowCanvasNode[] = [
   {
     id: 'end',
     type: 'designer',
-    position: { x: 880, y: 190 },
+    position: { x: 1610, y: 220 },
     data: { nodeType: 'end', label: '结束' },
   },
 ];
 
 const defaultEdges: FlowCanvasEdge[] = [
   { id: 'e-start-t1', source: 'start', target: 't1' },
-  { id: 'e-t1-gw', source: 't1', target: 'gw' },
+  { id: 'e-t1-gwValue', source: 't1', target: 'gwValue' },
   {
-    id: 'e-gw-cs',
-    source: 'gw',
-    target: 'cs',
+    id: 'e-gwValue-t2',
+    source: 'gwValue',
+    target: 't2',
+    data: {
+      mode: 'rule',
+      condition: 'value > 50000',
+      rule: { field: 'value', operator: '>', value: '50000' },
+    },
+  },
+  {
+    id: 'e-gwValue-gwDays',
+    source: 'gwValue',
+    target: 'gwDays',
+    data: { mode: 'expression', isDefault: true },
+  },
+  { id: 'e-t2-gwDays', source: 't2', target: 'gwDays' },
+  {
+    id: 'e-gwDays-cc',
+    source: 'gwDays',
+    target: 'cc',
     data: {
       mode: 'rule',
       condition: 'days > 7',
@@ -96,11 +144,12 @@ const defaultEdges: FlowCanvasEdge[] = [
     },
   },
   {
-    id: 'e-gw-end',
-    source: 'gw',
-    target: 'end',
+    id: 'e-gwDays-cs',
+    source: 'gwDays',
+    target: 'cs',
     data: { mode: 'expression', isDefault: true },
   },
+  { id: 'e-cc-cs', source: 'cc', target: 'cs' },
   { id: 'e-cs-end', source: 'cs', target: 'end' },
 ];
 
@@ -186,6 +235,9 @@ export default function FlowCanvas({
           assignees: [],
           policy: { mode: 'all', rejectPolicy: 'oneVoteVeto' },
         };
+      }
+      if (nodeType === 'cc') {
+        data.ccTo = [];
       }
       setNodes((ns) =>
         ns.concat({
