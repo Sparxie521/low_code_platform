@@ -139,6 +139,8 @@ export interface FlowDSLNode {
    * 动态来源（角色 / 部门负责人 / 表单字段）不会出现在这里。
    */
   assignees?: string[];
+  /** 抄送节点的抄送对象（不阻塞流程、无需确认） */
+  ccTo?: AssigneeConfig[];
   reject?: RejectConfig;
   fieldPermissions?: FieldPermission[];
 }
@@ -177,6 +179,8 @@ export interface FlowCanvasNodeData extends Record<string, unknown> {
   label: string;
   assignee?: AssigneeConfig;
   countersign?: CountersignConfig;
+  /** 抄送节点的抄送对象 */
+  ccTo?: AssigneeConfig[];
   reject?: RejectConfig;
   fieldPermissions?: FieldPermission[];
   /** 仅在流程进度图中注入，编辑态为空 */
@@ -197,7 +201,12 @@ export function resolveAssigneeUserIds(assignee: AssigneeConfig | undefined): st
 }
 
 export function resolveCountersignUserIds(config: CountersignConfig | undefined): string[] {
-  const ids = (config?.assignees ?? [])
+  return resolveAssigneeListUserIds(config?.assignees);
+}
+
+/** 把审批人来源列表里能静态确定的用户 id 摊平成去重数组（会签 / 抄送共用） */
+export function resolveAssigneeListUserIds(list: AssigneeConfig[] | undefined): string[] {
+  const ids = (list ?? [])
     .filter((a) => a.source === 'user')
     .map((a) => a.value?.trim() ?? '')
     .filter(Boolean);
@@ -240,6 +249,10 @@ export function toFlowDSL(nodes: FlowCanvasNode[], edges: FlowCanvasEdge[]): Flo
       if (n.data.countersign) {
         node.countersign = n.data.countersign;
         node.assignees = resolveCountersignUserIds(n.data.countersign);
+      }
+      if (n.data.ccTo?.length) {
+        node.ccTo = n.data.ccTo;
+        node.assignees = resolveAssigneeListUserIds(n.data.ccTo);
       }
       if (n.data.reject) node.reject = n.data.reject;
       if (n.data.fieldPermissions?.length) {
@@ -505,6 +518,28 @@ export function validateFlowDSL(
       if (dynamicSources.length > 0) {
         problems.push(
           `会签节点 ${label} 含运行时动态来源（${[
+            ...new Set(dynamicSources.map((a) => ASSIGNEE_SOURCE_META[a.source].label)),
+          ].join('、')}），后端只解析用户 id 数组，请改为「指定某个人」`,
+        );
+      }
+    }
+
+    if (n.type === 'cc') {
+      const ccTo = n.ccTo ?? [];
+      if (ccTo.length === 0) {
+        problems.push(`抄送节点 ${label} 未配置抄送人`);
+      }
+      ccTo.forEach((assignee, index) => {
+        if (assignee.source !== 'deptLeader' && !assignee.value?.trim()) {
+          problems.push(
+            `抄送节点 ${label} 第 ${index + 1} 个来源「${ASSIGNEE_SOURCE_META[assignee.source].label}」未选择具体值`,
+          );
+        }
+      });
+      const dynamicSources = ccTo.filter((a) => a.source !== 'user');
+      if (dynamicSources.length > 0) {
+        problems.push(
+          `抄送节点 ${label} 含运行时动态来源（${[
             ...new Set(dynamicSources.map((a) => ASSIGNEE_SOURCE_META[a.source].label)),
           ].join('、')}），后端只解析用户 id 数组，请改为「指定某个人」`,
         );
