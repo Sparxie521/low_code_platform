@@ -18,6 +18,7 @@ function DesignerNode({ data, selected }: NodeProps<FlowCanvasNode>) {
   const isCountersign = data.nodeType === 'countersign';
   const readonlyCount = data.fieldPermissions?.filter((p) => p.readonly).length ?? 0;
   const assigneeCount = data.countersign?.assignees.length ?? 0;
+  const ccTo = data.ccTo ?? [];
   const modeLabel = COUNTERSIGN_MODE_META[data.countersign?.policy.mode ?? 'all'].label;
   const progress = data.progress;
 
@@ -65,6 +66,17 @@ function DesignerNode({ data, selected }: NodeProps<FlowCanvasNode>) {
       {isApproval && readonlyCount > 0 && (
         <span className="designer-node-assignee" style={{ color: meta.color }}>
           {readonlyCount} 个字段只读
+        </span>
+      )}
+
+      {data.nodeType === 'cc' && (
+        <span
+          className="designer-node-assignee"
+          style={{ color: ccTo.length > 0 ? meta.color : '#cf1322' }}
+        >
+          {ccTo.length > 0
+            ? `抄送 · ${ccTo.map((a) => describeAssignee(a)).join('、')}`
+            : '抄送 · 未配置抄送人'}
         </span>
       )}
 

@@ -63,9 +63,12 @@ export default function NodeConfigPanel({
   const isCountersign = nodeType === 'countersign';
   const isApproval = APPROVAL_NODE_TYPES.includes(nodeType);
   const isGateway = nodeType === 'exclusiveGateway';
+  const isCc = nodeType === 'cc';
 
   const [csSource, setCsSource] = useState<AssigneeSource>('user');
   const [csValue, setCsValue] = useState('');
+  const [ccSource, setCcSource] = useState<AssigneeSource>('user');
+  const [ccValue, setCcValue] = useState('');
 
   const readonlyFields = new Map(fieldPermissions.map((p) => [p.field, p.readonly]));
 
@@ -118,6 +121,28 @@ export default function NodeConfigPanel({
     updateCountersign({
       assignees: countersign.assignees.filter((_, i) => i !== index),
     });
+  };
+
+  // ---------- 抄送 ----------
+  const ccTo = node.data.ccTo ?? [];
+  const updateCcTo = (next: AssigneeConfig[]) => {
+    onChange(node.id, { ccTo: next });
+  };
+
+  const addCcAssignee = () => {
+    const value = ccValue.trim();
+    if (ccSource !== 'deptLeader' && !value) return;
+    const next: AssigneeConfig =
+      ccSource === 'deptLeader' ? { source: ccSource } : { source: ccSource, value };
+    if (ccTo.some((a) => a.source === next.source && (a.value ?? '') === (next.value ?? ''))) {
+      return;
+    }
+    updateCcTo([...ccTo, next]);
+    setCcValue('');
+  };
+
+  const removeCcAssignee = (index: number) => {
+    updateCcTo(ccTo.filter((_, i) => i !== index));
   };
 
   // ---------- 驳回 ----------
@@ -469,6 +494,101 @@ export default function NodeConfigPanel({
               )}
             </>
           )}
+        </>
+      ) : isCc ? (
+        <>
+          <div className="config-section-title">
+            抄送对象
+            <span className="config-section-actions">
+              <span className="count-badge">{ccTo.length} 个来源</span>
+            </span>
+          </div>
+
+          {ccTo.length === 0 ? (
+            <div className="assignee-resolved warning">
+              尚未配置抄送人，导出校验会失败。
+            </div>
+          ) : (
+            <div className="cs-assignee-list">
+              {ccTo.map((a, index) => (
+                <div key={`${a.source}-${a.value ?? ''}-${index}`} className="cs-assignee-row">
+                  <span>
+                    {index + 1}. {describeAssignee(a)}
+                    <span className="cs-source-tag">{ASSIGNEE_SOURCE_META[a.source].label}</span>
+                  </span>
+                  <button className="link danger" onClick={() => removeCcAssignee(index)}>
+                    移除
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="assignee-add">
+            <select
+              value={ccSource}
+              onChange={(e) => {
+                setCcSource(e.target.value as AssigneeSource);
+                setCcValue('');
+              }}
+            >
+              {ASSIGNEE_SOURCES.map(([source, m]) => (
+                <option key={source} value={source}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
+
+            {ccSource === 'user' && (
+              <select value={ccValue} onChange={(e) => setCcValue(e.target.value)}>
+                <option value="">选择用户</option>
+                {DEPARTMENTS.map((d) => (
+                  <optgroup key={d.id} label={d.name}>
+                    {USERS.filter((u) => u.deptId === d.id).map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))}
+              </select>
+            )}
+
+            {ccSource === 'role' && (
+              <select value={ccValue} onChange={(e) => setCcValue(e.target.value)}>
+                <option value="">选择角色</option>
+                {ROLES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.name}（{r.id}）
+                  </option>
+                ))}
+              </select>
+            )}
+
+            {ccSource === 'deptLeader' && (
+              <span className="assignee-resolved-inline">按发起人部门自动解析</span>
+            )}
+
+            {ccSource === 'formField' && (
+              <input
+                value={ccValue}
+                placeholder="如 applicant.tutor"
+                onChange={(e) => setCcValue(e.target.value)}
+              />
+            )}
+
+            <button
+              className="primary"
+              disabled={ccSource !== 'deptLeader' && !ccValue.trim()}
+              onClick={addCcAssignee}
+            >
+              添加抄送人
+            </button>
+          </div>
+
+          <div className="assignee-resolved">
+            抄送不阻塞流程且无需确认，仅生成知会记录，到达本节点后流程自动继续。
+          </div>
         </>
       ) : isGateway ? (
         <>
