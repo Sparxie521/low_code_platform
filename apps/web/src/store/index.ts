@@ -22,6 +22,8 @@ export const store = configureStore({
           fields: fromFormSchema(draft),
           rules: draft.rules ?? [],
           selectedId: null,
+          past: [],
+          future: [],
         },
       }
     : undefined,

@@ -88,6 +88,42 @@ body {
   flex: 0 0 200px;
 }
 
+/* ---- 拖拽 / 属性面板 ---- */
+
+.canvas-drop {
+  min-height: 320px;
+  padding: 4px;
+  border-radius: 8px;
+  transition: background-color 0.15s ease;
+}
+
+.canvas-drop.is-over {
+  background: #f0f7ff;
+}
+
+.drag-handle {
+  color: #bfbfbf;
+  cursor: grab;
+  letter-spacing: -2px;
+  padding: 0 4px;
+  user-select: none;
+}
+
+.drag-handle:active {
+  cursor: grabbing;
+}
+
+.property-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+
+.palette-item {
+  cursor: grab;
+}
+
 .field-meta {
   flex: 1 1 auto;
   display: flex;
