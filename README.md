@@ -1,65 +1,98 @@
 # 低代码表单与流程设计器
 
-> 让不会写代码的人，通过拖拽搭出「填表 + 审批」类应用；并且能把表单导出成**可本地运行**的 React 工程。
+> 让不会写代码的人，通过拖拽搭出「填表 + 审批」类应用；表单配置能导出成 DSL，最终目标是导出可本地运行的 React 工程。
 
-软件设计与体系结构 · 8 周课程项目 · 当前进度：**第 2 周（基础框架）**
+软件设计与体系结构 · 第九组 · 当前进度：**第 6 周（原型联调）**
 
 ---
 
 ## 现在能跑的是什么
 
-第 1 周把「装依赖 → 起服务 → 提交 → CI 变绿」的链路打通；第 2 周表单侧已经能真正用起来：
+`pnpm dev` 一条命令起三个应用，都是能点、能填、能提交的真页面：
 
-- `pnpm dev` 同时起三个应用：前端 <http://localhost:5173>、后端 <http://localhost:3000>、流程设计器 <http://localhost:5174>
-- 前端 `/api/*` 通过 Vite 代理转给后端，开发时不用配跨域
-- `GET /api/health` 返回 `{ "status": "ok" }`
-- **表单设计器**：6 个基础组件（单行文本 / 多行文本 / 数字 / 下拉 / 日期 / 开关）加进画布、上下排序、删除，画布自动存浏览器本地（刷新还在）
-- **预览**：同一份 DSL 渲染出可填写的表单，必填校验生效，提交后能看到 JSON
-- **DSL**：随时查看 / 复制当前表单的 DSL，就是给 A 的 Schema 和 D 的接口用的合同
-- 8 个 workspace 包（3 个应用 + 5 个包）各就各位，B / C / D 可以直接在自己的目录里开工
-- 提交前自动 lint + 格式化，提交信息不合规范会被拦下；PR 上 CI 跑 lint / 类型检查 / 单测 / 构建
+| 应用       | 地址                               | 现在能做什么                                                               |
+| ---------- | ---------------------------------- | -------------------------------------------------------------------------- |
+| 表单设计器 | <http://localhost:5173>            | 拖拽加字段、属性面板、撤销重做、预览、DSL 导出、待办页、审批演示页         |
+| 后端       | <http://localhost:3000/api/health> | 健康检查 + 演示级流程引擎（发起 / 待办 / 审批 / 实例详情）                 |
+| 流程设计器 | <http://localhost:5174>            | 拖节点、连线、条件分支、会签配置、自动排版、小地图、流程进度、导出流程 DSL |
 
-![第 2 周：六个基础组件、画布与预览](docs/assets/week2-designer.png)
+### 表单侧
+
+- **9 个物料**：单行文本、多行文本、数字、下拉选择、日期、日期范围、人员选择、开关、计算字段
+- **拖拽**：从左侧面板拖进画布，画布内拖动排序（dnd-kit）
+- **属性面板**：改标题、字段名、必填、占位符、下拉选项、数字范围、计算表达式
+- **撤销 / 重做**：30 步历史，`Ctrl+Z` / `Ctrl+Y`，顶栏也有按钮
+- **预览**：同一份 DSL 渲染成可填表单，必填 / 数字范围 / 日期范围校验生效，提交后输出校验结果和 JSON
+- **联动与计算**：`rules` 控制显隐 / 必填 / 只读（如「借用天数 > 7 时延期理由必填」），`computed` 字段自动求值（如「总价 = 单价 × 数量」）
+- **草稿**：自动存浏览器本地，刷新不丢
+
+### 审批侧（演示版）
+
+「审批演示」页签里可以完整走一遍：
+
+1. 填设备借用表单 → 点 **发起申请**
+2. 切到 **张老师** 账号 → 待办里点开 → **同意**
+3. 天数 > 7 时进入 **三人会签**，李主任 / 王管理员 / 赵老师各自同意
+4. 全部同意 → 实例变 **已完成**；任意一人驳回 → **已驳回**
+
+接口见 [docs/approval-demo.md](docs/approval-demo.md)：`POST /api/instances`、`GET /api/my-todo`、`POST /api/tasks/:id/act`、`GET /api/instances/:id`。
+
+![第 6 周：拖拽、属性面板与撤销重做](docs/assets/week6-designer.png)
+
+## 一条能演示的链路（约 2 分钟）
+
+```bash
+pnpm install && pnpm dev
+```
+
+1. 5173 →「设计器」→ **加载示例**：10 个字段、含联动规则
+2. 选中「延期理由」，右侧属性面板改标题 → `Ctrl+Z` 撤回 → `Ctrl+Y` 重做
+3. 切「预览」：选借用时间 `11-01 → 11-11` → 天数自动 11 → 延期理由变必填
+4. 切「审批演示」：填表发起 → 切账号审批 → 会签 → 已完成
+5. 5174 → 流程设计器：拖「开始 → 审批 → 结束」，点自动排版，导出 DSL
 
 ## 技术栈
 
-| 层次      | 选型                                                    | 为什么                                      |
-| --------- | ------------------------------------------------------- | ------------------------------------------- |
-| 前端框架  | React 18 + TypeScript + Vite                            | 拖拽、流程图相关生态最全                    |
-| 状态管理  | Redux Toolkit（设计器）/ Zustand（页面态）              | 设计器要撤销重做，放 Redux 好做             |
-| UI        | Ant Design 5                                            | 表单组件齐全，省时间                        |
-| 表单拖拽  | React-DnD（第 2 周接入）                                | 支持拖进容器嵌套                            |
-| 流程画布  | React Flow + dagre（第 2 周接入）                       | 自定义节点、自动排版                        |
-| 代码编辑  | Monaco Editor（第 3 周接入）                            | 编辑 DSL 与条件表达式，带补全               |
-| DSL 校验  | JSON Schema + Ajv（第 2 周接入）                        | 前后端共用一份 Schema                       |
-| 后端      | Node.js + NestJS + Prisma + MySQL 8（第 2 周接 Prisma） | 前后端同一种语言，类型定义可共用            |
-| 表达式    | jsep + 自研求值器（第 2 周实现）                        | 条件解析成语法树再算，不用 `eval`           |
-| 测试/工程 | Vitest · Playwright · pnpm workspace · GitHub Actions   | 单测 + 端到端 + 一个仓库多包 + 提交自动检查 |
+| 层次     | 选型                                                                   | 状态                          |
+| -------- | ---------------------------------------------------------------------- | ----------------------------- |
+| 前端     | React 18 + TypeScript + Vite                                           | ✅                            |
+| 状态     | Redux Toolkit（设计器，含撤销栈）                                      | ✅                            |
+| UI       | Ant Design 5                                                           | ✅                            |
+| 拖拽     | **@dnd-kit**（最初计划的 React-DnD 换成了 dnd-kit，Playwright 可驱动） | ✅                            |
+| 流程画布 | React Flow + dagre 自动排版                                            | ✅                            |
+| 表达式   | 自研求值器（词法 + 递归下降，不用 `eval`）                             | ✅                            |
+| 后端     | NestJS（tsc 构建，dev 用 ts-node）                                     | ✅ 骨架 + 演示引擎            |
+| 流程引擎 | 顺序流 + 排他网关 + 会签（全票 / 一票否决）                            | ✅ 演示版，内存存储           |
+| DSL 校验 | JSON Schema + Ajv                                                      | ⏳ 未接入                     |
+| 数据库   | Prisma + MySQL 8                                                       | ⏳ 未接入（引擎目前内存存储） |
+| 代码生成 | 导出 React 工程                                                        | ⏳ 未接入                     |
+| 测试     | Vitest（单测）+ Playwright（端到端）+ GitHub Actions                   | ✅                            |
 
 ## 目录结构
 
 ```
-lowcode-platform/
+low_code_platform/
 ├─ apps/
-│  ├─ web/                 前端：表单设计器 / 运行时页面（B、E）
-│  ├─ api/                 后端：DSL 校验与版本、流程引擎、代码生成、用户（D）
-│  └─ flow-designer/       流程设计器原型：画布、节点面板、连线、DSL 导出（C）
+│  ├─ web/                    表单设计器 / 预览 / 待办 / 审批演示
+│  │  ├─ src/materials/       9 个物料（每个组件一个文件 + 注册中心）
+│  │  ├─ src/designer/        组件面板、画布（拖拽）、属性面板
+│  │  ├─ src/renderer/        DSL 渲染、联动规则、计算字段、校验
+│  │  ├─ src/runtime/         待办页、审批演示页
+│  │  ├─ src/store/           设计器状态 + 30 步撤销栈
+│  │  └─ e2e/                 Playwright 用例（11 条）
+│  ├─ api/                    NestJS：健康检查 + workflow 引擎/接口
+│  └─ flow-designer/          流程设计器（独立应用，5174）
 ├─ packages/
-│  ├─ dsl-schema/          表单与流程 DSL 的类型 + JSON Schema + Ajv（A）
-│  ├─ expression/          条件表达式解析与求值（A）
-│  ├─ materials/           物料协议与注册中心（E + B）
-│  ├─ renderer/            运行时表单渲染（E）
-│  └─ codegen/             导出 React 工程（D）
-├─ docs/                   文档、竞品对比、看板配置、ADR
-├─ scripts/                setup-github.ps1、verify.ps1
-├─ .github/                CI、Issue / PR 模板
-└─ .husky/                 pre-commit、commit-msg
+│  ├─ dsl-schema/             DSL 类型（草案 v1-draft）
+│  ├─ expression/             表达式求值（13 个单测）
+│  ├─ materials/              物料协议与注册中心
+│  ├─ renderer/               运行时渲染（占位）
+│  └─ codegen/                代码生成（占位）
+├─ docs/                      文档、竞品对比、看板配置、ADR、周报
+├─ scripts/                   setup-github.ps1、verify.ps1
+├─ .github/                   CI（quality / e2e / commitlint）
+└─ .husky/                    pre-commit、commit-msg
 ```
-
-各包当前都是**能编译、能测试的占位实现**：真正的逻辑按第 2–6 周的分工往里填，接口草案见各包 `src/index.ts` 的注释。
-
-> `apps/flow-designer` 是 C 在第 2 周交的画布原型，独立跑在 5174，和 `apps/web` 用同一套 React / Vite / Ant Design 版本。
-> 第 3 周把可复用的画布与 DSL 代码并进 `apps/web`，这个应用随后删除——不要在两处并行加功能。
 
 ## 快速开始
 
@@ -68,14 +101,11 @@ lowcode-platform/
 ```bash
 git clone https://github.com/Sparxie521/low_code_platform.git
 cd low_code_platform
-pnpm install          # 会顺带装好 husky 钩子
-pnpm dev              # web 5173 / api 3000 / flow-designer 5174
+pnpm install     # 会装好 husky 钩子
+pnpm dev         # web 5173 / api 3000 / flow-designer 5174
 ```
 
-浏览器打开 <http://localhost:5173>，页面能出来、控制台无报错，就说明环境没问题。
-后端自检：<http://localhost:3000/api/health>。流程设计器：<http://localhost:5174>。
-
-只想起其中一个：
+只起其中一个：
 
 ```bash
 pnpm --filter @lowcode/web dev
@@ -85,50 +115,63 @@ pnpm --filter @lowcode/flow-designer dev
 
 ## 常用命令
 
-| 命令                      | 作用                                            |
-| ------------------------- | ----------------------------------------------- |
-| `pnpm dev`                | 并行起所有应用（web / api / flow-designer）     |
-| `pnpm build`              | 递归构建所有包（后端 `tsc`，前端 `vite build`） |
-| `pnpm lint`               | ESLint（零警告才算过）                          |
-| `pnpm lint:fix`           | ESLint 自动修复                                 |
-| `pnpm format`             | Prettier 格式化全仓库                           |
-| `pnpm typecheck`          | 递归 `tsc --noEmit`                             |
-| `pnpm test`               | 递归跑 Vitest                                   |
-| `pnpm verify`             | 本地跑一遍 CI 的四步（提交 PR 前必过）          |
-| `pwsh scripts/verify.ps1` | 同上，带每步耗时；`-SkipBuild` 可跳过构建       |
+| 命令                                  | 作用                                                         |
+| ------------------------------------- | ------------------------------------------------------------ |
+| `pnpm dev`                            | 并行起三个应用                                               |
+| `pnpm build`                          | 递归构建（api 用 tsc，前端用 vite）                          |
+| `pnpm lint` / `pnpm lint:fix`         | ESLint（零警告才算过）                                       |
+| `pnpm format`                         | Prettier 格式化全仓库                                        |
+| `pnpm typecheck`                      | 递归 `tsc --noEmit`                                          |
+| `pnpm test`                           | 递归跑 Vitest 单测                                           |
+| `pnpm verify`                         | 本地跑一遍 CI 的四步                                         |
+| `pnpm --filter @lowcode/web test:e2e` | 跑 Playwright 端到端（首次需 `playwright install chromium`） |
+| `pwsh scripts/verify.ps1`             | 同上，带每步耗时；`-SkipBuild` 跳过构建                      |
+
+## 测试与 CI
+
+- 单测：web 56 个、api 10 个、expression 13 个、其余包 8 个
+- 端到端：11 条 Playwright 用例（设计器拖拽/属性/撤销、预览联动与计算、待办页）
+- CI 三个 job：质量门禁（lint / typecheck / test / build）、端到端（Chromium）、PR 提交信息校验
 
 ## 分支与提交
 
 - `main` 只放能跑、CI 绿、可演示的代码；`dev` 是日常集成分支
-- 功能分支：`feat/<scope>-<简述>`、`fix/<scope>-<简述>`，例：`feat/materials-date-picker`
-- 合并走 PR，至少 1 人评审；PR 模板里有自测清单
-- 提交信息：`<type>(<scope>): <中文简述>`，例：`feat(renderer): 支持 visibleWhen 联动`
-- 一次提交只做一件事；不要提交 `dist/`、`node_modules/`
+- 功能分支 `feat/<scope>-<简述>`、`fix/<scope>-<简述>`，合并走 PR
+- 提交信息 `<type>(<scope>): <中文简述>`，例：`feat(web): 设计器支持拖拽`
+- 合并用 Squash；`dev` 只向前快进到 `main`
 
-完整规则见 [CONTRIBUTING.md](docs/CONTRIBUTING.md)，新人上手见 [docs/onboarding.md](docs/onboarding.md)。
+完整规则见 [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md)。
 
 ## 分工
 
-| 成员 | 角色        | 主要负责                                                                 | 备份 |
-| ---- | ----------- | ------------------------------------------------------------------------ | ---- |
-| A    | 组长 / 架构 | 整体架构、DSL Schema、流程引擎（状态机、网关、会签）、进度与代码评审     | D    |
-| B    | 前端 · 表单 | 表单设计器：拖拽画布、组件库、属性面板、联动、撤销重做、物料插件体系     | C    |
-| C    | 前端 · 流程 | 流程设计器：画布、节点配置、条件编辑、发布前检查、调试面板、Monaco       | B    |
-| D    | 后端        | NestJS 服务、数据库、DSL 校验与版本、代码生成器、用户角色部门            | A    |
-| E    | 全栈 / 测试 | 仓库与工程化、运行时（渲染器、待办审批页、进度图）、测试、文档、对抗演练 | B    |
+| 成员 | 角色        | 主要负责                                               | 备份 |
+| ---- | ----------- | ------------------------------------------------------ | ---- |
+| A    | 组长 / 架构 | 整体架构、DSL Schema、流程引擎（状态机、网关、会签）   | D    |
+| B    | 前端 · 表单 | 表单设计器：画布、组件库、属性面板、联动、撤销重做     | C    |
+| C    | 前端 · 流程 | 流程设计器：画布、节点配置、条件编辑、自动排版、进度图 | B    |
+| D    | 后端        | NestJS 服务、数据库、DSL 校验与版本、代码生成          | A    |
+| E    | 全栈 / 测试 | 仓库与工程化、渲染器、待办审批页、测试、文档           | B    |
 
-## 8 周节奏
+## 8 周节奏与现状
 
-| 周  | 主题       | 里程碑                                           |
-| --- | ---------- | ------------------------------------------------ |
-| W1  | 调研与设计 | 架构定型：DSL Schema v1 评审通过、仓库和 CI 搭好 |
-| W2  | 基础框架   | 各模块在 Schema v1 上搭起来，能互相调用          |
-| W3  | 设计器核心 | 两个设计器能生成合法 DSL 并保存到后端            |
-| W4  | 分支与会签 | 条件分支、会签 / 或签能跑通                      |
-| W5  | 端到端集成 | demo 从设计到审批结束，两条分支都走通            |
-| W6  | 功能增强   | 代码生成、调试模式、模板                         |
-| W7  | 完善与文档 | 功能冻结，只修缺陷                               |
-| W8  | 对抗准备   | 稳定版上线、两次演练、答辩材料                   |
+| 周  | 主题       | 计划里程碑                 | 现状                                      |
+| --- | ---------- | -------------------------- | ----------------------------------------- |
+| W1  | 调研与设计 | 架构、仓库、CI             | ✅ 完成                                   |
+| W2  | 基础框架   | 物料、画布、预览、数据链路 | ✅ 完成                                   |
+| W3  | 设计器核心 | 两个设计器生成合法 DSL     | 🟡 表单侧完成；流程设计器仍是独立应用     |
+| W4  | 分支与会签 | 网关、会签、驳回           | 🟡 引擎演示版完成（未接数据库）           |
+| W5  | 端到端集成 | 设计 → 审批结束            | 🟡 演示链路可跑通；正式后端未接入         |
+| W6  | 功能增强   | 代码生成、调试模式、模板   | ⏳ 进行中（拖拽/属性/审批链路已提前完成） |
+| W7  | 完善与文档 | 功能冻结，只修缺陷         | ⏳                                        |
+| W8  | 对抗准备   | 稳定版、演练、答辩         | ⏳                                        |
+
+## 当前限制
+
+- 流程引擎的数据在**内存**里，重启 api 就清空；D 的 Prisma 接入后替换 `WorkflowService` 存储即可
+- 驳回只会把实例置为「已驳回」，没有「退回发起人重提」；撤回、转交、或签、并行网关未实现
+- 设计器还不能可视化配置联动规则，`rules` 目前写在示例 DSL 里
+- 流程设计器（5174）还没并进主应用，演示时是两个页面
+- 代码生成、移动端预览、Ajv 校验未接入
 
 ## 文档索引
 
@@ -136,16 +179,19 @@ pnpm --filter @lowcode/flow-designer dev
 - [协作约定](docs/CONTRIBUTING.md)
 - [看板与里程碑配置](docs/kanban-setup.md)
 - [竞品对比与我们的取舍](docs/competitor-analysis.md)
-- [第 1 周交付说明](docs/week1-report.md)
+- [第 5 周：集成用例与缺陷清单](docs/week5-qa.md)
+- [审批链路说明](docs/approval-demo.md)
 - [ADR 0001：工程化选型](docs/adr/0001-monorepo-toolchain.md)
 
 ## 交付状态
 
-- [x] monorepo 目录与 7 个 workspace 包（apps/web、apps/api、packages/*）
-- [x] ESLint（扁平配置）+ Prettier + EditorConfig
-- [x] Husky + lint-staged + commitlint（提交即检查）
-- [x] GitHub Actions：lint / typecheck / test / build + PR 提交信息校验
-- [x] Issue / PR 模板、标签与里程碑脚本、42 条任务清单
-- [x] 竞品对比表（7 个产品）
-- [ ] 在 GitHub 上跑通第一次 CI（仓库地址要等推送后确认）
-- [ ] GitHub Projects 看板（需要在网页上建，步骤见文档）
+- [x] monorepo（3 个应用 + 5 个包）、ESLint / Prettier / Husky / commitlint
+- [x] CI：质量门禁 + 端到端（Playwright）+ 提交信息校验
+- [x] 表单设计器：9 个物料、拖拽、属性面板、撤销重做、草稿
+- [x] 运行时：联动、计算字段、校验结果、待办页骨架
+- [x] 演示级审批链路：发起 / 待办 / 同意 / 驳回 / 会签
+- [x] 流程设计器：分支、会签配置、自动排版、小地图、进度图
+- [x] 竞品对比表、看板任务清单、周报与 ADR
+- [ ] Prisma + MySQL 落库、Ajv 校验、代码生成
+- [ ] 流程设计器并入 `apps/web`、移动端预览
+- [ ] GitHub Projects 看板（Issues 已建，Project 板待建）
