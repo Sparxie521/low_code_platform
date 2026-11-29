@@ -1,4 +1,4 @@
-import { Button, Card, Checkbox, Empty, Space, Tag, Typography } from 'antd';
+import { Button, Card, Empty, Space, Tag, Typography } from 'antd';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -12,18 +12,10 @@ interface CanvasProps {
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
   onMove: (from: number, to: number) => void;
-  onToggleRequired: (id: string, required: boolean) => void;
 }
 
 /** 画布：整块区域是放置区，字段行可以拖动排序（dnd-kit） */
-export function Canvas({
-  fields,
-  selectedId,
-  onSelect,
-  onRemove,
-  onMove,
-  onToggleRequired,
-}: CanvasProps) {
+export function Canvas({ fields, selectedId, onSelect, onRemove, onMove }: CanvasProps) {
   const { setNodeRef, isOver } = useDroppable({ id: 'canvas' });
 
   return (
@@ -50,7 +42,6 @@ export function Canvas({
                   onSelect={onSelect}
                   onRemove={onRemove}
                   onMove={onMove}
-                  onToggleRequired={onToggleRequired}
                 />
               ))}
             </Space>
@@ -69,19 +60,9 @@ interface RowProps {
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
   onMove: (from: number, to: number) => void;
-  onToggleRequired: (id: string, required: boolean) => void;
 }
 
-function SortableFieldRow({
-  field,
-  index,
-  total,
-  selected,
-  onSelect,
-  onRemove,
-  onMove,
-  onToggleRequired,
-}: RowProps) {
+function SortableFieldRow({ field, index, total, selected, onSelect, onRemove, onMove }: RowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: field.id,
   });
@@ -108,17 +89,6 @@ function SortableFieldRow({
         <Tag>{field.name}</Tag>
       </div>
       <Space size={4}>
-        <Checkbox
-          checked={field.required === true}
-          onClick={(event) => {
-            event.stopPropagation();
-          }}
-          onChange={(event) => {
-            onToggleRequired(field.id, event.target.checked);
-          }}
-        >
-          必填
-        </Checkbox>
         <Button
           size="small"
           disabled={index === 0}
