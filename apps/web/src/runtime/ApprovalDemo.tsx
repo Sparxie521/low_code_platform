@@ -49,7 +49,6 @@ const STATUS_TAG = {
  * 后端在 apps/api（内存存储，重启清空）；没起后端时页面会给出提示。
  */
 export function ApprovalDemo() {
-  const [values, setValues] = useState<Record<string, unknown> | null>(null);
   const [currentUser, setCurrentUser] = useState('zhang');
   const [todos, setTodos] = useState<TodoItemDto[]>([]);
   const [activeInstance, setActiveInstance] = useState<InstanceDto | null>(null);
@@ -72,21 +71,15 @@ export function ApprovalDemo() {
     void refreshTodo(currentUser);
   }, [currentUser, refreshTodo]);
 
-  const handleResult = (result: ValidationResult) => {
-    setValues(result.valid ? result.values : null);
-  };
-
-  const submit = async () => {
-    if (!values) {
-      message.warning('先填完表单并通过校验');
-      return;
-    }
+  /** 表单校验通过后直接发起（表单里的提交按钮就是「发起申请」） */
+  const handleResult = async (result: ValidationResult) => {
+    if (!result.valid) return;
     setBusy(true);
     try {
       const instance = await createInstance({
         title: '设备借用申请',
         applicant: 'yuhe',
-        formData: values,
+        formData: result.values,
       });
       setActiveInstance(instance);
       message.success(
@@ -157,13 +150,14 @@ export function ApprovalDemo() {
       <Row gutter={16}>
         <Col xs={24} lg={12}>
           <Card size="small" title="① 填表单并发起">
-            <FormRenderer schema={DEVICE_BORROW_SCHEMA} onResult={handleResult} />
-            <Button type="primary" loading={busy} onClick={submit}>
-              发起申请
-            </Button>
-            <Text type="secondary" style={{ marginLeft: 8 }}>
-              {values ? '校验已通过，可以发起' : '先填完必填项再发起'}
-            </Text>
+            <FormRenderer
+              schema={DEVICE_BORROW_SCHEMA}
+              onResult={(result) => {
+                void handleResult(result);
+              }}
+              submitText="发起申请"
+            />
+            <Text type="secondary">填完必填项点「发起申请」，表单校验通过后才会真正建单。</Text>
           </Card>
         </Col>
 
