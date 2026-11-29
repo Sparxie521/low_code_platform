@@ -180,9 +180,6 @@ export function App() {
             onMove={(from, to) => {
               dispatch(moveField({ from, to }));
             }}
-            onToggleRequired={(id, required) => {
-              dispatch(updateField({ id, patch: { required } }));
-            }}
           />
         </Col>
         <Col xs={24} md={7} lg={8}>

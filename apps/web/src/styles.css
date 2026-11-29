@@ -85,7 +85,8 @@ body {
 }
 
 .field-preview {
-  flex: 0 0 200px;
+  flex: 0 0 150px;
+  min-width: 0;
 }
 
 /* ---- 拖拽 / 属性面板 ---- */
@@ -130,6 +131,13 @@ body {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.field-meta .ant-typography {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* ---- DSL / 结果展示 ---- */
