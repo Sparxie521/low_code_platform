@@ -1,0 +1,72 @@
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Get,
+  NotFoundException,
+  Param,
+  Post,
+  Query,
+} from '@nestjs/common';
+
+import { WorkflowService } from './workflow.service';
+import type { CreateInstanceDto } from './workflow.service';
+
+@Controller()
+export class WorkflowController {
+  constructor(private readonly workflow: WorkflowService) {}
+
+  @Get('flow')
+  getFlow() {
+    return this.workflow.getFlow();
+  }
+
+  @Get('users')
+  getUsers() {
+    return this.workflow.getUsers();
+  }
+
+  @Get('instances')
+  list() {
+    return this.workflow.list();
+  }
+
+  @Post('instances')
+  create(@Body() body: CreateInstanceDto) {
+    if (body.formData && typeof body.formData !== 'object') {
+      throw new BadRequestException('formData 必须是对象');
+    }
+    return this.workflow.create(body);
+  }
+
+  @Get('instances/:id')
+  get(@Param('id') id: string) {
+    try {
+      return this.workflow.get(id);
+    } catch {
+      throw new NotFoundException(`实例 ${id} 不存在`);
+    }
+  }
+
+  @Get('my-todo')
+  myTodo(@Query('user') user?: string) {
+    if (!user) throw new BadRequestException('缺少 user 参数，例：/api/my-todo?user=zhang');
+    return this.workflow.myTodo(user);
+  }
+
+  @Post('tasks/:id/act')
+  act(
+    @Param('id') id: string,
+    @Body() body: { actor?: string; action?: 'approve' | 'reject'; comment?: string },
+  ) {
+    if (!body.actor) throw new BadRequestException('缺少 actor');
+    if (body.action !== 'approve' && body.action !== 'reject') {
+      throw new BadRequestException('action 只能是 approve 或 reject');
+    }
+    try {
+      return this.workflow.act(id, body.actor, body.action, body.comment);
+    } catch (error) {
+      throw new BadRequestException((error as Error).message);
+    }
+  }
+}
