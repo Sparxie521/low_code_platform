@@ -113,6 +113,10 @@ pnpm --filter @lowcode/api dev
 pnpm --filter @lowcode/flow-designer dev
 ```
 
+### 一键启动（Windows）
+
+不想敲命令就双击仓库根目录的 **`start-demo.cmd`**：首次会自动装依赖，然后起三个服务并打开浏览器；演示结束双击 **`stop-demo.cmd`** 停止（或直接关掉弹出的 `pnpm dev` 窗口）。
+
 ## 常用命令
 
 | 命令                                  | 作用                                                         |
