@@ -33,6 +33,7 @@ import { clearDraft, saveDraft } from './model/storage';
 import { FormRenderer } from './renderer/FormRenderer';
 import type { ValidationResult } from './renderer/validate';
 import { TodoPage } from './runtime/TodoPage';
+import { ApprovalDemo } from './runtime/ApprovalDemo';
 import {
   addField,
   clearFields,
@@ -275,6 +276,7 @@ export function App() {
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },
             { key: 'todo', label: '待办', children: <TodoPage /> },
+            { key: 'approval', label: '审批演示', children: <ApprovalDemo /> },
           ]}
         />
       </Content>
