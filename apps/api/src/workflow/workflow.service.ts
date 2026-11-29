@@ -1,4 +1,7 @@
-import { Injectable } from '@nestjs/common';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+
+import { Injectable, type OnModuleInit } from '@nestjs/common';
 
 import { DEMO_FLOW, USERS } from './demo-flow';
 import { actTask, createInstance } from './engine';
@@ -10,13 +13,23 @@ export interface CreateInstanceDto {
   formData?: Record<string, unknown>;
 }
 
+/** 落盘位置：apps/api/data/workflow.json（gitignore 掉，重启后数据还在） */
+const DATA_FILE = join(process.cwd(), 'data', 'workflow.json');
+
 /**
- * 第 6 周的演示级实现：内存存储，重启即清空。
- * D 的 Prisma 合进来后把 Map 换成 repository 即可，接口形状不变。
+ * 演示级实现：内存 + 一个 JSON 文件落盘。
+ *
+ * 之前只放内存，api 一重启（node --watch 改文件、stop/start）实例就没了，
+ * 页面上还留着旧实例，点同意就报「任务不存在」。
+ * D 的 Prisma 合进来后把读写换成 repository 即可，接口形状不变。
  */
 @Injectable()
-export class WorkflowService {
+export class WorkflowService implements OnModuleInit {
   private readonly instances = new Map<string, WorkflowInstance>();
+
+  onModuleInit(): void {
+    this.load();
+  }
 
   getFlow(): FlowDSL {
     return DEMO_FLOW;
@@ -35,7 +48,35 @@ export class WorkflowService {
       formData,
     });
     this.instances.set(instance.id, instance);
+    this.persist();
     return instance;
+  }
+
+  private load(): void {
+    try {
+      if (!existsSync(DATA_FILE)) return;
+      const raw = JSON.parse(readFileSync(DATA_FILE, 'utf8')) as {
+        instances?: WorkflowInstance[];
+      };
+      for (const instance of raw.instances ?? []) {
+        if (instance?.id) this.instances.set(instance.id, instance);
+      }
+    } catch {
+      // 文件损坏就当没有历史数据，别让服务起不来
+    }
+  }
+
+  private persist(): void {
+    try {
+      mkdirSync(dirname(DATA_FILE), { recursive: true });
+      writeFileSync(
+        DATA_FILE,
+        JSON.stringify({ instances: [...this.instances.values()] }, null, 2),
+        'utf8',
+      );
+    } catch {
+      // 落盘失败不影响本次演示，内存里还有
+    }
   }
 
   list(): WorkflowInstance[] {
@@ -98,6 +139,8 @@ export class WorkflowService {
       item.tasks.some((task) => task.id === taskId),
     );
     if (!instance) throw new Error(`任务 ${taskId} 不存在`);
-    return actTask(DEMO_FLOW, instance, taskId, actor, action, comment);
+    const updated = actTask(DEMO_FLOW, instance, taskId, actor, action, comment);
+    this.persist();
+    return updated;
   }
 }
