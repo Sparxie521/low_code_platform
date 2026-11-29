@@ -11,9 +11,10 @@ interface Props {
   value?: any;
   onChange?: (val: any) => void;
   disabled?: boolean;
+  isMobile?: boolean;
 }
 
-export const FormRenderer: React.FC<Props> = ({ node, value, onChange, disabled = false }) => {
+export const FormRenderer: React.FC<Props> = ({ node, value, onChange, disabled = false, isMobile = false }) => {
   const common = { value, onChange, disabled, ...node.props };
 
   switch (node.type) {
@@ -56,12 +57,16 @@ export const FormRenderer: React.FC<Props> = ({ node, value, onChange, disabled 
           ))}
         </div>
       );
-    case 'grid': {
-      const cols = node.props.columns || 2;
+   case 'grid': {
+      const cols = isMobile ? 1 : (node.props.columns || 2);
       return (
-        <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 12 }}>
+        <div style={{
+          display: 'grid',
+          gridTemplateColumns: `repeat(${cols}, 1fr)`,
+          gap: isMobile ? 8 : 12
+        }}>
           {node.children?.map(child => (
-            <FormRenderer key={child.id} node={child} disabled={disabled} />
+            <FormRenderer key={child.id} node={child} disabled={disabled} isMobile={isMobile} />
           ))}
         </div>
       );

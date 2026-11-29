@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useDrop } from 'react-dnd';
 import { ReactSortable } from 'react-sortablejs';
@@ -9,12 +9,12 @@ import type { RootState } from '../store';
 import type { MaterialNode } from '../types/designer';
 import { isContainerType } from '../utils/tree';
 
-export const CanvasItem: React.FC<{ field: MaterialNode }> = ({ field }) => {
+const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
   const dispatch = useDispatch();
   const { selectedId } = useSelector((s: RootState) => s.designer);
   const isContainer = isContainerType(field.type);
 
-  const [, drop] = useDrop(() => ({
+  const [{ isOver }, drop] = useDrop(() => ({
     accept: 'COMPONENT',
     drop: (item: any, monitor) => {
       if (monitor.didDrop() || !isContainer) return;
@@ -29,6 +29,7 @@ export const CanvasItem: React.FC<{ field: MaterialNode }> = ({ field }) => {
         parentId: field.id,
       }));
     },
+    collect: (m) => ({ isOver: m.isOver({ shallow: true }) }),
   }));
 
   return (
@@ -40,7 +41,7 @@ export const CanvasItem: React.FC<{ field: MaterialNode }> = ({ field }) => {
         border: selectedId === field.id ? '2px solid #1890ff' : '1px dashed #e0e0e0',
         padding: 8,
         marginBottom: 8,
-        background: isContainer ? '#fafafa' : '#fff',
+        background: isContainer ? (isOver ? '#e6f7ff' : '#fafafa') : '#fff',
       }}
     >
       <div style={{ fontSize: 12, color: '#666', marginBottom: 4 }}>
@@ -74,3 +75,5 @@ export const CanvasItem: React.FC<{ field: MaterialNode }> = ({ field }) => {
     </div>
   );
 };
+
+export const CanvasItem = memo(CanvasItemComponent);

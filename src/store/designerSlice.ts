@@ -90,6 +90,7 @@ const initialState: DesignerState = {
   clipboard: null,
 };
 
+// 递归复制并替换节点ID
 const cloneNodeWithNewId = (node: MaterialNode): MaterialNode => {
   const newId = `${node.type}_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
   const cloned: MaterialNode = JSON.parse(JSON.stringify(node));
@@ -130,20 +131,18 @@ const designerSlice = createSlice({
       if (state.selectedId === action.payload) state.selectedId = null;
       pushHistory(state);
     },
-  
     copyField: (state, action: PayloadAction<string>) => {
       const field = findNode(state.fields, action.payload);
       if (field) {
         state.clipboard = JSON.parse(JSON.stringify(field));
       }
     },
-
     pasteField: (state) => {
       if (state.clipboard) {
         const cloned = cloneNodeWithNewId(state.clipboard);
         cloned.label = `${state.clipboard.label} (副本)`;
         cloned.name = generateCopyName(state.clipboard.name, state.fields);
-        
+
         state.fields.push(cloned);
         state.selectedId = cloned.id;
         pushHistory(state);
@@ -163,6 +162,12 @@ const designerSlice = createSlice({
       state.selectedId = null;
       pushHistory(state);
     },
+
+    loadFields: (state, action: PayloadAction<MaterialNode[]>) => {
+      state.fields = action.payload;
+      state.selectedId = null;
+      pushHistory(state);
+    },
     undo: (state) => {
       if (state.historyIndex > 0) {
         state.historyIndex--;
@@ -179,8 +184,9 @@ const designerSlice = createSlice({
 });
 
 export const {
-  addField, updateField, deleteField, copyField, pasteField, // 👈 新增了 pasteField
-  moveField, setSelectedId, clearCanvas, undo, redo,
+  addField, updateField, deleteField, copyField, pasteField,
+  moveField, setSelectedId, clearCanvas, loadFields,
+  undo, redo,
 } = designerSlice.actions;
 
 export default designerSlice.reducer;
