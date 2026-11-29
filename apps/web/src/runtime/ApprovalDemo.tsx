@@ -123,7 +123,13 @@ export function ApprovalDemo() {
       message.success(action === 'approve' ? '已同意' : '已驳回');
       await refreshTodo(currentUser);
     } catch (error) {
-      message.error((error as Error).message);
+      const text = (error as Error).message;
+      message.error(text);
+      // 后端重启过 → 内存里的实例没了，页面上的任务 id 就失效了
+      if (text.includes('不存在')) {
+        setActiveInstance(null);
+        await refreshTodo(currentUser);
+      }
     } finally {
       setBusy(false);
     }
@@ -135,7 +141,7 @@ export function ApprovalDemo() {
         type="info"
         showIcon
         message="审批链路（第 6 周演示版）"
-        description="表单填完发起 → 切到导师账号同意 → 天数 > 7 会进入三人会签 → 三个人都同意后流程结束。数据放后端内存，重启 api 会清空。"
+        description="表单填完发起 → 切到导师账号同意 → 天数 > 7 会进入三人会签 → 三个人都同意后流程结束。数据存在后端 apps/api/data/workflow.json，重启不丢；想清空演示数据就删掉这个文件。"
       />
 
       {offline ? (

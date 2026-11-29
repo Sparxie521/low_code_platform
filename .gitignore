@@ -37,3 +37,6 @@ blob-report/
 *.sqlite
 *.sqlite3
 apps/api/uploads/
+
+# 演示用的流程实例落盘（本地生成，别提交）
+apps/api/data/
