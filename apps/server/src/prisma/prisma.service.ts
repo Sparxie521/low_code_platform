@@ -11,6 +11,7 @@ export class PrismaService extends PrismaClient implements OnModuleInit {
       user: 'root',
       password: '123456',
       database: 'lowcode_dev',
+      allowPublicKeyRetrieval: true, // 👈 核心抢救代码，允许索要公钥
     });
     super({ adapter });
   }

@@ -24,6 +24,7 @@ interface Dsl {
 export class EngineService {
   constructor(private prisma: PrismaService) {}
 
+  // 核心流转方法
   private async moveToNextNode(
     instanceId: number,
     currentNodeId: string,
@@ -58,11 +59,20 @@ export class EngineService {
       });
     }
 
+    // 遇网关自动跳过
     if (nextNode?.type === 'exclusiveGateway') {
       return this.moveToNextNode(instanceId, nextNodeId, dsl, formData);
     }
 
-    // 修复 any 报错 1：使用 DslNode 里定义的结构
+    // 遇抄送(CC)自动跳过，不产生待办，直接走下一节点
+    if (nextNode?.type === 'cc' || nextNode?.type === 'copy') {
+      console.info(
+        `[引擎] 节点 ${nextNodeId} 为抄送节点，自动跳过并记录知会。`,
+      );
+      return this.moveToNextNode(instanceId, nextNodeId, dsl, formData);
+    }
+
+    // 普通节点和会签节点生成待办
     const rawAssignees = nextNode?.assignees ||
       nextNode?.assignee?.value || ['admin'];
     const assignees = Array.isArray(rawAssignees)
@@ -94,13 +104,13 @@ export class EngineService {
     const instance = await this.prisma.flowInstance.create({
       data: {
         flowDefId,
+        flowVersion: flowDef.version, // 👈 固化版本号
         formSnapshot: (formData || {}) as never,
         status: 'RUNNING',
         currentNode: firstNodeId,
       },
     });
 
-    // 修复 any 报错 2：使用 DslNode 里定义的结构
     const rawAssignees = firstNode?.assignees ||
       firstNode?.assignee?.value || ['tutor'];
     const assignees = Array.isArray(rawAssignees)
@@ -119,7 +129,6 @@ export class EngineService {
     return instance;
   }
 
-  // 修复 any 报错 3：用 Record<string, string | object> 替代 any
   async getMyTodo(assignee: string) {
     const where: Record<string, string | object> = { status: 'PENDING' };
     if (assignee && assignee !== 'all') {
@@ -136,6 +145,30 @@ export class EngineService {
       where: { instanceId: id },
     });
     return { instance, tasks };
+  }
+
+  // 转交接口
+  async transferTask(taskId: number, targetUser: string) {
+    const task = await this.prisma.task.findUnique({ where: { id: taskId } });
+    if (!task) throw new BadRequestException('任务不存在');
+    if (task.status !== 'PENDING')
+      throw new BadRequestException('只能转交待处理状态的任务');
+
+    // 1. 原任务标记为已转交
+    await this.prisma.task.update({
+      where: { id: taskId },
+      data: { status: 'TRANSFERRED' },
+    });
+
+    // 2. 给目标人生成新任务，并记录原审批人
+    return this.prisma.task.create({
+      data: {
+        instanceId: task.instanceId,
+        nodeId: task.nodeId,
+        assignee: targetUser,
+        originAssignee: task.assignee, // 追溯是谁转的
+      },
+    });
   }
 
   async approveTask(taskId: number, action: 'APPROVED' | 'REJECTED') {

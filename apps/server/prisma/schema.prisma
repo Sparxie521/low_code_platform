@@ -30,6 +30,7 @@ model FlowDefinition {
 model FlowInstance {
   id           Int      @id @default(autoincrement())
   flowDefId    Int
+  flowVersion  Int      @default(1)
   formSnapshot Json     @default("{}")
   status       String   @default("RUNNING")
   currentNode  String?
@@ -41,6 +42,7 @@ model Task {
   instanceId   Int
   nodeId       String
   assignee     String
+  originAssignee String?
   status       String   @default("PENDING")
   createdAt    DateTime @default(now())
 }

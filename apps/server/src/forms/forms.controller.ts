@@ -1,13 +1,26 @@
-import { Controller, Get, Post, Put, Delete, Body, Param } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Body,
+  Param,
+} from '@nestjs/common';
 import { FormsService } from './forms.service';
-import { ApiBody } from '@nestjs/swagger'; // 1. 引入 ApiBody
+import { ApiBody } from '@nestjs/swagger';
+
+interface FormBody {
+  name?: string;
+  dslJson?: Record<string, unknown>;
+}
 
 @Controller('api/forms')
 export class FormsController {
   constructor(private readonly formsService: FormsService) {}
 
   @Post()
-  @ApiBody({ // 2. 加上这个装饰器告诉 Swagger 参数长什么样
+  @ApiBody({
     schema: {
       type: 'object',
       properties: {
@@ -16,8 +29,9 @@ export class FormsController {
       },
     },
   })
-  create(@Body() body: { name: string; dslJson: any }) {
-    return this.formsService.create(body);
+  create(@Body() body: FormBody) {
+    const pureBody = JSON.parse(JSON.stringify(body));
+    return this.formsService.create(pureBody);
   }
 
   @Get()
@@ -40,8 +54,9 @@ export class FormsController {
       },
     },
   })
-  update(@Param('id') id: string, @Body() body: { name?: string; dslJson?: any }) {
-    return this.formsService.update(+id, body);
+  update(@Param('id') id: string, @Body() body: FormBody) {
+    const pureBody = JSON.parse(JSON.stringify(body));
+    return this.formsService.update(+id, pureBody);
   }
 
   @Delete(':id')

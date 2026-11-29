@@ -1,15 +1,10 @@
 import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
 import { EngineService } from './engine.service';
-import { ApiBody, ApiQuery } from '@nestjs/swagger';
-import { PrismaService } from '../prisma/prisma.service'; // 引入 Prisma
+import { ApiBody, ApiQuery, ApiParam } from '@nestjs/swagger';
 
 @Controller('api')
 export class EngineController {
-  // 在 constructor 里注入 PrismaService
-  constructor(
-    private readonly engineService: EngineService,
-    private readonly prisma: PrismaService,
-  ) {}
+  constructor(private readonly engineService: EngineService) {}
 
   @Post('instance')
   @ApiBody({
@@ -61,10 +56,17 @@ export class EngineController {
     return this.engineService.approveTask(+id, body.action);
   }
 
-  // 把清理接口放进类里面！
-  @Get('clear-tasks')
-  async clearTasks() {
-    const res = await this.prisma.task.deleteMany({});
-    return { message: '成功清空所有待办', count: res.count };
+  @Post('task/:id/transfer')
+  @ApiParam({ name: 'id', description: '要转交的任务 ID', example: 1 }) //告诉 Swagger 这里有必填的 id
+  @ApiBody({
+    schema: {
+      type: 'object',
+      properties: {
+        targetUser: { type: 'string', example: 'u-2001' },
+      },
+    },
+  })
+  transfer(@Param('id') id: string, @Body() body: { targetUser: string }) {
+    return this.engineService.transferTask(+id, body.targetUser);
   }
 }

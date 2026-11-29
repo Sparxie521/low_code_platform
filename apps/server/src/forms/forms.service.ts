@@ -2,26 +2,36 @@ import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import Ajv from 'ajv';
 
-// 简单写个 Schema 用于测试，以后可以换成张婧怡写的完整版
+// 关闭严格模式，防止 Ajv 试图修改原对象导致报错
+const ajv = new Ajv({ strict: false });
+
 const formSchema = {
   type: 'object',
   required: ['fields'],
   properties: {
-    fields: { type: 'array' }
-  }
+    fields: { type: 'array' },
+  },
 };
-const ajv = new Ajv();
 const validate = ajv.compile(formSchema);
 
 @Injectable()
 export class FormsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(data: { name: string; dslJson: any }) {
-    if (!validate(data.dslJson)) {
+  async create(data: { name: string; dslJson: Record<string, unknown> }) {
+    // 深拷贝，彻底杜绝 Object.freeze 或不可扩展导致的报错
+    const safeDsl = JSON.parse(JSON.stringify(data.dslJson));
+
+    if (!validate(safeDsl)) {
       throw new BadRequestException(validate.errors);
     }
-    return this.prisma.formDefinition.create({ data });
+
+    return this.prisma.formDefinition.create({
+      data: {
+        name: data.name,
+        dslJson: safeDsl as never,
+      },
+    });
   }
 
   findAll() {
@@ -32,11 +42,29 @@ export class FormsService {
     return this.prisma.formDefinition.findUnique({ where: { id } });
   }
 
-  update(id: number, data: { name?: string; dslJson?: any }) {
-    if (data.dslJson && !validate(data.dslJson)) {
-      throw new BadRequestException(validate.errors);
+  async update(
+    id: number,
+    data: { name?: string; dslJson?: Record<string, unknown> },
+  ) {
+    const updateData: { name?: string; dslJson?: never } = {};
+
+    if (data.name) {
+      updateData.name = data.name;
     }
-    return this.prisma.formDefinition.update({ where: { id }, data });
+
+    if (data.dslJson) {
+      // 深拷贝
+      const safeDsl = JSON.parse(JSON.stringify(data.dslJson));
+      if (!validate(safeDsl)) {
+        throw new BadRequestException(validate.errors);
+      }
+      updateData.dslJson = safeDsl as never;
+    }
+
+    return this.prisma.formDefinition.update({
+      where: { id },
+      data: updateData,
+    });
   }
 
   remove(id: number) {
