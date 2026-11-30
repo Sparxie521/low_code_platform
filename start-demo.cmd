@@ -1,0 +1,58 @@
+@echo off
+chcp 65001 >nul
+setlocal enabledelayedexpansion
+cd /d "%~dp0"
+
+echo ==========================================
+echo  低代码表单与流程设计器 - 一键启动
+echo  web 5173 / api 3000 / flow-designer 5174
+echo ==========================================
+echo.
+
+where pnpm >nul 2>nul
+if errorlevel 1 (
+  echo [错误] 没找到 pnpm。先装一次：
+  echo        npm i -g pnpm@11
+  echo.
+  pause
+  exit /b 1
+)
+
+if not exist "node_modules" (
+  echo 首次运行，正在安装依赖（可能要 1-2 分钟）……
+  call pnpm install
+  if errorlevel 1 (
+    echo [错误] 依赖安装失败，看看上面报的错。
+    pause
+    exit /b 1
+  )
+)
+
+echo 正在打开服务窗口（关掉它 = 停止服务）……
+start "lowcode-dev" /D "%~dp0" cmd /k "title lowcode-dev && pnpm dev"
+
+echo 等待前端就绪（最多 60 秒）……
+set /a tries=0
+:wait
+set /a tries+=1
+ping -n 3 127.0.0.1 >nul
+powershell -NoProfile -Command "try { (Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 http://127.0.0.1:5173/).StatusCode | Out-Null; exit 0 } catch { exit 1 }" >nul 2>nul
+if not errorlevel 1 goto ready
+if !tries! lss 30 goto wait
+
+echo [警告] 60 秒内前端没起来，看看服务窗口里的报错。
+echo        也可能是端口被占用，双击 stop-demo.cmd 清理后再试。
+pause
+exit /b 1
+
+:ready
+echo 服务已就绪，正在打开浏览器……
+start "" "http://127.0.0.1:5173/"
+echo.
+echo 演示页：
+echo   设计器 / 预览 / DSL / 待办 / 审批演示  ->  http://127.0.0.1:5173
+echo   流程设计器                              ->  http://127.0.0.1:5174
+echo.
+echo 停止服务：双击 stop-demo.cmd，或关掉 "lowcode-dev" 窗口。
+ping -n 6 127.0.0.1 >nul
+exit /b 0

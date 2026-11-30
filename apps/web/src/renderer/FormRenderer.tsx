@@ -15,6 +15,8 @@ interface FormRendererProps {
   onResult?: (result: ValidationResult) => void;
   /** 审批详情页用：全部只读，不显示提交按钮 */
   readOnly?: boolean;
+  /** 提交按钮文案，例：发起申请 */
+  submitText?: string;
 }
 
 function readNumberProp(
@@ -32,7 +34,12 @@ function readNumberProp(
  * - `computed` 字段按表达式自动算，用户不可编辑
  * - 提交时**过滤掉隐藏字段**，避免隐藏的必填项挡住提交
  */
-export function FormRenderer({ schema, onResult, readOnly = false }: FormRendererProps) {
+export function FormRenderer({
+  schema,
+  onResult,
+  readOnly = false,
+  submitText = '提交',
+}: FormRendererProps) {
   const [form] = Form.useForm();
   const [values, setValues] = useState<Record<string, unknown>>({});
 
@@ -146,7 +153,7 @@ export function FormRenderer({ schema, onResult, readOnly = false }: FormRendere
       {readOnly ? null : (
         <Form.Item>
           <Button type="primary" htmlType="submit">
-            提交
+            {submitText}
           </Button>
         </Form.Item>
       )}

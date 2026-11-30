@@ -20,7 +20,10 @@ export const store = configureStore({
     ? {
         designer: {
           fields: fromFormSchema(draft),
+          rules: draft.rules ?? [],
           selectedId: null,
+          past: [],
+          future: [],
         },
       }
     : undefined,
