@@ -13,6 +13,8 @@ export interface CreateInstanceInput {
 
 /** 发起：建实例，从 start 一路推进到第一个需要人处理的节点 */
 export function createInstance(flow: FlowDSL, input: CreateInstanceInput): WorkflowInstance {
+  const start = flow.nodes.find((node) => node.type === 'start');
+  if (!start) throw new Error('流程缺少开始节点');
   const now = new Date().toISOString();
   const instance: WorkflowInstance = {
     id: `INS-${randomUUID().slice(0, 8)}`,
@@ -27,8 +29,8 @@ export function createInstance(flow: FlowDSL, input: CreateInstanceInput): Workf
     logs: [
       {
         at: now,
-        nodeId: 'start',
-        nodeName: '开始',
+        nodeId: start.id,
+        nodeName: start.name ?? '开始',
         action: 'start',
         actor: input.applicant,
       },
@@ -36,9 +38,6 @@ export function createInstance(flow: FlowDSL, input: CreateInstanceInput): Workf
     createdAt: now,
     updatedAt: now,
   };
-
-  const start = flow.nodes.find((node) => node.type === 'start');
-  if (!start) throw new Error('流程缺少开始节点');
 
   advanceFrom(flow, instance, start.id);
   return instance;
@@ -56,6 +55,7 @@ export function actTask(
   const task = instance.tasks.find((item) => item.id === taskId);
   if (!task) throw new Error('任务不存在');
   if (task.status !== 'PENDING') throw new Error('这条任务已经处理过了');
+  if (instance.status !== 'RUNNING') throw new Error('流程已结束');
   if (task.assignee !== actor) throw new Error(`这条任务属于 ${task.assignee}，不是你`);
 
   const now = new Date().toISOString();

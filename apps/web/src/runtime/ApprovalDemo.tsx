@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   Button,
@@ -24,8 +24,10 @@ import {
   actTask,
   createInstance,
   fetchInstance,
+  fetchPublishedApps,
   fetchTodo,
   type InstanceDto,
+  type PublishedApp,
   type TodoItemDto,
 } from '../api/workflow';
 
@@ -49,23 +51,51 @@ const STATUS_TAG = {
  * 后端在 apps/api（内存存储，重启清空）；没起后端时页面会给出提示。
  */
 export function ApprovalDemo() {
+  const [apps, setApps] = useState<PublishedApp[]>([]);
+  const [appId, setAppId] = useState('flow-device-borrow');
   const [currentUser, setCurrentUser] = useState('zhang');
   const [todos, setTodos] = useState<TodoItemDto[]>([]);
   const [activeInstance, setActiveInstance] = useState<InstanceDto | null>(null);
   const [comment, setComment] = useState('');
   const [offline, setOffline] = useState(false);
   const [busy, setBusy] = useState(false);
+  const todoRequest = useRef(0);
+  const selectedApp = apps.find((app) => app.id === appId);
+  const schema = selectedApp?.form ?? DEVICE_BORROW_SCHEMA;
+  const accounts = selectedApp
+    ? selectedApp.approvers.map(
+        (id) => USERS.find((user) => user.value === id) ?? { label: id, value: id },
+      )
+    : USERS;
 
-  const refreshTodo = useCallback(async (user: string) => {
+  const refreshApps = useCallback(async () => {
     try {
-      const items = await fetchTodo(user);
-      setTodos(items);
-      setOffline(false);
+      setApps(await fetchPublishedApps());
     } catch {
-      setTodos([]);
-      setOffline(true);
+      message.error('无法读取已发布的应用，请检查后端连接。');
     }
   }, []);
+
+  useEffect(() => {
+    void refreshApps();
+  }, [refreshApps]);
+
+  const refreshTodo = useCallback(
+    async (user: string) => {
+      const requestId = ++todoRequest.current;
+      try {
+        const items = await fetchTodo(user);
+        if (requestId !== todoRequest.current) return;
+        setTodos(items.filter((item) => item.flowId === appId));
+        setOffline(false);
+      } catch {
+        if (requestId !== todoRequest.current) return;
+        setTodos([]);
+        setOffline(true);
+      }
+    },
+    [appId],
+  );
 
   useEffect(() => {
     void refreshTodo(currentUser);
@@ -73,11 +103,12 @@ export function ApprovalDemo() {
 
   /** 表单校验通过后直接发起（表单里的提交按钮就是「发起申请」） */
   const handleResult = async (result: ValidationResult) => {
-    if (!result.valid) return;
+    if (!result.valid || busy) return;
     setBusy(true);
     try {
       const instance = await createInstance({
-        title: '设备借用申请',
+        title: selectedApp?.name ?? schema.name,
+        flowId: selectedApp?.id,
         applicant: 'yuhe',
         formData: result.values,
       });
@@ -137,12 +168,31 @@ export function ApprovalDemo() {
 
   return (
     <Space direction="vertical" size={16} style={{ width: '100%' }}>
-      <Alert
-        type="info"
-        showIcon
-        message="审批链路（第 6 周演示版）"
-        description="表单填完发起 → 切到导师账号同意 → 天数 > 7 会进入三人会签 → 三个人都同意后流程结束。数据存在后端 apps/api/data/workflow.json，重启不丢；想清空演示数据就删掉这个文件。"
-      />
+      <Card size="small" title="运行应用">
+        <Space wrap>
+          <Select
+            aria-label="选择应用"
+            value={appId}
+            disabled={busy}
+            style={{ minWidth: 220 }}
+            options={[
+              { value: 'flow-device-borrow', label: '设备借用（示例）' },
+              ...apps.map((app) => ({
+                value: app.id,
+                label: app.name,
+              })),
+            ]}
+            onChange={(next: string) => {
+              setAppId(next);
+              setCurrentUser(apps.find((app) => app.id === next)?.approvers[0] ?? 'zhang');
+              setActiveInstance(null);
+              setTodos([]);
+              setComment('');
+            }}
+          />
+          <Button onClick={() => void refreshApps()}>刷新应用</Button>
+        </Space>
+      </Card>
 
       {offline ? (
         <Alert
@@ -157,11 +207,13 @@ export function ApprovalDemo() {
         <Col xs={24} lg={12}>
           <Card size="small" title="① 填表单并发起">
             <FormRenderer
-              schema={DEVICE_BORROW_SCHEMA}
+              key={appId}
+              schema={schema}
               onResult={(result) => {
                 void handleResult(result);
               }}
               submitText="发起申请"
+              submitting={busy}
             />
             <Text type="secondary">填完必填项点「发起申请」，表单校验通过后才会真正建单。</Text>
           </Card>
@@ -176,7 +228,8 @@ export function ApprovalDemo() {
                 size="small"
                 style={{ width: 170 }}
                 value={currentUser}
-                options={USERS}
+                options={accounts}
+                disabled={busy}
                 onChange={(value) => {
                   setCurrentUser(value);
                   setActiveInstance(null);
@@ -235,7 +288,11 @@ export function ApprovalDemo() {
               { key: 'title', label: '标题', children: activeInstance.title },
               { key: 'applicant', label: '发起人', children: activeInstance.applicant },
               { key: 'current', label: '当前节点', children: activeInstance.currentNodeId ?? '—' },
-              { key: 'form', label: '表单数据', children: formatFormData(activeInstance.formData) },
+              {
+                key: 'form',
+                label: '表单数据',
+                children: formatFormData(activeInstance.formData, schema.fields),
+              },
             ]}
           />
 
@@ -289,7 +346,7 @@ export function ApprovalDemo() {
                 驳回
               </Button>
               <Text type="secondary">
-                以「{USERS.find((u) => u.value === currentUser)?.label}」的身份操作
+                以「{accounts.find((u) => u.value === currentUser)?.label}」的身份操作
               </Text>
             </Space>
           </Space>
@@ -306,12 +363,15 @@ const ACTION_TEXT: Record<string, string> = {
   'countersign-done': '会签完成',
 };
 
-function formatFormData(formData: Record<string, unknown>): string {
+function formatFormData(
+  formData: Record<string, unknown>,
+  fields: PublishedApp['form']['fields'],
+): string {
   return Object.entries(formData)
     .filter(([, value]) => value !== undefined && value !== '' && value !== null)
     .map(
       ([key, value]) =>
-        `${key}=${typeof value === 'object' ? JSON.stringify(value) : String(value)}`,
+        `${fields.find((field) => field.name === key)?.label ?? key}：${typeof value === 'object' ? JSON.stringify(value) : String(value)}`,
     )
     .join('，');
 }

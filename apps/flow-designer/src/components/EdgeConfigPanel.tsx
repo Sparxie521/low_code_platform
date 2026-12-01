@@ -8,7 +8,7 @@ import {
   type FlowCanvasEdgeData,
   type FlowCanvasNode,
 } from '../dsl';
-import { FORM_FIELDS } from '../data/orgMock';
+import type { FormField } from '../data/orgMock';
 
 interface Props {
   edge: FlowCanvasEdge;
@@ -17,16 +17,11 @@ interface Props {
   /** 该出线在源节点所有出线中的顺序（1 起） */
   priority: number;
   total: number;
+  formFields: FormField[];
   onChange: (id: string, patch: Partial<FlowCanvasEdgeData>) => void;
   onDelete: (id: string) => void;
   onClose: () => void;
 }
-
-const DEFAULT_RULE: ConditionRule = {
-  field: FORM_FIELDS.find((f) => f.name === 'days')?.name ?? FORM_FIELDS[0]?.name ?? '',
-  operator: '>',
-  value: '',
-};
 
 /**
  * 连线配置面板：点画布上的连线弹出
@@ -39,6 +34,7 @@ export default function EdgeConfigPanel({
   targetNode,
   priority,
   total,
+  formFields,
   onChange,
   onDelete,
   onClose,
@@ -48,7 +44,11 @@ export default function EdgeConfigPanel({
   const data = edge.data ?? {};
   const isDefault = Boolean(data.isDefault);
   const mode: ConditionMode = data.mode ?? (data.condition ? 'expression' : 'rule');
-  const rule = data.rule ?? DEFAULT_RULE;
+  const rule: ConditionRule = data.rule ?? {
+    field: formFields[0]?.name ?? '',
+    operator: '>',
+    value: '',
+  };
   const condition = data.condition ?? '';
 
   const update = (patch: Partial<FlowCanvasEdgeData>) => onChange(edge.id, patch);
@@ -131,7 +131,7 @@ export default function EdgeConfigPanel({
                       value={rule.field}
                       onChange={(e) => updateRule({ field: e.target.value })}
                     >
-                      {FORM_FIELDS.map((f) => (
+                      {formFields.map((f) => (
                         <option key={f.name} value={f.name}>
                           {f.label}（{f.name}）
                         </option>
@@ -181,7 +181,8 @@ export default function EdgeConfigPanel({
           )}
 
           <div className="assignee-resolved">
-            排他网关按出线顺序求值：第一条成立的分支执行，全部不成立时走默认分支。请至少配置 2 条出线。
+            排他网关按出线顺序求值：第一条成立的分支执行，全部不成立时走默认分支。请至少配置 2
+            条出线。
           </div>
         </>
       ) : (

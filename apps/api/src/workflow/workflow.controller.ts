@@ -11,6 +11,7 @@ import {
 
 import { WorkflowService } from './workflow.service';
 import type { CreateInstanceDto } from './workflow.service';
+import { isRecord } from './publication';
 
 @Controller()
 export class WorkflowController {
@@ -19,6 +20,16 @@ export class WorkflowController {
   @Get('flow')
   getFlow() {
     return this.workflow.getFlow();
+  }
+
+  @Get('published-apps')
+  listPublications() {
+    return this.workflow.listPublications();
+  }
+
+  @Post('published-apps')
+  publish(@Body() body: unknown) {
+    return this.workflow.publish(body);
   }
 
   @Get('users')
@@ -33,8 +44,15 @@ export class WorkflowController {
 
   @Post('instances')
   create(@Body() body: CreateInstanceDto) {
-    if (body.formData && typeof body.formData !== 'object') {
+    if (!isRecord(body) || (body.formData !== undefined && !isRecord(body.formData))) {
       throw new BadRequestException('formData 必须是对象');
+    }
+    if (
+      [body.flowId, body.title, body.applicant].some(
+        (value) => value !== undefined && typeof value !== 'string',
+      )
+    ) {
+      throw new BadRequestException('flowId、title 和 applicant 必须是文本');
     }
     return this.workflow.create(body);
   }

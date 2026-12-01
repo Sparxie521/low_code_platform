@@ -1,16 +1,24 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
-import { Injectable, type OnModuleInit } from '@nestjs/common';
+import { BadRequestException, Injectable, type OnModuleInit } from '@nestjs/common';
 
 import { DEMO_FLOW, USERS } from './demo-flow';
 import { actTask, createInstance } from './engine';
 import type { FlowDSL, WorkflowInstance } from './flow-types';
+import { readPublication } from './publication';
 
 export interface CreateInstanceDto {
   title?: string;
   applicant?: string;
   formData?: Record<string, unknown>;
+  flowId?: string;
+}
+
+interface PublishedApp {
+  flow: FlowDSL;
+  form: Record<string, unknown>;
 }
 
 /** 落盘位置：apps/api/data/workflow.json（gitignore 掉，重启后数据还在） */
@@ -26,6 +34,35 @@ const DATA_FILE = join(process.cwd(), 'data', 'workflow.json');
 @Injectable()
 export class WorkflowService implements OnModuleInit {
   private readonly instances = new Map<string, WorkflowInstance>();
+  private readonly publications = new Map<string, PublishedApp>();
+
+  listPublications() {
+    return [...this.publications.values()].reverse().map(({ flow, form }) => ({
+      id: flow.id,
+      name: flow.name,
+      form,
+      approvers: [
+        ...new Set(
+          flow.nodes.flatMap((node) =>
+            node.assignee?.value ? [node.assignee.value] : (node.assignees ?? []),
+          ),
+        ),
+      ],
+    }));
+  }
+
+  publish(input: unknown) {
+    const { form, name, nodes, edges } = readPublication(input);
+    const id = randomUUID();
+    this.publications.set(id, { form, flow: { id, name, version: 1, nodes, edges } });
+    try {
+      this.persist();
+    } catch (error) {
+      this.publications.delete(id);
+      throw error;
+    }
+    return { id, name };
+  }
 
   onModuleInit(): void {
     this.load();
@@ -42,13 +79,20 @@ export class WorkflowService implements OnModuleInit {
   create(dto: CreateInstanceDto): WorkflowInstance {
     const applicant = dto.applicant ?? 'yuhe';
     const formData = dto.formData ?? {};
-    const instance = createInstance(DEMO_FLOW, {
-      title: dto.title ?? '设备借用申请',
+    const flow = dto.flowId === undefined ? DEMO_FLOW : this.publications.get(dto.flowId)?.flow;
+    if (!flow) throw new BadRequestException('已发布应用不存在');
+    const instance = createInstance(flow, {
+      title: dto.title ?? flow.name,
       applicant,
       formData,
     });
     this.instances.set(instance.id, instance);
-    this.persist();
+    try {
+      this.persist();
+    } catch (error) {
+      this.instances.delete(instance.id);
+      throw error;
+    }
     return instance;
   }
 
@@ -57,9 +101,13 @@ export class WorkflowService implements OnModuleInit {
       if (!existsSync(DATA_FILE)) return;
       const raw = JSON.parse(readFileSync(DATA_FILE, 'utf8')) as {
         instances?: WorkflowInstance[];
+        publications?: PublishedApp[];
       };
       for (const instance of raw.instances ?? []) {
         if (instance?.id) this.instances.set(instance.id, instance);
+      }
+      for (const app of raw.publications ?? []) {
+        if (app?.flow?.id) this.publications.set(app.flow.id, app);
       }
     } catch {
       // 文件损坏就当没有历史数据，别让服务起不来
@@ -67,16 +115,21 @@ export class WorkflowService implements OnModuleInit {
   }
 
   private persist(): void {
-    try {
-      mkdirSync(dirname(DATA_FILE), { recursive: true });
-      writeFileSync(
-        DATA_FILE,
-        JSON.stringify({ instances: [...this.instances.values()] }, null, 2),
-        'utf8',
-      );
-    } catch {
-      // 落盘失败不影响本次演示，内存里还有
-    }
+    mkdirSync(dirname(DATA_FILE), { recursive: true });
+    const temp = DATA_FILE + '.tmp';
+    writeFileSync(
+      temp,
+      JSON.stringify(
+        {
+          instances: [...this.instances.values()],
+          publications: [...this.publications.values()],
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    renameSync(temp, DATA_FILE);
   }
 
   list(): WorkflowInstance[] {
@@ -94,6 +147,7 @@ export class WorkflowService implements OnModuleInit {
     const items: Array<{
       taskId: string;
       instanceId: string;
+      flowId: string;
       title: string;
       nodeName: string;
       applicant: string;
@@ -111,6 +165,7 @@ export class WorkflowService implements OnModuleInit {
         items.push({
           taskId: task.id,
           instanceId: instance.id,
+          flowId: instance.flowId,
           title: instance.title,
           nodeName: task.nodeName,
           applicant: instance.applicant,
@@ -139,8 +194,17 @@ export class WorkflowService implements OnModuleInit {
       item.tasks.some((task) => task.id === taskId),
     );
     if (!instance) throw new Error(`任务 ${taskId} 不存在`);
-    const updated = actTask(DEMO_FLOW, instance, taskId, actor, action, comment);
-    this.persist();
+    const flow =
+      instance.flowId === DEMO_FLOW.id ? DEMO_FLOW : this.publications.get(instance.flowId)?.flow;
+    if (!flow) throw new Error('审批实例对应的发布版本不存在');
+    const updated = actTask(flow, structuredClone(instance), taskId, actor, action, comment);
+    this.instances.set(instance.id, updated);
+    try {
+      this.persist();
+    } catch (error) {
+      this.instances.set(instance.id, instance);
+      throw error;
+    }
     return updated;
   }
 }

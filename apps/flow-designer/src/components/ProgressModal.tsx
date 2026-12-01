@@ -1,10 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import {
-  Background,
-  Controls,
-  ReactFlow,
-  ReactFlowProvider,
-} from '@xyflow/react';
+import { Background, Controls, ReactFlow, ReactFlowProvider } from '@xyflow/react';
 import DesignerNode from './DesignerNode';
 import { USERS } from '../data/orgMock';
 import {
@@ -16,7 +11,7 @@ import {
 
 /**
  * 第 5 周：流程进度图。
- * 拉取 GET /api/instance/:id，把实例状态映射到画布节点上：
+ * 拉取 GET /api/instances/:id，把实例状态映射到画布节点上：
  * 已走完打勾、当前节点高亮、会签节点显示 n/m，并高亮实际走过的连线。
  * 后端不可达（跨域 / 未启动）时，允许直接粘贴接口返回的 JSON。
  */
@@ -220,8 +215,7 @@ function ProgressCanvas({
       edges.map((e) => {
         const targetStatus = annotatedNodes.find((n) => n.id === e.target)?.data.progress?.status;
         const taken = takenEdgeIds.has(e.id);
-        const stroke =
-          targetStatus === 'rejected' ? '#cf1322' : taken ? '#389e0d' : '#bfbfbf';
+        const stroke = targetStatus === 'rejected' ? '#cf1322' : taken ? '#389e0d' : '#bfbfbf';
 
         return {
           ...e,
@@ -281,7 +275,7 @@ export default function ProgressModal({ nodes, edges, onClose }: Props) {
     setLoading(true);
     setError('');
     try {
-      const url = `${baseUrl.replace(/\/+$/, '')}/api/instance/${encodeURIComponent(id)}`;
+      const url = `${baseUrl.replace(/\/+$/, '')}/api/instances/${encodeURIComponent(id)}`;
       const res = await fetch(url);
       const text = await res.text();
       if (!res.ok) {
@@ -304,8 +298,7 @@ export default function ProgressModal({ nodes, edges, onClose }: Props) {
     instance?.currentNode ??
     instance?.currentNodeId ??
     (instance?.tasks ?? []).find((t) => (t.status ?? '').toUpperCase() === 'PENDING')?.nodeId;
-  const currentNode =
-    nodes.find((n) => n.id === currentNodeId)?.data.label ?? currentNodeId ?? '—';
+  const currentNode = nodes.find((n) => n.id === currentNodeId)?.data.label ?? currentNodeId ?? '—';
 
   // 审批记录：按节点分组，展示处理人 / 结果 / 时间
   const recordGroups = useMemo(() => {
@@ -387,11 +380,10 @@ export default function ProgressModal({ nodes, edges, onClose }: Props) {
                     <div key={node.id} className="progress-record-group">
                       <div className="progress-record-node">{node.data.label}</div>
                       {items.map((task, index) => {
-                        const meta =
-                          TASK_STATUS_META[(task.status ?? '').toUpperCase()] ?? {
-                            label: task.status ?? '未知',
-                            cls: 'cancelled',
-                          };
+                        const meta = TASK_STATUS_META[(task.status ?? '').toUpperCase()] ?? {
+                          label: task.status ?? '未知',
+                          cls: 'cancelled',
+                        };
                         const time = task.decidedAt ?? task.updatedAt;
                         return (
                           <div key={task.id ?? index} className="progress-record-row">

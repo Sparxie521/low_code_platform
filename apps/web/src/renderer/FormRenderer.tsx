@@ -17,6 +17,7 @@ interface FormRendererProps {
   readOnly?: boolean;
   /** 提交按钮文案，例：发起申请 */
   submitText?: string;
+  submitting?: boolean;
 }
 
 function readNumberProp(
@@ -39,6 +40,7 @@ export function FormRenderer({
   onResult,
   readOnly = false,
   submitText = '提交',
+  submitting = false,
 }: FormRendererProps) {
   const [form] = Form.useForm();
   const [values, setValues] = useState<Record<string, unknown>>({});
@@ -152,7 +154,7 @@ export function FormRenderer({
       })}
       {readOnly ? null : (
         <Form.Item>
-          <Button type="primary" htmlType="submit">
+          <Button type="primary" htmlType="submit" loading={submitting}>
             {submitText}
           </Button>
         </Form.Item>

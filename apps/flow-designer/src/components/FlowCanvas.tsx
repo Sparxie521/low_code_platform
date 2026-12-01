@@ -184,14 +184,12 @@ export default function FlowCanvas({
   }, [edges, setNodes, fitView]);
 
   const onNodesChange = useCallback(
-    (changes: NodeChange<FlowCanvasNode>[]) =>
-      setNodes((ns) => applyNodeChanges(changes, ns)),
+    (changes: NodeChange<FlowCanvasNode>[]) => setNodes((ns) => applyNodeChanges(changes, ns)),
     [setNodes],
   );
 
   const onEdgesChange = useCallback(
-    (changes: EdgeChange<FlowCanvasEdge>[]) =>
-      setEdges((es) => applyEdgeChanges(changes, es)),
+    (changes: EdgeChange<FlowCanvasEdge>[]) => setEdges((es) => applyEdgeChanges(changes, es)),
     [setEdges],
   );
 
@@ -228,7 +226,7 @@ export default function FlowCanvas({
       };
       // 新节点直接带默认配置，减少空配置导致的校验失败
       if (nodeType === 'userTask') {
-        data.reject = { enabled: true, target: 'initiator' };
+        data.assignee = { source: 'user', value: '' };
       }
       if (nodeType === 'countersign') {
         data.countersign = {
