@@ -11,10 +11,26 @@ import {
 
 import { WorkflowService } from './workflow.service';
 import type { CreateInstanceDto } from './workflow.service';
+import type { FlowDSL } from './flow-types';
 
 @Controller()
 export class WorkflowController {
   constructor(private readonly workflow: WorkflowService) {}
+
+  @Post('flow-definitions')
+  saveFlow(@Body() body: FlowDSL) {
+    if (!body?.id || !Array.isArray(body?.nodes)) {
+      throw new BadRequestException('FlowDSL 缺少 id 或 nodes');
+    }
+    return this.workflow.saveFlow(body);
+  }
+
+  @Get('flow-definitions/:id')
+  getFlowDef(@Param('id') id: string) {
+    const flow = this.workflow.getFlowById(id);
+    if (!flow) throw new NotFoundException(`流程 ${id} 不存在`);
+    return flow;
+  }
 
   @Get('flow')
   getFlow() {
