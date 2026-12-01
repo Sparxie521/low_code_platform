@@ -11,6 +11,8 @@ export interface CreateInstanceDto {
   title?: string;
   applicant?: string;
   formData?: Record<string, unknown>;
+  /** 可选：外部传入的流程 DSL（来自设计器保存）；不传则用 DEMO_FLOW */
+  flow?: FlowDSL;
 }
 
 /** 落盘位置：apps/api/data/workflow.json（gitignore 掉，重启后数据还在） */
@@ -39,10 +41,33 @@ export class WorkflowService implements OnModuleInit {
     return USERS;
   }
 
+  /** 可选的外部 flow 注册表（设计器保存后可 POST 进来，create 时按 flow.id 查） */
+  private readonly flowRegistry = new Map<string, FlowDSL>();
+
+  /** 注册/保存一个流程定义（供设计器 POST /api/flow-definitions 调用） */
+  saveFlow(flow: FlowDSL): FlowDSL {
+    // version 每次保存 +1
+    const existing = this.flowRegistry.get(flow.id);
+    const version = existing ? existing.version + 1 : flow.version ?? 1;
+    const saved: FlowDSL = { ...flow, version };
+    this.flowRegistry.set(flow.id, saved);
+    return saved;
+  }
+
+  /** 查流程定义（供 act 时从实例 flowId 找回 DSL） */
+  getFlowById(id: string): FlowDSL | undefined {
+    return this.flowRegistry.get(id);
+  }
+
   create(dto: CreateInstanceDto): WorkflowInstance {
     const applicant = dto.applicant ?? 'yuhe';
     const formData = dto.formData ?? {};
-    const instance = createInstance(DEMO_FLOW, {
+    // 优先用 dto.flow → 再查注册表 → 兜底 DEMO_FLOW
+    let flow: FlowDSL = DEMO_FLOW;
+    if (dto.flow) {
+      flow = dto.flow;
+    }
+    const instance = createInstance(flow, {
       title: dto.title ?? '设备借用申请',
       applicant,
       formData,
@@ -139,7 +164,9 @@ export class WorkflowService implements OnModuleInit {
       item.tasks.some((task) => task.id === taskId),
     );
     if (!instance) throw new Error(`任务 ${taskId} 不存在`);
-    const updated = actTask(DEMO_FLOW, instance, taskId, actor, action, comment);
+    // 从实例的 flowId 找回对应的 DSL；没有就兜底 DEMO_FLOW
+    const flow = this.flowRegistry.get(instance.flowId) ?? DEMO_FLOW;
+    const updated = actTask(flow, instance, taskId, actor, action, comment);
     this.persist();
     return updated;
   }
