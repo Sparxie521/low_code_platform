@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import NodePanel from './components/NodePanel';
@@ -16,11 +16,18 @@ import {
   type FlowCanvasNodeData,
   type FlowDSL,
 } from './dsl';
-import { FORM_FIELDS } from './data/orgMock';
-
-const FORM_FIELD_NAMES = FORM_FIELDS.map((f) => f.name);
+import { getApiBase, getFormFields, persistRuntimeConfig } from './config';
 
 export default function App() {
+  // mount 时把 URL 里的 ?api / ?fields 写入 localStorage，后续刷新也能用上
+  useEffect(() => {
+    persistRuntimeConfig();
+  }, []);
+
+  const formFields = useMemo(getFormFields, []);
+  const formFieldNames = useMemo(() => formFields.map((f) => f.name), [formFields]);
+  const apiBase = useMemo(getApiBase, []);
+
   const [nodes, setNodes] = useState<FlowCanvasNode[]>(defaultNodes);
   const [edges, setEdges] = useState<FlowCanvasEdge[]>(defaultEdges);
   const [dsl, setDsl] = useState<FlowDSL | null>(null);
@@ -32,7 +39,7 @@ export default function App() {
   const exportDSL = () => {
     const result = toFlowDSL(nodes, edges);
     setDsl(result);
-    setErrors(validateFlowDSL(result, FORM_FIELD_NAMES));
+    setErrors(validateFlowDSL(result, formFieldNames));
   };
 
   /** 配置面板修改节点 data（审批人 / 会签 / 驳回 / 字段权限 / 名称） */
@@ -130,6 +137,7 @@ export default function App() {
           <ProgressModal
             nodes={nodes}
             edges={edges}
+            apiBase={apiBase}
             onClose={() => setProgressOpen(false)}
           />
         )}

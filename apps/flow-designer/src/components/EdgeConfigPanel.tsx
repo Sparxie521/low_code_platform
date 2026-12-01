@@ -8,7 +8,7 @@ import {
   type FlowCanvasEdgeData,
   type FlowCanvasNode,
 } from '../dsl';
-import { FORM_FIELDS } from '../data/orgMock';
+import { getFormFields } from '../config';
 
 interface Props {
   edge: FlowCanvasEdge;
@@ -22,11 +22,15 @@ interface Props {
   onClose: () => void;
 }
 
-const DEFAULT_RULE: ConditionRule = {
-  field: FORM_FIELDS.find((f) => f.name === 'days')?.name ?? FORM_FIELDS[0]?.name ?? '',
-  operator: '>',
-  value: '',
-};
+/** 顶层常量：默认条件规则，字段从运行时配置动态读取 */
+function makeDefaultRule(): ConditionRule {
+  const fields = getFormFields();
+  return {
+    field: fields.find((f) => f.name === 'days')?.name ?? fields[0]?.name ?? '',
+    operator: '>',
+    value: '',
+  };
+}
 
 /**
  * 连线配置面板：点画布上的连线弹出
@@ -48,7 +52,7 @@ export default function EdgeConfigPanel({
   const data = edge.data ?? {};
   const isDefault = Boolean(data.isDefault);
   const mode: ConditionMode = data.mode ?? (data.condition ? 'expression' : 'rule');
-  const rule = data.rule ?? DEFAULT_RULE;
+  const rule = data.rule ?? makeDefaultRule();
   const condition = data.condition ?? '';
 
   const update = (patch: Partial<FlowCanvasEdgeData>) => onChange(edge.id, patch);
@@ -131,7 +135,7 @@ export default function EdgeConfigPanel({
                       value={rule.field}
                       onChange={(e) => updateRule({ field: e.target.value })}
                     >
-                      {FORM_FIELDS.map((f) => (
+                      {getFormFields().map((f) => (
                         <option key={f.name} value={f.name}>
                           {f.label}（{f.name}）
                         </option>
