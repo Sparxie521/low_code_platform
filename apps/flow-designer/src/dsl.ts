@@ -227,12 +227,23 @@ export const NODE_TYPE_META: Record<
   autoTask: { label: '自动任务', color: '#1d39c4', bg: '#f0f5ff' },
 };
 
+/** 流程元信息：设计器可编辑的 id / 名称 / 版本 */
+export interface FlowMeta {
+  id: string;
+  name: string;
+  version: number;
+}
+
 /** 把画布内容转成流程 DSL（节点配置、会签参数、驳回目标、分支条件一并写入） */
-export function toFlowDSL(nodes: FlowCanvasNode[], edges: FlowCanvasEdge[]): FlowDSL {
+export function toFlowDSL(
+  nodes: FlowCanvasNode[],
+  edges: FlowCanvasEdge[],
+  meta?: Partial<FlowMeta>,
+): FlowDSL {
   return {
-    id: 'flow_demo',
-    version: 1,
-    name: '设备借用审批流程',
+    id: meta?.id ?? 'flow_demo',
+    version: meta?.version ?? 1,
+    name: meta?.name ?? '设备借用审批流程',
     nodes: nodes.map((n) => {
       const node: FlowDSLNode = {
         id: n.id,
