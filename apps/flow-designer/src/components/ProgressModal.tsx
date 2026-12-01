@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Background,
   Controls,
@@ -7,6 +7,7 @@ import {
 } from '@xyflow/react';
 import DesignerNode from './DesignerNode';
 import { USERS } from '../data/orgMock';
+import { getApiBase } from '../config';
 import {
   type FlowCanvasEdge,
   type FlowCanvasNode,
@@ -19,10 +20,9 @@ import {
  * 拉取 GET /api/instance/:id，把实例状态映射到画布节点上：
  * 已走完打勾、当前节点高亮、会签节点显示 n/m，并高亮实际走过的连线。
  * 后端不可达（跨域 / 未启动）时，允许直接粘贴接口返回的 JSON。
+ *
+ * API 基址优先级：props.apiBase → URL ?api= → localStorage → localhost:3000
  */
-
-const DEFAULT_BASE_URL = 'http://10.101.181.132:3000';
-const BASE_URL_KEY = 'flow-designer-api-base';
 
 const nodeTypes = { designer: DesignerNode };
 
@@ -51,6 +51,8 @@ interface InstanceDetail {
 interface Props {
   nodes: FlowCanvasNode[];
   edges: FlowCanvasEdge[];
+  /** 外部传入的 API 基址，通常来自 App 层从 URL 读取的 ?api= 参数 */
+  apiBase?: string;
   onClose: () => void;
 }
 
@@ -256,18 +258,12 @@ function ProgressCanvas({
   );
 }
 
-export default function ProgressModal({ nodes, edges, onClose }: Props) {
-  const [baseUrl, setBaseUrl] = useState(
-    () => window.localStorage.getItem(BASE_URL_KEY) ?? DEFAULT_BASE_URL,
-  );
+export default function ProgressModal({ nodes, edges, apiBase, onClose }: Props) {
+  const [baseUrl, setBaseUrl] = useState(() => apiBase ?? getApiBase());
   const [instanceId, setInstanceId] = useState('');
   const [raw, setRaw] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  useEffect(() => {
-    window.localStorage.setItem(BASE_URL_KEY, baseUrl);
-  }, [baseUrl]);
 
   const parsed = useMemo(() => parseInstance(raw), [raw]);
   const instance = parsed.data;
