@@ -1,0 +1,37 @@
+name: 缺陷
+description: 功能不对、报错、界面错位
+title: '[Bug] '
+labels: ['缺陷']
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 现象
+      description: 你看到了什么
+    validations:
+      required: true
+
+  - type: textarea
+    id: expect
+    attributes:
+      label: 期望
+      description: 本来应该是什么
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开 /designer
+        2. 拖入两个文本组件
+        3. 刷新页面 → 画布空了
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 环境
+      placeholder: 分支 / 浏览器 / 是否开启了后端

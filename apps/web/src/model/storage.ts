@@ -1,0 +1,35 @@
+import type { FormSchema } from '@lowcode/dsl-schema';
+
+import { isFormSchema } from './dsl';
+
+/**
+ * 第 2 周的草稿先存浏览器本地：刷新页面表单还在，演示链路就能跑通。
+ * 第 3 周 D 的 /api/forms 上线后，把这两个函数换成 fetch 即可，调用方不用改。
+ */
+const STORAGE_KEY = 'lowcode.form-draft.v1';
+
+export interface DraftStorage {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+export function saveDraft(schema: FormSchema, storage: DraftStorage = localStorage): void {
+  storage.setItem(STORAGE_KEY, JSON.stringify(schema));
+}
+
+export function loadDraft(storage: DraftStorage = localStorage): FormSchema | null {
+  try {
+    const raw = storage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed: unknown = JSON.parse(raw);
+    return isFormSchema(parsed) ? parsed : null;
+  } catch {
+    // 存的是坏数据就当没有草稿，别让页面白屏
+    return null;
+  }
+}
+
+export function clearDraft(storage: DraftStorage = localStorage): void {
+  storage.removeItem(STORAGE_KEY);
+}

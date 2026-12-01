@@ -1,0 +1,162 @@
+import { useEffect, useMemo, useState } from 'react';
+import { Button, Form, Typography } from 'antd';
+
+import type { FormSchema } from '@lowcode/dsl-schema';
+
+import { FIELD_MATERIAL_MAP } from '../materials';
+import type { SelectOption } from '../materials/types';
+import { computeValue } from './compute';
+import { applyFieldStates, resolveFieldStates } from './rules';
+import { validateValues, type ValidationResult } from './validate';
+
+interface FormRendererProps {
+  schema: FormSchema;
+  /** 提交（或校验失败）后回传结果，页面拿它展示「校验结果」 */
+  onResult?: (result: ValidationResult) => void;
+  /** 审批详情页用：全部只读，不显示提交按钮 */
+  readOnly?: boolean;
+  /** 提交按钮文案，例：发起申请 */
+  submitText?: string;
+}
+
+function readNumberProp(
+  props: Record<string, unknown> | undefined,
+  key: string,
+): number | undefined {
+  const value = props?.[key];
+  return typeof value === 'number' ? value : undefined;
+}
+
+/**
+ * 表单渲染器 v2：在 v1 基础上加联动与计算字段。
+ *
+ * - `rules` 里 when 成立时改目标字段的 显示 / 必填 / 只读，实时生效
+ * - `computed` 字段按表达式自动算，用户不可编辑
+ * - 提交时**过滤掉隐藏字段**，避免隐藏的必填项挡住提交
+ */
+export function FormRenderer({
+  schema,
+  onResult,
+  readOnly = false,
+  submitText = '提交',
+}: FormRendererProps) {
+  const [form] = Form.useForm();
+  const [values, setValues] = useState<Record<string, unknown>>({});
+
+  const states = useMemo(
+    () => resolveFieldStates(schema.fields, schema.rules ?? [], values),
+    [schema, values],
+  );
+
+  const visibleFields = useMemo(
+    () => schema.fields.filter((field) => states[field.name]?.visible !== false),
+    [schema, states],
+  );
+
+  // 计算字段：值一变就重算并写回表单（不触发 onValuesChange，不会死循环）
+  useEffect(() => {
+    const patch: Record<string, unknown> = {};
+    for (const field of visibleFields) {
+      if (field.type !== 'computed' || !field.computed) continue;
+      const next = computeValue(field.computed, values);
+      if (next !== values[field.name]) patch[field.name] = next;
+    }
+    if (Object.keys(patch).length === 0) return;
+    form.setFieldsValue(patch);
+    setValues((prev) => ({ ...prev, ...patch }));
+  }, [values, visibleFields, form]);
+
+  const pickVisible = (source: Record<string, unknown>): Record<string, unknown> => {
+    const result: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(source)) {
+      if (states[key]?.visible !== false) result[key] = value;
+    }
+    return result;
+  };
+
+  const handleFinish = (formValues: Record<string, unknown>) => {
+    const effective = applyFieldStates(visibleFields, states);
+    onResult?.(validateValues(effective, pickVisible(formValues)));
+  };
+
+  const handleFinishFailed = () => {
+    const current = form.getFieldsValue() as Record<string, unknown>;
+    const effective = applyFieldStates(visibleFields, states);
+    const result = validateValues(effective, pickVisible(current));
+    onResult?.(
+      result.valid
+        ? {
+            valid: false,
+            errors: [{ field: '', label: '', message: '有字段未通过校验' }],
+            values: pickVisible(current),
+          }
+        : result,
+    );
+  };
+
+  return (
+    <Form
+      form={form}
+      layout="vertical"
+      onFinish={handleFinish}
+      onFinishFailed={handleFinishFailed}
+      onValuesChange={(_changed, all) => {
+        setValues(all as Record<string, unknown>);
+      }}
+    >
+      {visibleFields.map((field) => {
+        const material = FIELD_MATERIAL_MAP[field.type];
+        if (!material) {
+          return (
+            <Typography.Text key={field.name} type="danger">
+              未注册的组件：{field.type}
+            </Typography.Text>
+          );
+        }
+
+        const state = states[field.name];
+        const Runtime = material.runtime;
+        const options = Array.isArray(field.props?.options)
+          ? (field.props.options as SelectOption[])
+          : undefined;
+        const min = readNumberProp(field.props, 'min');
+        const max = readNumberProp(field.props, 'max');
+
+        const rules: Array<Record<string, unknown>> = [];
+        if (state?.required === true) {
+          rules.push({ required: true, message: `请填写${field.label}` });
+        }
+        if (field.type === 'number' && min !== undefined) {
+          rules.push({ type: 'number', min, message: `${field.label}不能小于 ${min}` });
+        }
+        if (field.type === 'number' && max !== undefined) {
+          rules.push({ type: 'number', max, message: `${field.label}不能大于 ${max}` });
+        }
+
+        return (
+          <Form.Item
+            key={field.name}
+            name={field.name}
+            label={field.label}
+            rules={rules.length > 0 ? rules : undefined}
+          >
+            <Runtime
+              placeholder={field.placeholder}
+              options={options}
+              min={min}
+              max={max}
+              disabled={readOnly || state?.readonly === true}
+            />
+          </Form.Item>
+        );
+      })}
+      {readOnly ? null : (
+        <Form.Item>
+          <Button type="primary" htmlType="submit">
+            {submitText}
+          </Button>
+        </Form.Item>
+      )}
+    </Form>
+  );
+}

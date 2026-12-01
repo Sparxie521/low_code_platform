@@ -1,0 +1,165 @@
+import React, { useState, useMemo } from 'react';
+import { Modal, Button, Form } from 'antd';
+import { DesktopOutlined, MobileOutlined } from '@ant-design/icons';
+import { useSelector } from 'react-redux';
+import type { RootState } from '../store';
+import { FormRenderer } from './FormRenderer';
+import { evaluate } from '../utils/compute';
+import type { MaterialNode } from '../types/designer';
+
+/** 递归收集所有字段（包括 group/grid 内部） */
+function collectAllFields(nodes: MaterialNode[]): MaterialNode[] {
+  const result: MaterialNode[] = [];
+  for (const n of nodes) {
+    result.push(n);
+    if (n.children) result.push(...collectAllFields(n.children));
+  }
+  return result;
+}
+
+/**
+ * 把 Form.useWatch 拿到的扁平 values，转成支持点号访问的对象
+ * { period: [dayjs, dayjs] } → { period_start: dayjs, period_end: dayjs }
+ */
+function buildComputedValues(fields: MaterialNode[], rawValues: Record<string, unknown>): Record<string, unknown> {
+  const values: Record<string, unknown> = { ...rawValues };
+  for (const f of fields) {
+    const v = rawValues[f.name];
+    if (f.type === 'dateRange' && Array.isArray(v)) {
+      values[`${f.name}.start`] = v[0];
+      values[`${f.name}.end`] = v[1];
+    }
+  }
+  return values;
+}
+
+export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> = ({ visible, onClose }) => {
+  const { fields } = useSelector((s: RootState) => s.designer);
+  const [device, setDevice] = useState<'pc' | 'mobile'>('pc');
+  const [form] = Form.useForm();
+
+  // 实时监听整个表单的值
+  const rawValues = Form.useWatch([], form) || {};
+
+  // 收集所有字段（嵌套的也要）
+  const allFields = useMemo(() => collectAllFields(fields), [fields]);
+
+  // 构造 computed 用的值对象（含 dateRange 的 start/end）
+  const computedValues = useMemo(() => buildComputedValues(allFields, rawValues), [allFields, rawValues]);
+
+  // 预先算出所有 computed 字段的值
+  const computedResults = useMemo(() => {
+    const map: Record<string, number | string> = {};
+    for (const f of allFields) {
+      if (f.computed) {
+        map[f.name] = evaluate(f.computed, computedValues);
+      }
+    }
+    return map;
+  }, [allFields, computedValues]);
+
+  /**
+   * 渲染单个字段，处理 computed（只读展示）和联动规则
+   */
+  const renderField = (field: MaterialNode) => {
+    const isComputed = !!field.computed;
+
+    // 联动规则：hidden / required
+    let isHidden = false;
+    let isRequired = false;
+
+    if (field.rules && field.rules.length > 0) {
+      for (const rule of field.rules) {
+        const triggerValue = computedValues[rule.triggerField];
+        if (triggerValue === undefined) continue;
+        let matched = false;
+        if (rule.operator === '==') matched = triggerValue == rule.value;
+        else if (rule.operator === '!=') matched = triggerValue != rule.value;
+        else if (rule.operator === '>') matched = Number(triggerValue) > Number(rule.value);
+        else if (rule.operator === '<') matched = Number(triggerValue) < Number(rule.value);
+        else if (rule.operator === '>=') matched = Number(triggerValue) >= Number(rule.value);
+        else if (rule.operator === '<=') matched = Number(triggerValue) <= Number(rule.value);
+
+        if (matched) {
+          if (rule.action === 'hide') isHidden = true;
+          if (rule.action === 'required') isRequired = true;
+          if (rule.action === 'show') isHidden = false;
+          if (rule.action === 'readonly') isRequired = false; // readonly 标记暂用 disabled 体现
+        }
+      }
+    }
+
+    if (isHidden) return null;
+
+    // computed 字段：直接显示计算结果（只读）
+    if (isComputed) {
+      return (
+        <Form.Item key={field.id} name={field.name} label={field.label}>
+          <div style={{ padding: '4px 11px', background: '#fafafa', border: '1px solid #d9d9d9', borderRadius: 6, color: '#333' }}>
+            {computedResults[field.name] ?? '—'}
+          </div>
+        </Form.Item>
+      );
+    }
+
+    return (
+      <Form.Item
+        key={field.id}
+        name={field.name}
+        label={field.label}
+        rules={[{ required: isRequired, message: `请输入${field.label}` }]}
+      >
+        <FormRenderer node={field} isMobile={device === 'mobile'} />
+      </Form.Item>
+    );
+  };
+
+  return (
+    <Modal
+      title="表单预览"
+      open={visible}
+      onCancel={onClose}
+      footer={null}
+      width={device === 'pc' ? 800 : 400}
+      destroyOnClose
+    >
+      <div style={{ textAlign: 'center', marginBottom: 16 }}>
+        <Button type={device === 'pc' ? 'primary' : 'default'} icon={<DesktopOutlined />} onClick={() => setDevice('pc')} style={{ marginRight: 8 }}>PC端</Button>
+        <Button type={device === 'mobile' ? 'primary' : 'default'} icon={<MobileOutlined />} onClick={() => setDevice('mobile')}>移动端</Button>
+      </div>
+
+      <div style={{
+        border: '1px solid #ddd', padding: 20,
+        width: device === 'pc' ? '100%' : 320,
+        margin: '0 auto', minHeight: 400, transition: 'width 0.3s',
+      }}>
+        <Form form={form} layout="vertical">
+          {fields.map(field => {
+            // 容器类型：递归渲染子字段
+            if (field.type === 'group' || field.type === 'grid') {
+              const cols = device === 'mobile' ? 1 : Number(field.props.columns ?? 2);
+              return (
+                <div key={field.id} style={{ marginBottom: 16 }}>
+                  {field.type === 'group' && (
+                    <div style={{ border: '1px solid #e0e0e0', padding: 12, borderRadius: 4 }}>
+                      <div style={{ fontWeight: 'bold', marginBottom: 8 }}>
+                        {typeof field.props.title === 'string' && field.props.title ? field.props.title : '分组'}
+                      </div>
+                      {field.children?.map(child => renderField(child))}
+                    </div>
+                  )}
+                  {field.type === 'grid' && (
+                    <div style={{ display: 'grid', gridTemplateColumns: `repeat(${cols}, 1fr)`, gap: 12 }}>
+                      {field.children?.map(child => renderField(child))}
+                    </div>
+                  )}
+                </div>
+              );
+            }
+            return renderField(field);
+          })}
+        </Form>
+      </div>
+    </Modal>
+  );
+};
