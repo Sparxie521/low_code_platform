@@ -33,5 +33,4 @@ export const userSelectMaterial: FieldMaterial = {
       optionFilterProp="label"
     />
   ),
-  designer: () => <Select placeholder="人员选择" options={MOCK_USERS} disabled />,
 };

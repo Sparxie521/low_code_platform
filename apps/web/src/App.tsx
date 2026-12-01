@@ -1,24 +1,27 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import {
-  Alert,
   Button,
   Card,
   Col,
+  ConfigProvider,
   Empty,
-  Layout,
+  Form,
+  Input,
+  Modal,
   Row,
   Space,
   Tabs,
   Tag,
   Typography,
-  message,
+  App as AntApp,
 } from 'antd';
 import {
   DndContext,
   PointerSensor,
-  closestCenter,
+  pointerWithin,
   useSensor,
   useSensors,
+  type CollisionDetection,
   type DragEndEvent,
 } from '@dnd-kit/core';
 
@@ -27,9 +30,19 @@ import { Palette } from './designer/Palette';
 import { PropertyPanel } from './designer/PropertyPanel';
 import { FIELD_MATERIAL_MAP } from './materials';
 import type { FieldMaterial } from './materials/types';
-import { createField, fromFormSchema, toFormSchema } from './model/dsl';
+import {
+  createField,
+  DEFAULT_FORM_DETAILS,
+  duplicateField,
+  formDetails,
+  fromFormSchema,
+  isFieldName,
+  parseFormFile,
+  toFormSchema,
+  type FormDetails,
+} from './model/dsl';
 import { DEVICE_BORROW_SCHEMA } from './model/examples';
-import { clearDraft, saveDraft } from './model/storage';
+import { saveDraft } from './model/storage';
 import { FormRenderer } from './renderer/FormRenderer';
 import type { ValidationResult } from './renderer/validate';
 import { TodoPage } from './runtime/TodoPage';
@@ -44,24 +57,61 @@ import {
   replaceFields,
   select,
   undo,
+  updateDetails,
   updateField,
 } from './store/designerSlice';
 import { useAppDispatch, useAppSelector } from './store/hooks';
 
-const { Header, Content, Footer } = Layout;
-const { Title, Paragraph, Text } = Typography;
+const { Text } = Typography;
+
+const canvasCollision: CollisionDetection = (args) => {
+  const collisions = pointerWithin(args);
+  const field = collisions.find(({ id }) => id !== 'canvas');
+  return field ? [field] : collisions;
+};
+
+const theme = {
+  token: {
+    colorPrimary: '#176b5d',
+    colorText: '#1e2e36',
+    colorTextSecondary: '#52636d',
+    colorBorder: '#d6e0df',
+    borderRadius: 8,
+    fontFamily: '"DM Sans", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
+  },
+};
 
 export function App() {
+  return (
+    <ConfigProvider theme={theme}>
+      <AntApp className="app-shell">
+        <Workspace />
+      </AntApp>
+    </ConfigProvider>
+  );
+}
+
+function Workspace() {
+  const { message } = AntApp.useApp();
   const dispatch = useAppDispatch();
   const fields = useAppSelector((state) => state.designer.fields);
   const rules = useAppSelector((state) => state.designer.rules);
+  const details = useAppSelector((state) => state.designer.details);
   const selectedId = useAppSelector((state) => state.designer.selectedId);
-  const schema = useMemo(() => toFormSchema(fields, rules), [fields, rules]);
-  const [result, setResult] = useState<ValidationResult | null>(null);
+  const schema = useMemo(() => toFormSchema(fields, rules, details), [fields, rules, details]);
+  const [submission, setSubmission] = useState<{
+    schema: typeof schema;
+    result: ValidationResult;
+  } | null>(null);
+  const result = submission?.schema === schema ? submission.result : null;
+  const [draftSaved, setDraftSaved] = useState(false);
+  const [activeTab, setActiveTab] = useState('designer');
+  const [editingDetails, setEditingDetails] = useState(false);
+  const importInput = useRef<HTMLInputElement>(null);
+  const [detailsForm] = Form.useForm<Pick<FormDetails, 'name' | 'description'>>();
 
-  // 每次改动自动存草稿：刷新页面表单还在（D 的接口上线后换成后端保存）
   useEffect(() => {
-    saveDraft(schema);
+    setDraftSaved(saveDraft(schema));
   }, [schema]);
 
   const selectedField = fields.find((field) => field.id === selectedId);
@@ -76,7 +126,9 @@ export function App() {
 
     const activeId = String(active.id);
     if (activeId.startsWith('palette:')) {
-      const material = FIELD_MATERIAL_MAP[activeId.slice('palette:'.length)];
+      const type = activeId.slice('palette:'.length);
+      if (!Object.hasOwn(FIELD_MATERIAL_MAP, type)) return;
+      const material = FIELD_MATERIAL_MAP[type];
       if (!material) return;
       const overIndex = fields.findIndex((field) => field.id === over.id);
       dispatch(
@@ -95,8 +147,8 @@ export function App() {
     }
   };
 
-  // Ctrl+Z 撤销 / Ctrl+Y（或 Ctrl+Shift+Z）重做；焦点在输入框时不拦截
   useEffect(() => {
+    if (activeTab !== 'designer' || editingDetails) return;
     const handler = (event: KeyboardEvent) => {
       if (!(event.ctrlKey || event.metaKey)) return;
       const target = event.target as HTMLElement | null;
@@ -116,7 +168,7 @@ export function App() {
     return () => {
       window.removeEventListener('keydown', handler);
     };
-  }, [dispatch]);
+  }, [activeTab, dispatch, editingDetails]);
 
   const handleAdd = (material: FieldMaterial) => {
     dispatch(addField(createField(material, fields)));
@@ -124,20 +176,45 @@ export function App() {
 
   const handleClear = () => {
     dispatch(clearFields());
-    clearDraft();
-    setResult(null);
     message.success('画布已清空');
   };
 
-  const handleLoadExample = () => {
+  const replaceSchema = (next: typeof schema) => {
     dispatch(
       replaceFields({
-        fields: fromFormSchema(DEVICE_BORROW_SCHEMA),
-        rules: DEVICE_BORROW_SCHEMA.rules ?? [],
+        fields: fromFormSchema(next),
+        rules: next.rules ?? [],
+        details: formDetails(next),
       }),
     );
-    setResult(null);
+    setActiveTab('designer');
+  };
+
+  const handleLoadExample = () => {
+    replaceSchema(DEVICE_BORROW_SCHEMA);
     message.success('已加载示例：设备借用申请');
+  };
+
+  const handleImport = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (!file) return;
+    try {
+      replaceSchema(parseFormFile(await file.text()));
+      message.success('表单已导入，可撤销此次替换');
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '无法读取表单文件。');
+    }
+  };
+
+  const handleDownload = () => {
+    const file = new Blob([JSON.stringify(schema, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(file);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${schema.name.replace(/[<>:"/\\|?*]/g, '-').trim() || 'form'}.json`;
+    link.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
 
   const handleCopy = () => {
@@ -151,23 +228,50 @@ export function App() {
         message.success('DSL 已复制');
       })
       .catch(() => {
-        message.error('复制失败，手动选中复制吧');
+        message.error('复制失败，请选中 JSON 复制');
       });
   };
 
   const designerTab = (
-    <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-      <Alert
-        type="info"
-        showIcon
-        message="第 6 周：拖拽 + 属性面板 + 撤销重做"
-        description="从左边把组件拖进画布（或点一下加到末尾）；选中字段后在右边改标题、字段名、必填、选项和范围。Ctrl+Z / Ctrl+Y 撤销重做，画布自动存本地。"
-      />
-      <Row gutter={16} style={{ marginTop: 16 }}>
-        <Col xs={24} md={6} lg={5}>
+    <DndContext sensors={sensors} collisionDetection={canvasCollision} onDragEnd={handleDragEnd}>
+      <Space wrap className="history-actions">
+        <Button
+          size="small"
+          title="Ctrl / ⌘ + Z"
+          disabled={pastCount === 0}
+          onClick={() => dispatch(undo())}
+        >
+          撤销
+        </Button>
+        <Button
+          size="small"
+          title="Ctrl + Y 或 ⌘ + Shift + Z"
+          disabled={futureCount === 0}
+          onClick={() => dispatch(redo())}
+        >
+          重做
+        </Button>
+        <Button
+          type="text"
+          danger
+          size="small"
+          disabled={
+            fields.length === 0 &&
+            rules.length === 0 &&
+            details.id === DEFAULT_FORM_DETAILS.id &&
+            details.name === DEFAULT_FORM_DETAILS.name &&
+            !details.description
+          }
+          onClick={handleClear}
+        >
+          清空画布
+        </Button>
+      </Space>
+      <div className="designer-grid">
+        <aside className="designer-palette" aria-label="组件库">
           <Palette onAdd={handleAdd} />
-        </Col>
-        <Col xs={24} md={11} lg={11}>
+        </aside>
+        <section className="designer-canvas" aria-label="表单画布">
           <Canvas
             fields={fields}
             selectedId={selectedId}
@@ -177,32 +281,50 @@ export function App() {
             onRemove={(id) => {
               dispatch(removeField(id));
             }}
+            onDuplicate={(field, index) => {
+              dispatch(insertField({ field: duplicateField(field, fields), index: index + 1 }));
+            }}
             onMove={(from, to) => {
               dispatch(moveField({ from, to }));
             }}
           />
-        </Col>
-        <Col xs={24} md={7} lg={8}>
+        </section>
+        <aside className="designer-properties" aria-label="字段属性">
           <PropertyPanel
             field={selectedField}
             onChange={(patch) => {
               if (!selectedField) return;
               dispatch(updateField({ id: selectedField.id, patch }));
             }}
+            validateName={(name) => {
+              if (!isFieldName(name)) return '请输入有效的字段名';
+              if (fields.some((field) => field.id !== selectedId && field.name === name)) {
+                return '字段名已存在';
+              }
+              return undefined;
+            }}
           />
-        </Col>
-      </Row>
+        </aside>
+      </div>
     </DndContext>
   );
 
   const previewTab =
     fields.length === 0 ? (
-      <Empty description="画布还是空的，先去「设计器」加几个字段，或点右上角「加载示例」" />
+      <Card className="panel">
+        <Empty description="添加字段后即可预览">
+          <Button onClick={() => setActiveTab('designer')}>返回设计器</Button>
+        </Empty>
+      </Card>
     ) : (
-      <Row gutter={16}>
+      <Row gutter={[16, 16]}>
         <Col xs={24} lg={12}>
-          <Card size="small" title="预览（可以真的填）">
-            <FormRenderer schema={schema} onResult={setResult} />
+          <Card size="small" title={schema.name}>
+            {schema.description && <p className="form-description">{schema.description}</p>}
+            <FormRenderer
+              schema={schema}
+              onResult={(next) => setSubmission({ schema, result: next })}
+            />
           </Card>
         </Col>
         <Col xs={24} lg={12}>
@@ -222,7 +344,7 @@ export function App() {
                 <pre className="json-block">{JSON.stringify(result.values, null, 2)}</pre>
               </>
             ) : (
-              <Text type="secondary">在上面填完点「提交」，这里显示校验结果和提交的 JSON。</Text>
+              <Text type="secondary">提交预览表单后查看结果。</Text>
             )}
           </Card>
         </Col>
@@ -230,44 +352,70 @@ export function App() {
     );
 
   const dslTab = (
-    <Card size="small" title="表单 DSL" extra={<Button onClick={handleCopy}>复制</Button>}>
-      <Paragraph type="secondary" style={{ marginTop: 0 }}>
-        {schema.fields.length} 个字段 · schemaVersion: {schema.schemaVersion} · 字段结构以 A 的
-        Schema v1 为准，这里先按草案输出
-      </Paragraph>
+    <Card size="small" title="表单 DSL" extra={<Button onClick={handleCopy}>复制 JSON</Button>}>
       <pre className="json-block">{JSON.stringify(schema, null, 2)}</pre>
     </Card>
   );
 
   return (
-    <Layout className="app-shell">
-      <Header className="app-header">
-        <Space size="middle" align="center">
-          <Title level={4} style={{ margin: 0 }}>
-            低代码表单与流程设计器
-          </Title>
-          <Tag color="geekblue">v0.5.0 · 第 6 周</Tag>
-          <Text type="secondary">{fields.length} 个字段</Text>
-        </Space>
-        <Space>
-          <Button size="small" disabled={pastCount === 0} onClick={() => dispatch(undo())}>
-            撤销
-          </Button>
-          <Button size="small" disabled={futureCount === 0} onClick={() => dispatch(redo())}>
-            重做
-          </Button>
-          <Button size="small" onClick={handleLoadExample}>
-            加载示例
-          </Button>
-          <Button danger size="small" disabled={fields.length === 0} onClick={handleClear}>
-            清空画布
-          </Button>
-        </Space>
-      </Header>
+    <>
+      <header className="app-header">
+        <div className="header-inner">
+          <span className="brand-mark" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+          </span>
+          <span className="brand-name">低代码工作台</span>
+        </div>
+      </header>
 
-      <Content className="app-content">
+      <main className="app-content">
+        <div className="workspace-heading">
+          <div className="workspace-title">
+            <h1>{schema.name}</h1>
+            <div className="workspace-meta">
+              <span>{fields.length} 个字段</span>
+              <span className="status-divider" aria-hidden="true" />
+              <span
+                className={draftSaved ? 'draft-status' : 'draft-status is-unsaved'}
+                role="status"
+              >
+                {draftSaved ? '已保存到本机' : '草稿未保存'}
+              </span>
+            </div>
+          </div>
+          <Space wrap className="workspace-actions">
+            <Button
+              onClick={() => {
+                detailsForm.setFieldsValue({
+                  name: details.name,
+                  description: details.description,
+                });
+                setEditingDetails(true);
+              }}
+            >
+              表单设置
+            </Button>
+            <Button onClick={handleLoadExample}>加载示例</Button>
+            <Button onClick={() => importInput.current?.click()}>导入 DSL</Button>
+            <Button type="primary" onClick={handleDownload}>
+              下载 DSL
+            </Button>
+          </Space>
+          <input
+            ref={importInput}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={handleImport}
+          />
+        </div>
         <Tabs
-          defaultActiveKey="designer"
+          className="workspace-tabs"
+          activeKey={activeTab}
+          onChange={setActiveTab}
           items={[
             { key: 'designer', label: '设计器', children: designerTab },
             { key: 'preview', label: '预览', children: previewTab },
@@ -276,9 +424,42 @@ export function App() {
             { key: 'approval', label: '审批演示', children: <ApprovalDemo /> },
           ]}
         />
-      </Content>
-
-      <Footer className="app-footer">软件设计与体系结构 · 2026 秋 · 低代码表单与流程设计器</Footer>
-    </Layout>
+        <Modal
+          title="表单设置"
+          open={editingDetails}
+          forceRender
+          okText="保存"
+          cancelText="取消"
+          onCancel={() => setEditingDetails(false)}
+          onOk={() => detailsForm.submit()}
+        >
+          <Form
+            form={detailsForm}
+            layout="vertical"
+            onFinish={({ name, description }) => {
+              dispatch(
+                updateDetails({
+                  ...details,
+                  name: name.trim(),
+                  description: description?.trim() || undefined,
+                }),
+              );
+              setEditingDetails(false);
+            }}
+          >
+            <Form.Item
+              name="name"
+              label="表单名称"
+              rules={[{ required: true, whitespace: true, message: '请输入表单名称' }]}
+            >
+              <Input />
+            </Form.Item>
+            <Form.Item name="description" label="表单说明">
+              <Input.TextArea rows={4} />
+            </Form.Item>
+          </Form>
+        </Modal>
+      </main>
+    </>
   );
 }

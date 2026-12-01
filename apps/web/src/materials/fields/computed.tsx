@@ -21,7 +21,6 @@ export const computedMaterial: FieldMaterial = {
       suffix={<Typography.Text type="secondary">自动</Typography.Text>}
     />
   ),
-  designer: () => <Input value="自动计算" readOnly disabled />,
 };
 
 function formatValue(value: unknown): string {

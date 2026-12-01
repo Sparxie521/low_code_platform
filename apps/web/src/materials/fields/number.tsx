@@ -20,5 +20,4 @@ export const numberMaterial: FieldMaterial = {
       disabled={disabled}
     />
   ),
-  designer: () => <InputNumber style={{ width: '100%' }} placeholder="数字" disabled />,
 };

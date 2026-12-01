@@ -14,13 +14,18 @@ export interface DraftStorage {
   removeItem(key: string): void;
 }
 
-export function saveDraft(schema: FormSchema, storage: DraftStorage = localStorage): void {
-  storage.setItem(STORAGE_KEY, JSON.stringify(schema));
+export function saveDraft(schema: FormSchema, storage?: DraftStorage): boolean {
+  try {
+    (storage ?? localStorage).setItem(STORAGE_KEY, JSON.stringify(schema));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-export function loadDraft(storage: DraftStorage = localStorage): FormSchema | null {
+export function loadDraft(storage?: DraftStorage): FormSchema | null {
   try {
-    const raw = storage.getItem(STORAGE_KEY);
+    const raw = (storage ?? localStorage).getItem(STORAGE_KEY);
     if (!raw) return null;
     const parsed: unknown = JSON.parse(raw);
     return isFormSchema(parsed) ? parsed : null;
