@@ -421,7 +421,7 @@ function Workspace() {
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },
             { key: 'todo', label: '待办', children: <TodoPage /> },
-            { key: 'approval', label: '审批演示', children: <ApprovalDemo /> },
+            { key: 'approval', label: '申请与审批', children: <ApprovalDemo /> },
           ]}
         />
         <Modal

@@ -16,18 +16,13 @@ import {
   type RejectConfig,
   type RejectTargetType,
 } from '../dsl';
-import {
-  DEPARTMENTS,
-  FORM_FIELDS,
-  ROLES,
-  USERS,
-  describeAssignee,
-} from '../data/orgMock';
+import { DEPARTMENTS, type FormField, ROLES, USERS, describeAssignee } from '../data/orgMock';
 
 interface Props {
   node: FlowCanvasNode;
   nodes: FlowCanvasNode[];
   edges: FlowCanvasEdge[];
+  formFields: FormField[];
   onChange: (id: string, patch: Partial<FlowCanvasNodeData>) => void;
   onClose: () => void;
 }
@@ -54,6 +49,7 @@ export default function NodeConfigPanel({
   node,
   nodes,
   edges,
+  formFields,
   onChange,
   onClose,
 }: Props) {
@@ -91,7 +87,7 @@ export default function NodeConfigPanel({
 
   const setAllFields = (readonly: boolean) => {
     onChange(node.id, {
-      fieldPermissions: FORM_FIELDS.map((f) => ({ field: f.name, readonly })),
+      fieldPermissions: formFields.map((f) => ({ field: f.name, readonly })),
     });
   };
 
@@ -153,10 +149,7 @@ export default function NodeConfigPanel({
 
   const ancestorIds = getAncestorIds(node.id, edges);
   const upstreamNodes = nodes.filter(
-    (n) =>
-      ancestorIds.has(n.id) &&
-      n.data.nodeType !== 'start' &&
-      n.data.nodeType !== 'end',
+    (n) => ancestorIds.has(n.id) && n.data.nodeType !== 'start' && n.data.nodeType !== 'end',
   );
   const hasPrevious = edges.some((e) => e.target === node.id);
 
@@ -177,10 +170,7 @@ export default function NodeConfigPanel({
 
       <label className="config-field">
         <span className="config-label">节点名称</span>
-        <input
-          value={label}
-          onChange={(e) => onChange(node.id, { label: e.target.value })}
-        />
+        <input value={label} onChange={(e) => onChange(node.id, { label: e.target.value })} />
       </label>
 
       {isApproval ? (
@@ -235,9 +225,14 @@ export default function NodeConfigPanel({
                     <div key={`${a.source}-${a.value ?? ''}-${index}`} className="cs-assignee-row">
                       <span>
                         {index + 1}. {describeAssignee(a)}
-                        <span className="cs-source-tag">{ASSIGNEE_SOURCE_META[a.source].label}</span>
+                        <span className="cs-source-tag">
+                          {ASSIGNEE_SOURCE_META[a.source].label}
+                        </span>
                       </span>
-                      <button className="link danger" onClick={() => removeCountersignAssignee(index)}>
+                      <button
+                        className="link danger"
+                        onClick={() => removeCountersignAssignee(index)}
+                      >
                         移除
                       </button>
                     </div>
@@ -334,7 +329,10 @@ export default function NodeConfigPanel({
               {assignee?.source === 'user' && (
                 <label className="config-field">
                   <span className="config-label">选择用户</span>
-                  <select value={assignee.value ?? ''} onChange={(e) => setAssigneeValue(e.target.value)}>
+                  <select
+                    value={assignee.value ?? ''}
+                    onChange={(e) => setAssigneeValue(e.target.value)}
+                  >
                     <option value="">-- 请选择 --</option>
                     {DEPARTMENTS.map((d) => (
                       <optgroup key={d.id} label={d.name}>
@@ -352,7 +350,10 @@ export default function NodeConfigPanel({
               {assignee?.source === 'role' && (
                 <label className="config-field">
                   <span className="config-label">选择角色</span>
-                  <select value={assignee.value ?? ''} onChange={(e) => setAssigneeValue(e.target.value)}>
+                  <select
+                    value={assignee.value ?? ''}
+                    onChange={(e) => setAssigneeValue(e.target.value)}
+                  >
                     <option value="">-- 请选择 --</option>
                     {ROLES.map((r) => (
                       <option key={r.id} value={r.id}>
@@ -400,7 +401,7 @@ export default function NodeConfigPanel({
             </span>
           </div>
           <div className="field-perm-list">
-            {FORM_FIELDS.map((f) => {
+            {formFields.map((f) => {
               const readonly = readonlyFields.get(f.name) ?? false;
               return (
                 <div key={f.name} className="field-perm-row">
@@ -414,9 +415,7 @@ export default function NodeConfigPanel({
                       checked={readonly}
                       onChange={(e) => toggleField(f.name, e.target.checked)}
                     />
-                    <span className={readonly ? 'ro' : 'rw'}>
-                      {readonly ? '只读' : '可编辑'}
-                    </span>
+                    <span className={readonly ? 'ro' : 'rw'}>{readonly ? '只读' : '可编辑'}</span>
                   </label>
                 </div>
               );
@@ -458,7 +457,7 @@ export default function NodeConfigPanel({
                                 target,
                                 nodeId:
                                   target === 'node'
-                                    ? reject.nodeId ?? upstreamNodes[0]?.id
+                                    ? (reject.nodeId ?? upstreamNodes[0]?.id)
                                     : undefined,
                               })
                             }
@@ -488,7 +487,8 @@ export default function NodeConfigPanel({
                   )}
 
                   <div className="assignee-resolved">
-                    驳回后实例回到 RUNNING，发起人可修改后重新提交。驳回目标只能选当前节点上游路径上的节点。
+                    驳回后实例回到
+                    RUNNING，发起人可修改后重新提交。驳回目标只能选当前节点上游路径上的节点。
                   </div>
                 </>
               )}
@@ -505,9 +505,7 @@ export default function NodeConfigPanel({
           </div>
 
           {ccTo.length === 0 ? (
-            <div className="assignee-resolved warning">
-              尚未配置抄送人，导出校验会失败。
-            </div>
+            <div className="assignee-resolved warning">尚未配置抄送人，导出校验会失败。</div>
           ) : (
             <div className="cs-assignee-list">
               {ccTo.map((a, index) => (
@@ -595,7 +593,8 @@ export default function NodeConfigPanel({
           <div className="config-section-title">分支配置</div>
           <div className="assignee-resolved">
             当前出线 {gatewayOuts.length} 条，默认分支 {gatewayDefaults.length} 条。
-            点击画布上的连线配置条件表达式或设为默认分支；排他网关按出线顺序匹配，必须且只能有 1 条默认分支。
+            点击画布上的连线配置条件表达式或设为默认分支；排他网关按出线顺序匹配，必须且只能有 1
+            条默认分支。
           </div>
         </>
       ) : (

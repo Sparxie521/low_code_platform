@@ -1,9 +1,19 @@
 /** 后端流程接口的薄封装（开发时走 Vite 代理 /api → localhost:3000） */
 const BASE = '/api';
 
+import type { FormSchema } from '@lowcode/dsl-schema';
+
+export interface PublishedApp {
+  id: string;
+  name: string;
+  form: FormSchema;
+  approvers: string[];
+}
+
 export interface TodoItemDto {
   taskId: string;
   instanceId: string;
+  flowId: string;
   title: string;
   nodeName: string;
   applicant: string;
@@ -64,6 +74,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 export function createInstance(input: {
   title?: string;
+  flowId?: string;
   applicant?: string;
   formData: Record<string, unknown>;
 }): Promise<InstanceDto> {
@@ -71,6 +82,10 @@ export function createInstance(input: {
     method: 'POST',
     body: JSON.stringify(input),
   });
+}
+
+export function fetchPublishedApps(): Promise<PublishedApp[]> {
+  return request<PublishedApp[]>('/published-apps');
 }
 
 export function fetchTodo(user: string): Promise<TodoItemDto[]> {
