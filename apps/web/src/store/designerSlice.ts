@@ -1,13 +1,13 @@
-import { createSlice, type PayloadAction } from '@reduxjs/toolkit';
+import { createSlice, current, type PayloadAction } from '@reduxjs/toolkit';
 
 import type { FormRule } from '@lowcode/dsl-schema';
 
-import type { DesignerField } from '../model/dsl';
+import { DEFAULT_FORM_DETAILS, type DesignerField, type FormDetails } from '../model/dsl';
 
-/** 撤销栈里存的是"整张画布"的快照；字段很小，直接深拷贝最省心 */
 export interface DesignerSnapshot {
   fields: DesignerField[];
   rules: FormRule[];
+  details: FormDetails;
 }
 
 /** 撤销/重做最多保留 30 步（会上要求） */
@@ -16,6 +16,7 @@ const HISTORY_LIMIT = 30;
 export interface DesignerState {
   fields: DesignerField[];
   rules: FormRule[];
+  details: FormDetails;
   selectedId: string | null;
   past: DesignerSnapshot[];
   future: DesignerSnapshot[];
@@ -24,17 +25,15 @@ export interface DesignerState {
 const initialState: DesignerState = {
   fields: [],
   rules: [],
+  details: DEFAULT_FORM_DETAILS,
   selectedId: null,
   past: [],
   future: [],
 };
 
-function clone<T>(value: T): T {
-  return JSON.parse(JSON.stringify(value)) as T;
-}
-
 function snapshot(state: DesignerState): DesignerSnapshot {
-  return { fields: clone(state.fields), rules: clone(state.rules) };
+  const { fields, rules, details } = current(state);
+  return { fields, rules, details };
 }
 
 /** 改动前先记一步；新操作会清空"重做"分支 */
@@ -45,8 +44,9 @@ function record(state: DesignerState): void {
 }
 
 function applySnapshot(state: DesignerState, snap: DesignerSnapshot): void {
-  state.fields = clone(snap.fields);
-  state.rules = clone(snap.rules);
+  state.fields = snap.fields;
+  state.rules = snap.rules;
+  state.details = snap.details;
   state.selectedId = null;
 }
 
@@ -93,17 +93,28 @@ const designerSlice = createSlice({
       record(state);
       Object.assign(target, action.payload.patch);
     },
+    updateDetails(state, action: PayloadAction<FormDetails>) {
+      const { name, description } = action.payload;
+      if (state.details.name === name && state.details.description === description) return;
+      record(state);
+      state.details = action.payload;
+    },
     /** 从本地草稿 / 示例恢复整张画布（字段 + 规则） */
-    replaceFields(state, action: PayloadAction<{ fields: DesignerField[]; rules?: FormRule[] }>) {
+    replaceFields(
+      state,
+      action: PayloadAction<{ fields: DesignerField[]; rules?: FormRule[]; details?: FormDetails }>,
+    ) {
       record(state);
       state.fields = action.payload.fields;
       state.rules = action.payload.rules ?? [];
+      state.details = action.payload.details ?? DEFAULT_FORM_DETAILS;
       state.selectedId = null;
     },
     clearFields(state) {
       record(state);
       state.fields = [];
       state.rules = [];
+      state.details = DEFAULT_FORM_DETAILS;
       state.selectedId = null;
     },
     undo(state) {
@@ -128,6 +139,7 @@ export const {
   removeField,
   moveField,
   updateField,
+  updateDetails,
   replaceFields,
   clearFields,
   undo,

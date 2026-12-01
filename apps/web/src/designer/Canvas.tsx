@@ -1,4 +1,4 @@
-import { Button, Card, Empty, Space, Tag, Typography } from 'antd';
+import { Button, Card, Empty, Typography } from 'antd';
 import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
@@ -11,27 +11,32 @@ interface CanvasProps {
   selectedId: string | null;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
+  onDuplicate: (field: DesignerField, index: number) => void;
   onMove: (from: number, to: number) => void;
 }
 
 /** 画布：整块区域是放置区，字段行可以拖动排序（dnd-kit） */
-export function Canvas({ fields, selectedId, onSelect, onRemove, onMove }: CanvasProps) {
+export function Canvas({
+  fields,
+  selectedId,
+  onSelect,
+  onRemove,
+  onDuplicate,
+  onMove,
+}: CanvasProps) {
   const { setNodeRef, isOver } = useDroppable({ id: 'canvas' });
 
   return (
-    <Card size="small" title={`画布（${fields.length} 个字段）`} className="panel">
+    <Card size="small" title="表单画布" className="panel">
       <div ref={setNodeRef} className={`canvas-drop${isOver ? ' is-over' : ''}`}>
         {fields.length === 0 ? (
-          <Empty
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            description="把左边的组件拖进来，或点一下加到画布"
-          />
+          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="从组件库添加字段到画布" />
         ) : (
           <SortableContext
             items={fields.map((field) => field.id)}
             strategy={verticalListSortingStrategy}
           >
-            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            <div className="field-list">
               {fields.map((field, index) => (
                 <SortableFieldRow
                   key={field.id}
@@ -41,10 +46,11 @@ export function Canvas({ fields, selectedId, onSelect, onRemove, onMove }: Canva
                   selected={field.id === selectedId}
                   onSelect={onSelect}
                   onRemove={onRemove}
+                  onDuplicate={onDuplicate}
                   onMove={onMove}
                 />
               ))}
-            </Space>
+            </div>
           </SortableContext>
         )}
       </div>
@@ -59,14 +65,24 @@ interface RowProps {
   selected: boolean;
   onSelect: (id: string) => void;
   onRemove: (id: string) => void;
+  onDuplicate: (field: DesignerField, index: number) => void;
   onMove: (from: number, to: number) => void;
 }
 
-function SortableFieldRow({ field, index, total, selected, onSelect, onRemove, onMove }: RowProps) {
+function SortableFieldRow({
+  field,
+  index,
+  total,
+  selected,
+  onSelect,
+  onRemove,
+  onDuplicate,
+  onMove,
+}: RowProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: field.id,
   });
-  const Designer = FIELD_MATERIAL_MAP[field.type]?.designer;
+  const typeLabel = FIELD_MATERIAL_MAP[field.type]?.title ?? field.type;
 
   return (
     <div
@@ -80,17 +96,31 @@ function SortableFieldRow({ field, index, total, selected, onSelect, onRemove, o
       onClick={() => onSelect(field.id)}
       data-field-id={field.id}
     >
-      <span className="drag-handle" {...attributes} {...listeners} title="拖动排序">
+      <span
+        className="drag-handle"
+        {...attributes}
+        {...listeners}
+        aria-label="拖动排序"
+        tabIndex={-1}
+      >
         ⋮⋮
       </span>
-      <div className="field-preview">{Designer ? <Designer /> : null}</div>
-      <div className="field-meta">
-        <Typography.Text strong>{field.label}</Typography.Text>
-        <Tag>{field.name}</Tag>
-      </div>
-      <Space size={4}>
+      <button type="button" className="field-meta" aria-pressed={selected} title={field.label}>
+        <Typography.Text strong>
+          {field.label}
+          {field.required && (
+            <span className="field-required" aria-label="必填">
+              {' '}
+              *
+            </span>
+          )}
+        </Typography.Text>
+        <code title={typeLabel}>{field.name}</code>
+      </button>
+      <div className="field-actions">
         <Button
           size="small"
+          aria-label="上移"
           disabled={index === 0}
           onClick={(event) => {
             event.stopPropagation();
@@ -101,6 +131,7 @@ function SortableFieldRow({ field, index, total, selected, onSelect, onRemove, o
         </Button>
         <Button
           size="small"
+          aria-label="下移"
           disabled={index === total - 1}
           onClick={(event) => {
             event.stopPropagation();
@@ -119,7 +150,16 @@ function SortableFieldRow({ field, index, total, selected, onSelect, onRemove, o
         >
           删除
         </Button>
-      </Space>
+        <Button
+          size="small"
+          onClick={(event) => {
+            event.stopPropagation();
+            onDuplicate(field, index);
+          }}
+        >
+          复制
+        </Button>
+      </div>
     </div>
   );
 }

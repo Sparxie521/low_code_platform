@@ -19,5 +19,4 @@ export const textMaterial: FieldMaterial = {
       disabled={disabled}
     />
   ),
-  designer: () => <Input placeholder="单行文本" disabled />,
 };
