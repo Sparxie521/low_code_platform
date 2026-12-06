@@ -1,17 +1,19 @@
 import {
-  BadRequestException,
   Body,
   Controller,
   Get,
-  NotFoundException,
   Param,
   Post,
   Query,
 } from '@nestjs/common';
 
+import { ApiError } from '../common/api-error';
 import { WorkflowService } from './workflow.service';
 import type { CreateInstanceDto } from './workflow.service';
 import type { FlowDSL } from './flow-types';
+import type { TaskAction } from './engine';
+
+const TASK_ACTIONS: TaskAction[] = ['approve', 'reject', 'abstain'];
 
 @Controller()
 export class WorkflowController {
@@ -20,7 +22,10 @@ export class WorkflowController {
   @Post('flow-definitions')
   saveFlow(@Body() body: FlowDSL) {
     if (!body?.id || !Array.isArray(body?.nodes)) {
-      throw new BadRequestException('FlowDSL 缺少 id 或 nodes');
+      throw new ApiError('INVALID_DSL', 'FlowDSL 缺少 id 或 nodes', [
+        { field: 'id', reason: 'id 必填' },
+        { field: 'nodes', reason: 'nodes 必须是数组' },
+      ]);
     }
     return this.workflow.saveFlow(body);
   }
@@ -28,7 +33,7 @@ export class WorkflowController {
   @Get('flow-definitions/:id')
   getFlowDef(@Param('id') id: string) {
     const flow = this.workflow.getFlowById(id);
-    if (!flow) throw new NotFoundException(`流程 ${id} 不存在`);
+    if (!flow) throw new ApiError('FLOW_NOT_FOUND', `流程 ${id} 不存在`);
     return flow;
   }
 
@@ -50,39 +55,54 @@ export class WorkflowController {
   @Post('instances')
   create(@Body() body: CreateInstanceDto) {
     if (body.formData && typeof body.formData !== 'object') {
-      throw new BadRequestException('formData 必须是对象');
+      throw new ApiError('VALIDATION_FAILED', 'formData 必须是对象', [
+        { field: 'formData', reason: '期望 object' },
+      ]);
     }
     return this.workflow.create(body);
+  }
+
+  /** 设计文档写的是 /api/instance/:id，这里两个路径都保留 */
+  @Get('instance/:id')
+  getInstanceAlias(@Param('id') id: string) {
+    return this.get(id);
   }
 
   @Get('instances/:id')
   get(@Param('id') id: string) {
     try {
-      return this.workflow.get(id);
+      return this.workflow.detail(id);
     } catch {
-      throw new NotFoundException(`实例 ${id} 不存在`);
+      throw new ApiError('INSTANCE_NOT_FOUND', `实例 ${id} 不存在`);
     }
   }
 
   @Get('my-todo')
-  myTodo(@Query('user') user?: string) {
-    if (!user) throw new BadRequestException('缺少 user 参数，例：/api/my-todo?user=zhang');
-    return this.workflow.myTodo(user);
+  myTodo(@Query('user') user?: string, @Query('assignee') assignee?: string) {
+    // 兼容两种参数名：?user= 与后端分支约定的 ?assignee=
+    const who = user ?? assignee;
+    if (!who) {
+      throw new ApiError('VALIDATION_FAILED', '缺少 user / assignee 参数，例：/api/my-todo?user=zhang', [
+        { field: 'user', reason: '必填' },
+      ]);
+    }
+    return this.workflow.myTodo(who);
   }
 
   @Post('tasks/:id/act')
   act(
     @Param('id') id: string,
-    @Body() body: { actor?: string; action?: 'approve' | 'reject'; comment?: string },
+    @Body() body: { actor?: string; action?: TaskAction; comment?: string },
   ) {
-    if (!body.actor) throw new BadRequestException('缺少 actor');
-    if (body.action !== 'approve' && body.action !== 'reject') {
-      throw new BadRequestException('action 只能是 approve 或 reject');
+    if (!body.actor) {
+      throw new ApiError('VALIDATION_FAILED', '缺少 actor', [{ field: 'actor', reason: '必填' }]);
     }
-    try {
-      return this.workflow.act(id, body.actor, body.action, body.comment);
-    } catch (error) {
-      throw new BadRequestException((error as Error).message);
+    if (!body.action || !TASK_ACTIONS.includes(body.action)) {
+      throw new ApiError('VALIDATION_FAILED', 'action 只能是 approve / reject / abstain', [
+        { field: 'action', reason: '只接受 approve、reject、abstain' },
+      ]);
     }
+    // 引擎内部抛的都是带错误码的 ApiError，交给全局过滤器统一输出
+    return this.workflow.act(id, body.actor, body.action, body.comment);
   }
 }
