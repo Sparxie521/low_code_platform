@@ -7,6 +7,7 @@
  */
 
 import { FORM_FIELDS as DEFAULT_FORM_FIELDS, type FormField } from './data/orgMock';
+import type { FlowCanvasEdge, FlowCanvasNode, FlowMeta } from './dsl';
 
 const API_BASE_KEY = 'flow-designer-api-base';
 const FIELDS_KEY = 'flow-designer-fields';
@@ -87,6 +88,48 @@ export function persistRuntimeConfig(): void {
 /** 供主应用使用：把表单字段数组编码成 URL query 字符串片段。 */
 export function encodeFieldsForQuery(fields: FormField[]): string {
   return `fields=${encodeURIComponent(JSON.stringify(fields))}`;
+}
+
+/** 设计器本地草稿：画布节点 / 连线 / 流程元信息 + 保存时间 */
+export interface FlowDraft {
+  nodes: FlowCanvasNode[];
+  edges: FlowCanvasEdge[];
+  meta: FlowMeta;
+  savedAt: string;
+}
+
+const DRAFT_KEY = 'flow-designer-draft';
+
+/** 读取本地草稿，损坏或不存在时返回 null */
+export function loadDraft(): FlowDraft | null {
+  if (typeof localStorage === 'undefined') return null;
+  const raw = localStorage.getItem(DRAFT_KEY);
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as FlowDraft;
+    if (!Array.isArray(parsed?.nodes) || !Array.isArray(parsed?.edges) || !parsed?.meta) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+/** 写入本地草稿（编辑器每次变更后节流调用） */
+export function saveDraft(draft: Omit<FlowDraft, 'savedAt'>): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, savedAt: new Date().toISOString() }));
+  } catch {
+    // 超出容量或被禁用时静默失败，不影响编辑
+  }
+}
+
+/** 清除本地草稿 */
+export function clearDraft(): void {
+  if (typeof localStorage === 'undefined') return;
+  localStorage.removeItem(DRAFT_KEY);
 }
 
 export { DEFAULT_API_BASE };
