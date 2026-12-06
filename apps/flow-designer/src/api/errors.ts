@@ -1,0 +1,210 @@
+/**
+ * 客户端错误契约（A02 / V05），与 apps/api/src/common/api-error.ts 对齐。
+ *
+ * 判定顺序（固定，不可调换）：
+ *   1. 无 HTTP 响应（断网 / 超时 / 跨域）→ NETWORK_ERROR
+ *   2. 响应体带 error.code → 以服务端错误码为准（同码可带不同 message，即「同键异体」）
+ *   3. 否则按 HTTP 状态兜底映射（401/403/404/409/422/429/5xx）
+ *   4. 429 额外读取 Retry-After
+ *
+ * 多条件：error.details 是数组，逐条展示，不合并成一句。
+ */
+
+export type ApiErrorCode =
+  | 'VALIDATION_FAILED'
+  | 'INVALID_DSL'
+  | 'UNAUTHORIZED'
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
+  | 'INSTANCE_NOT_FOUND'
+  | 'TASK_NOT_FOUND'
+  | 'FLOW_NOT_FOUND'
+  | 'TASK_ALREADY_HANDLED'
+  | 'TASK_NOT_ASSIGNEE'
+  | 'INSTANCE_NOT_RUNNING'
+  | 'EDIT_LOCK_CONFLICT'
+  | 'VERSION_CONFLICT'
+  | 'RATE_LIMITED'
+  | 'INTERNAL_ERROR'
+  | 'NETWORK_ERROR';
+
+export interface ApiErrorDetail {
+  field?: string;
+  reason: string;
+}
+
+export interface ApiErrorBody {
+  code: string;
+  message: string;
+  details?: ApiErrorDetail[];
+  requestId?: string;
+  timestamp?: string;
+  path?: string;
+}
+
+export class ApiClientError extends Error {
+  readonly code: ApiErrorCode;
+  readonly status: number;
+  readonly details: ApiErrorDetail[];
+  readonly requestId?: string;
+  /** 429 的 Retry-After，单位秒 */
+  readonly retryAfter?: number;
+
+  constructor(params: {
+    code: ApiErrorCode;
+    message: string;
+    status: number;
+    details?: ApiErrorDetail[];
+    requestId?: string;
+    retryAfter?: number;
+  }) {
+    super(params.message);
+    this.name = 'ApiClientError';
+    this.code = params.code;
+    this.status = params.status;
+    this.details = params.details ?? [];
+    this.requestId = params.requestId;
+    this.retryAfter = params.retryAfter;
+  }
+
+  /** 给用户看的一句话 + 可复制的排查信息 */
+  toDisplay(): string {
+    const parts = [`${this.message}`];
+    if (this.retryAfter !== undefined) parts.push(`请 ${this.retryAfter} 秒后重试`);
+    parts.push(`[${this.code}]`);
+    if (this.requestId) parts.push(`requestId: ${this.requestId}`);
+    return parts.join(' · ');
+  }
+}
+
+const STATUS_TO_CODE: Record<number, ApiErrorCode> = {
+  400: 'VALIDATION_FAILED',
+  401: 'UNAUTHORIZED',
+  403: 'FORBIDDEN',
+  404: 'NOT_FOUND',
+  409: 'VERSION_CONFLICT',
+  422: 'INVALID_DSL',
+  429: 'RATE_LIMITED',
+};
+
+const KNOWN_CODES = new Set<string>([
+  'VALIDATION_FAILED',
+  'INVALID_DSL',
+  'UNAUTHORIZED',
+  'FORBIDDEN',
+  'NOT_FOUND',
+  'INSTANCE_NOT_FOUND',
+  'TASK_NOT_FOUND',
+  'FLOW_NOT_FOUND',
+  'TASK_ALREADY_HANDLED',
+  'TASK_NOT_ASSIGNEE',
+  'INSTANCE_NOT_RUNNING',
+  'EDIT_LOCK_CONFLICT',
+  'VERSION_CONFLICT',
+  'RATE_LIMITED',
+  'INTERNAL_ERROR',
+  'NETWORK_ERROR',
+]);
+
+function parseRetryAfter(header: string | null): number | undefined {
+  if (!header) return undefined;
+  const seconds = Number(header);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds;
+  // HTTP-date 形式
+  const at = Date.parse(header);
+  if (!Number.isNaN(at)) {
+    return Math.max(0, Math.round((at - Date.now()) / 1000));
+  }
+  return undefined;
+}
+
+/** 从任意响应还原成客户端错误对象 */
+export function toApiClientError(status: number, body: unknown, retryAfter?: number): ApiClientError {
+  const payload =
+    body && typeof body === 'object' && 'error' in body
+      ? ((body as { error?: unknown }).error as ApiErrorBody | undefined)
+      : (body as ApiErrorBody | undefined);
+
+  const rawCode = payload?.code;
+  const code: ApiErrorCode =
+    rawCode && KNOWN_CODES.has(rawCode)
+      ? (rawCode as ApiErrorCode)
+      : STATUS_TO_CODE[status] ?? (status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION_FAILED');
+
+  return new ApiClientError({
+    code,
+    message: payload?.message || defaultMessage(code, status),
+    status,
+    details: Array.isArray(payload?.details) ? payload!.details! : [],
+    requestId: payload?.requestId,
+    retryAfter,
+  });
+}
+
+function defaultMessage(code: ApiErrorCode, status: number): string {
+  switch (code) {
+    case 'NETWORK_ERROR':
+      return '网络不可达：后端未启动、地址错误或被跨域拦截';
+    case 'UNAUTHORIZED':
+      return '未登录或登录已失效，请重新登录';
+    case 'FORBIDDEN':
+      return '没有权限执行该操作';
+    case 'NOT_FOUND':
+    case 'INSTANCE_NOT_FOUND':
+    case 'TASK_NOT_FOUND':
+    case 'FLOW_NOT_FOUND':
+      return '请求的资源不存在';
+    case 'TASK_ALREADY_HANDLED':
+      return '该任务已被处理，请刷新后重试';
+    case 'TASK_NOT_ASSIGNEE':
+      return '该任务不属于当前用户';
+    case 'INSTANCE_NOT_RUNNING':
+      return '流程实例已结束，不能再处理';
+    case 'EDIT_LOCK_CONFLICT':
+      return '该对象正在被他人编辑';
+    case 'VERSION_CONFLICT':
+      return '版本已过期，请基于最新版本重新保存';
+    case 'INVALID_DSL':
+      return '流程定义校验不通过';
+    case 'RATE_LIMITED':
+      return '请求过于频繁，请稍后再试';
+    case 'INTERNAL_ERROR':
+      return '服务内部错误';
+    default:
+      return `请求失败（HTTP ${status}）`;
+  }
+}
+
+/** 统一的 JSON 请求封装：负责错误契约解析，业务代码只关心成功数据 */
+export async function requestJSON<T>(url: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(url, init);
+  } catch (error) {
+    throw new ApiClientError({
+      code: 'NETWORK_ERROR',
+      message: `网络不可达：${error instanceof Error ? error.message : String(error)}`,
+      status: 0,
+    });
+  }
+
+  const text = await response.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = { message: text.slice(0, 200) };
+    }
+  }
+
+  if (!response.ok) {
+    throw toApiClientError(
+      response.status,
+      body,
+      parseRetryAfter(response.headers.get('Retry-After')),
+    );
+  }
+
+  return body as T;
+}

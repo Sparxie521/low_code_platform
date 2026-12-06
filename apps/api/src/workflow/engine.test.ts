@@ -2,9 +2,38 @@ import { describe, expect, it } from 'vitest';
 
 import { DEMO_FLOW } from './demo-flow';
 import { actTask, createInstance } from './engine';
+import type { FlowDSL } from './flow-types';
 
 function start(formData: Record<string, unknown>) {
   return createInstance(DEMO_FLOW, { title: '设备借用', applicant: 'yuhe', formData });
+}
+
+/** 三人会签流程：start → 会签(threshold) → end */
+function percentFlow(threshold: number): FlowDSL {
+  return {
+    id: 'flow-percent',
+    version: 1,
+    name: '比例会签',
+    nodes: [
+      { id: 'start', type: 'start', name: '开始' },
+      {
+        id: 'cs',
+        type: 'countersign',
+        name: '三人会签',
+        assignees: ['a', 'b', 'c'],
+        countersign: { mode: 'percentage', rejectPolicy: 'oneVoteVeto', threshold },
+      },
+      { id: 'end', type: 'end', name: '结束' },
+    ],
+    edges: [
+      { from: 'start', to: 'cs' },
+      { from: 'cs', to: 'end' },
+    ],
+  };
+}
+
+function pendingTask(instance: ReturnType<typeof createInstance>, assignee: string) {
+  return instance.tasks.find((task) => task.assignee === assignee && task.status === 'PENDING')!;
 }
 
 describe('流程引擎：顺序流与排他网关', () => {
@@ -69,6 +98,147 @@ describe('流程引擎：会签', () => {
 
     expect(instance.status).toBe('RUNNING');
     expect(instance.tasks.filter((task) => task.status === 'PENDING')).toHaveLength(2);
+  });
+});
+
+describe('流程引擎：比例会签（三人两票的边界）', () => {
+  it('阈值 66.66：2/3 = 66.666…% 达标，流程结束', () => {
+    const flow = percentFlow(66.66);
+    const instance = createInstance(flow, { title: 't', applicant: 'u', formData: {} });
+
+    actTask(flow, instance, pendingTask(instance, 'a').id, 'a', 'approve');
+    // 首票等待：第一票不推进
+    expect(instance.status).toBe('RUNNING');
+    actTask(flow, instance, pendingTask(instance, 'b').id, 'b', 'approve');
+
+    expect(instance.status).toBe('COMPLETED');
+    expect(instance.logs.some((log) => log.action === 'countersign-done')).toBe(true);
+  });
+
+  it('阈值 66.67：同样的 2/3 不达标，继续等待第三人', () => {
+    const flow = percentFlow(66.67);
+    const instance = createInstance(flow, { title: 't', applicant: 'u', formData: {} });
+
+    actTask(flow, instance, pendingTask(instance, 'a').id, 'a', 'approve');
+    actTask(flow, instance, pendingTask(instance, 'b').id, 'b', 'approve');
+
+    expect(instance.status).toBe('RUNNING');
+    expect(instance.tasks.filter((task) => task.status === 'PENDING')).toHaveLength(1);
+  });
+
+  it('提前未达标：剩余票全同意也够不到阈值时立即失败', () => {
+    const flow = percentFlow(100);
+    const instance = createInstance(flow, { title: 't', applicant: 'u', formData: {} });
+
+    actTask(flow, instance, pendingTask(instance, 'a').id, 'a', 'approve');
+    actTask(flow, instance, pendingTask(instance, 'b').id, 'b', 'abstain');
+
+    expect(instance.status).toBe('REJECTED');
+    expect(instance.logs.some((log) => log.action === 'countersign-failed')).toBe(true);
+  });
+
+  it('迟到投票只记日志，不改变已关闭批次的状态', () => {
+    const flow = percentFlow(100);
+    const instance = createInstance(flow, { title: 't', applicant: 'u', formData: {} });
+
+    actTask(flow, instance, pendingTask(instance, 'a').id, 'a', 'approve');
+    actTask(flow, instance, pendingTask(instance, 'b').id, 'b', 'abstain');
+    expect(instance.status).toBe('REJECTED');
+
+    expect(() => {
+      actTask(flow, instance, pendingTask(instance, 'c').id, 'c', 'approve');
+    }).not.toThrow();
+    expect(instance.status).toBe('REJECTED');
+    expect(instance.logs.some((log) => log.action === 'late-vote')).toBe(true);
+  });
+});
+
+describe('流程引擎：指定节点驳回与重新入批', () => {
+  const flow: FlowDSL = {
+    id: 'flow-reject',
+    version: 1,
+    name: '驳回重入',
+    nodes: [
+      { id: 'start', type: 'start', name: '开始' },
+      { id: 'approve1', type: 'userTask', name: '初审', assignee: { source: 'user', value: 'x' } },
+      {
+        id: 'cs',
+        type: 'countersign',
+        name: '会签',
+        assignees: ['a', 'b'],
+        countersign: { mode: 'all', rejectPolicy: 'oneVoteVeto' },
+        reject: { enabled: true, target: 'node', nodeId: 'approve1' },
+      },
+      { id: 'end', type: 'end', name: '结束' },
+    ],
+    edges: [
+      { from: 'start', to: 'approve1' },
+      { from: 'approve1', to: 'cs' },
+      { from: 'cs', to: 'end' },
+    ],
+  };
+
+  it('驳回到指定节点后流程回到该节点并生成新批次待办', () => {
+    const instance = createInstance(flow, { title: 't', applicant: 'u', formData: {} });
+    actTask(flow, instance, instance.tasks[0]!.id, 'x', 'approve');
+
+    const aTask = instance.tasks.find((task) => task.assignee === 'a')!;
+    actTask(flow, instance, aTask.id, 'a', 'reject', '材料不全');
+
+    expect(instance.status).toBe('RUNNING');
+    expect(instance.currentNodeId).toBe('approve1');
+    const reentered = instance.tasks.filter(
+      (task) => task.nodeId === 'approve1' && task.status === 'PENDING',
+    );
+    expect(reentered).toHaveLength(1);
+    expect(reentered[0]!.batch).toBe(2);
+    expect(instance.logs.some((log) => log.action === 'rewind')).toBe(true);
+  });
+
+  it('重新入批后再次进入会签是第 2 批，旧批次待办不再计入', () => {
+    const instance = createInstance(flow, { title: 't', applicant: 'u', formData: {} });
+    actTask(flow, instance, instance.tasks[0]!.id, 'x', 'approve');
+    actTask(flow, instance, instance.tasks.find((t) => t.assignee === 'a')!.id, 'a', 'reject');
+
+    const reentered = instance.tasks.find(
+      (task) => task.nodeId === 'approve1' && task.status === 'PENDING',
+    )!;
+    actTask(flow, instance, reentered.id, 'x', 'approve');
+
+    const csTasks = instance.tasks.filter(
+      (task) => task.nodeId === 'cs' && task.status === 'PENDING',
+    );
+    expect(csTasks).toHaveLength(2);
+    expect(csTasks.every((task) => task.batch === 2)).toBe(true);
+  });
+});
+
+describe('流程引擎：抄送', () => {
+  it('抄送节点只留记录、不生成待办、不阻塞流程', () => {
+    const flow: FlowDSL = {
+      id: 'flow-cc',
+      version: 1,
+      name: '抄送',
+      nodes: [
+        { id: 'start', type: 'start', name: '开始' },
+        { id: 'cc', type: 'cc', name: '抄送主任', ccTo: [{ source: 'user', value: 'w' }] },
+        { id: 'approve', type: 'userTask', name: '审批', assignee: { source: 'user', value: 'x' } },
+        { id: 'end', type: 'end', name: '结束' },
+      ],
+      edges: [
+        { from: 'start', to: 'cc' },
+        { from: 'cc', to: 'approve' },
+        { from: 'approve', to: 'end' },
+      ],
+    };
+
+    const instance = createInstance(flow, { title: 't', applicant: 'u', formData: {} });
+
+    expect(instance.ccRecords).toHaveLength(1);
+    expect(instance.ccRecords[0]!.recipients).toEqual(['w']);
+    // 抄送没有生成待办，流程直接停在审批节点
+    expect(instance.tasks).toHaveLength(1);
+    expect(instance.currentNodeId).toBe('approve');
   });
 });
 

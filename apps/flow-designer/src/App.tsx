@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import NodePanel from './components/NodePanel';
@@ -7,7 +7,10 @@ import JsonPanel from './components/JsonPanel';
 import NodeConfigPanel from './components/NodeConfigPanel';
 import EdgeConfigPanel from './components/EdgeConfigPanel';
 import ProgressModal from './components/ProgressModal';
+import DebugModal from './components/DebugModal';
+import { autoLayout } from './layout';
 import {
+  fromFlowDSL,
   toFlowDSL,
   validateFlowDSL,
   type FlowCanvasEdge,
@@ -17,7 +20,21 @@ import {
   type FlowDSL,
   type FlowMeta,
 } from './dsl';
-import { getApiBase, getFormFields, persistRuntimeConfig } from './config';
+import {
+  clearDraft,
+  getApiBase,
+  getFormFields,
+  loadDraft,
+  persistRuntimeConfig,
+  saveDraft,
+} from './config';
+import { ApiClientError, requestJSON } from './api/errors';
+
+/** 统一错误展示：契约错误带 code / requestId / Retry-After */
+function describeError(error: unknown): string {
+  if (error instanceof ApiClientError) return error.toDisplay();
+  return error instanceof Error ? error.message : String(error);
+}
 
 export default function App() {
   // mount 时把 URL 里的 ?api / ?fields 写入 localStorage，后续刷新也能用上
@@ -28,22 +45,39 @@ export default function App() {
   const formFields = useMemo(getFormFields, []);
   const formFieldNames = useMemo(() => formFields.map((f) => f.name), [formFields]);
   const apiBase = useMemo(getApiBase, []);
+  // 本地草稿（刷新 / 重开浏览器后恢复上次编辑）
+  const initialDraft = useMemo(loadDraft, []);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [nodes, setNodes] = useState<FlowCanvasNode[]>(defaultNodes);
-  const [edges, setEdges] = useState<FlowCanvasEdge[]>(defaultEdges);
+  const [nodes, setNodes] = useState<FlowCanvasNode[]>(initialDraft?.nodes ?? defaultNodes);
+  const [edges, setEdges] = useState<FlowCanvasEdge[]>(initialDraft?.edges ?? defaultEdges);
   const [dsl, setDsl] = useState<FlowDSL | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [progressOpen, setProgressOpen] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
-  const [meta, setMeta] = useState<FlowMeta>({
-    id: 'flow_demo',
-    name: '设备借用审批流程',
-    version: 1,
-  });
+  const [meta, setMeta] = useState<FlowMeta>(
+    initialDraft?.meta ?? {
+      id: 'flow_demo',
+      name: '设备借用审批流程',
+      version: 1,
+    },
+  );
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [restoredAt, setRestoredAt] = useState<string | null>(
+    initialDraft?.savedAt ?? null,
+  );
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishErrors, setPublishErrors] = useState<string[]>([]);
+  const [debugOpen, setDebugOpen] = useState(false);
+
+  // 画布每次变更后节流写入本地草稿，刷新可继续编辑
+  useEffect(() => {
+    const timer = window.setTimeout(() => saveDraft({ nodes, edges, meta }), 600);
+    return () => window.clearTimeout(timer);
+  }, [nodes, edges, meta]);
 
   const exportDSL = () => {
     const result = toFlowDSL(nodes, edges, meta);
@@ -64,27 +98,111 @@ export default function App() {
     setSaving(true);
     setSaveMsg(null);
     try {
-      const res = await fetch(`${apiBase}/api/flow-definitions`, {
+      const body = await requestJSON<{ version?: number }>(`${apiBase}/api/flow-definitions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(dslResult),
       });
-      if (!res.ok) {
-        setSaveMsg(`保存失败：HTTP ${res.status}（后端 ${apiBase} 可能还没实现这个接口）`);
-      } else {
-        const body = await res.json().catch(() => ({}));
-        setMeta((m) => ({
-          ...m,
-          version: (body.version ?? m.version) + (body.version ? 0 : 0),
-        }));
-        setSaveMsg(`保存成功 ✓（后端已收到 ${dslResult.id}，v${dslResult.version}）`);
-      }
+      const version = Number(body.version ?? dslResult.version);
+      setMeta((m) => ({ ...m, version }));
+      setSaveMsg(`保存成功 ✓（${dslResult.id} v${version}）`);
     } catch (e) {
-      setSaveMsg(`保存失败：${e instanceof Error ? e.message : String(e)}（后端 ${apiBase} 未连通）`);
+      setSaveMsg(`保存失败：${describeError(e)}`);
     } finally {
       setSaving(false);
       setDsl(dslResult);
       setErrors([]);
+    }
+  };
+
+  /** 发布前检查：汇总全部阻断项，有阻断项不允许发布 */
+  const openPublishCheck = () => {
+    const result = toFlowDSL(nodes, edges, meta);
+    const errs = validateFlowDSL(result, formFieldNames);
+    setDsl(result);
+    setErrors(errs);
+    setPublishErrors(errs);
+    setPublishOpen(true);
+  };
+
+  /** 确认发布：校验通过后版本号 +1 并写入后端 */
+  const publish = async () => {
+    const next = toFlowDSL(nodes, edges, { ...meta, version: meta.version + 1 });
+    const errs = validateFlowDSL(next, formFieldNames);
+    if (errs.length > 0) {
+      setPublishErrors(errs);
+      return;
+    }
+    setSaving(true);
+    try {
+      const body = await requestJSON<{ version?: number }>(`${apiBase}/api/flow-definitions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      const version = Number(body.version ?? next.version);
+      setMeta((m) => ({ ...m, version }));
+      setSaveMsg(`已发布 v${version} ✓`);
+      setPublishOpen(false);
+    } catch (e) {
+      setSaveMsg(`发布失败：${describeError(e)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  /** 草稿重开：导入之前导出的 FlowDSL 文件 */
+  const handleImportFile = async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text()) as FlowDSL;
+      if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
+        throw new Error('不是合法的 FlowDSL 文件（缺少 nodes / edges）');
+      }
+      const next = fromFlowDSL(parsed);
+      setNodes(autoLayout(next.nodes, next.edges));
+      setEdges(next.edges);
+      setMeta(next.meta);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setDsl(parsed);
+      setErrors(validateFlowDSL(parsed, formFieldNames));
+      setSaveMsg(`已导入 ${parsed.name || parsed.id}（v${parsed.version}）`);
+    } catch (e) {
+      setSaveMsg(`导入失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  };
+
+  /** 清空草稿，回到空白画布 */
+  const resetToBlank = () => {
+    clearDraft();
+    setNodes(defaultNodes);
+    setEdges(defaultEdges);
+    setDsl(null);
+    setErrors([]);
+    setRestoredAt(null);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setSaveMsg('已清空草稿');
+  };
+
+  /** 源码 → 画布：解析失败时保留原画布，只返回错误提示 */
+  const applySource = (text: string): { ok: boolean; message: string } => {
+    try {
+      const parsed = JSON.parse(text) as FlowDSL;
+      if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
+        return { ok: false, message: 'DSL 缺少 nodes / edges' };
+      }
+      const next = fromFlowDSL(parsed);
+      setNodes(autoLayout(next.nodes, next.edges));
+      setEdges(next.edges);
+      setMeta(next.meta);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setDsl(parsed);
+      setErrors(validateFlowDSL(parsed, formFieldNames));
+      return { ok: true, message: '已应用到画布' };
+    } catch (e) {
+      return { ok: false, message: `解析失败：${e instanceof Error ? e.message : String(e)}` };
     }
   };
 
@@ -140,7 +258,10 @@ export default function App() {
               <span
                 className="save-msg"
                 style={{
-                  color: saveMsg.startsWith('保存成功') ? '#389e0d' : '#d4380d',
+                  color:
+                    saveMsg.startsWith('保存成功') || saveMsg.startsWith('已发布')
+                      ? '#389e0d'
+                      : '#d4380d',
                   fontSize: 12,
                   marginRight: 8,
                 }}
@@ -152,6 +273,12 @@ export default function App() {
               流程信息
             </button>
             <button onClick={() => setProgressOpen(true)}>流程进度</button>
+            <button onClick={() => setDebugOpen(true)} title="调后端真实引擎单步执行，可换身份看令牌与变量">
+              单步调试
+            </button>
+            <button onClick={() => fileInputRef.current?.click()} title="导入之前导出的 FlowDSL 文件">
+              导入 DSL
+            </button>
             <button
               onClick={saveDSL}
               disabled={saving}
@@ -159,11 +286,31 @@ export default function App() {
             >
               {saving ? '保存中…' : '保存到后端'}
             </button>
+            <button onClick={openPublishCheck} title="发布前检查：阻断项全部通过才允许发布">
+              发布
+            </button>
             <button className="primary" onClick={exportDSL}>
               导出 DSL
             </button>
           </div>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void handleImportFile(file);
+              e.target.value = '';
+            }}
+          />
         </header>
+        {restoredAt && (
+          <div className="draft-banner">
+            <span>已恢复上次草稿编辑（{new Date(restoredAt).toLocaleString()}）</span>
+            <button onClick={resetToBlank}>清空草稿</button>
+          </div>
+        )}
         <div className="app-body">
           <NodePanel />
           <FlowCanvas
@@ -199,7 +346,7 @@ export default function App() {
               onClose={() => setSelectedEdgeId(null)}
             />
           )}
-          <JsonPanel dsl={dsl} errors={errors} />
+          <JsonPanel dsl={dsl} errors={errors} onApply={applySource} />
         </div>
         {progressOpen && (
           <ProgressModal
@@ -216,8 +363,88 @@ export default function App() {
             onClose={() => setMetaOpen(false)}
           />
         )}
+        {debugOpen && (
+          <DebugModal
+            nodes={nodes}
+            edges={edges}
+            meta={meta}
+            apiBase={apiBase}
+            onClose={() => setDebugOpen(false)}
+          />
+        )}
+        {publishOpen && (
+          <PublishModal
+            errors={publishErrors}
+            meta={meta}
+            saving={saving}
+            onPublish={publish}
+            onClose={() => setPublishOpen(false)}
+          />
+        )}
       </div>
     </ReactFlowProvider>
+  );
+}
+
+/** 发布前检查弹窗：阻断项不通过就不允许发布 */
+function PublishModal({
+  errors,
+  meta,
+  saving,
+  onPublish,
+  onClose,
+}: {
+  errors: string[];
+  meta: FlowMeta;
+  saving: boolean;
+  onPublish: () => void;
+  onClose: () => void;
+}) {
+  const blocked = errors.length > 0;
+
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div
+        className="modal"
+        style={{ width: 520, padding: '18px 20px', gap: 14 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <span className="modal-title">发布前检查</span>
+          <button onClick={onClose} aria-label="关闭">
+            ✕
+          </button>
+        </div>
+
+        <div style={{ fontSize: 13, color: '#555' }}>
+          {meta.name}（{meta.id}） 当前 v{meta.version}，发布后版本号将变为 v{meta.version + 1}
+        </div>
+
+        {blocked ? (
+          <>
+            <div style={{ color: '#d4380d', fontSize: 13, fontWeight: 600 }}>
+              存在 {errors.length} 个阻断项，无法发布：
+            </div>
+            <ul className="error-list" style={{ maxHeight: 240, overflow: 'auto' }}>
+              {errors.map((p) => (
+                <li key={p}>{p}</li>
+              ))}
+            </ul>
+          </>
+        ) : (
+          <div style={{ color: '#389e0d', fontSize: 13, fontWeight: 600 }}>
+            基础检查全部通过，可以发布。
+          </div>
+        )}
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button onClick={onClose}>取消</button>
+          <button className="primary" onClick={onPublish} disabled={blocked || saving}>
+            {saving ? '发布中…' : '确认发布'}
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }
 

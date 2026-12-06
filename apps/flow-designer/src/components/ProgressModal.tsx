@@ -8,6 +8,7 @@ import {
 import DesignerNode from './DesignerNode';
 import { USERS } from '../data/orgMock';
 import { getApiBase } from '../config';
+import { ApiClientError, requestJSON } from '../api/errors';
 import {
   type FlowCanvasEdge,
   type FlowCanvasNode,
@@ -60,6 +61,7 @@ const TASK_STATUS_META: Record<string, { label: string; cls: string }> = {
   PENDING: { label: '待处理', cls: 'pending' },
   APPROVED: { label: '已同意', cls: 'done' },
   REJECTED: { label: '已驳回', cls: 'rejected' },
+  ABSTAINED: { label: '已弃权', cls: 'cancelled' },
   CANCELLED: { label: '已取消', cls: 'cancelled' },
   TRANSFERRED: { label: '已转交', cls: 'moved' },
   SKIPPED: { label: '已跳过', cls: 'cancelled' },
@@ -277,16 +279,18 @@ export default function ProgressModal({ nodes, edges, apiBase, onClose }: Props)
     setLoading(true);
     setError('');
     try {
-      const url = `${baseUrl.replace(/\/+$/, '')}/api/instance/${encodeURIComponent(id)}`;
-      const res = await fetch(url);
-      const text = await res.text();
-      if (!res.ok) {
-        setError(`接口返回 ${res.status}：${text.slice(0, 120)}`);
-        return;
-      }
-      setRaw(text);
-    } catch {
-      setError('请求失败：后端未启动或被跨域拦截。可把接口返回的 JSON 直接粘贴到下方。');
+      const base = baseUrl.replace(/\/+$/, '');
+      // 后端同时提供 /api/instance/:id 与 /api/instances/:id，这里用单数形式对齐设计文档
+      const detail = await requestJSON<InstanceDetail>(
+        `${base}/api/instance/${encodeURIComponent(id)}`,
+      );
+      setRaw(JSON.stringify(detail, null, 2));
+    } catch (e) {
+      const message =
+        e instanceof ApiClientError
+          ? e.toDisplay()
+          : `请求失败：${e instanceof Error ? e.message : String(e)}。可把接口返回的 JSON 直接粘贴到下方。`;
+      setError(message);
     } finally {
       setLoading(false);
     }

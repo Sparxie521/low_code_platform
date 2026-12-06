@@ -192,32 +192,48 @@ export default function NodeConfigPanel({
               <div className="assignee-source-list">
                 {(Object.keys(COUNTERSIGN_MODE_META) as CountersignMode[]).map((mode) => {
                   const modeMeta = COUNTERSIGN_MODE_META[mode];
-                  const disabled = modeMeta.planned;
                   return (
-                    <label
-                      key={mode}
-                      className={disabled ? 'assignee-source disabled' : 'assignee-source'}
-                    >
+                    <label key={mode} className="assignee-source">
                       <input
                         type="radio"
                         name={`countersign-mode-${node.id}`}
                         checked={countersign.policy.mode === mode}
-                        disabled={disabled}
                         onChange={() =>
                           updateCountersign({
                             policy: { ...countersign.policy, mode },
                           })
                         }
                       />
-                      <span className="assignee-source-label">
-                        {modeMeta.label}
-                        {modeMeta.planned && <span className="planned-tag">第5周</span>}
-                      </span>
+                      <span className="assignee-source-label">{modeMeta.label}</span>
                       <span className="assignee-source-hint">{modeMeta.hint}</span>
                     </label>
                   );
                 })}
               </div>
+
+              {countersign.policy.mode === 'percentage' && (
+                <label className="config-field">
+                  <span className="config-label">通过阈值（%）</span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    step={0.01}
+                    value={countersign.policy.threshold ?? 66.67}
+                    onChange={(e) =>
+                      updateCountersign({
+                        policy: {
+                          ...countersign.policy,
+                          threshold: Number(e.target.value) || 0,
+                        },
+                      })
+                    }
+                  />
+                  <span className="assignee-source-hint">
+                    按精确比值判定：3 人 2 票 = 66.666…%，阈值 66.66 通过、66.67 不通过
+                  </span>
+                </label>
+              )}
 
               <div className="config-section-title">
                 会签人

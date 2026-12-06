@@ -29,13 +29,19 @@ export interface FieldPermission {
   readonly: boolean;
 }
 
-/** 会签模式：all = 全员同意（会签）；any = 任一同意（或签） */
-export type CountersignMode = 'all' | 'any';
+/** 会签模式：all = 全员同意；any = 任一同意（或签）；percentage = 按比例通过 */
+export type CountersignMode = 'all' | 'any' | 'percentage';
 
 export interface CountersignPolicy {
   mode: CountersignMode;
   /** 一票否决：任一人驳回直接终止实例（与后端会签实现一致） */
   rejectPolicy: 'oneVoteVeto';
+  /**
+   * 比例会签阈值（百分比 0-100），仅 mode='percentage' 时生效。
+   * 后端按精确比值判定，不做四舍五入：
+   * 3 人 2 票 = 66.666…%，阈值 66.66 达标、66.67 不达标。
+   */
+  threshold?: number;
 }
 
 export interface CountersignConfig {
@@ -82,8 +88,11 @@ export const COUNTERSIGN_MODE_META: Record<
   },
   any: {
     label: '任一通过（或签）',
-    hint: '一人同意即通过，规划至第 5 周迭代',
-    planned: true,
+    hint: '一人同意即通过，其余待办自动失效',
+  },
+  percentage: {
+    label: '按比例通过',
+    hint: '同意票占比达到阈值即通过，如 3 人 2 票 = 66.67%',
   },
 };
 
@@ -279,6 +288,42 @@ export function toFlowDSL(
       return edge;
     }),
   };
+}
+
+/**
+ * DSL 反序列化：把保存过的流程定义还原成画布状态（草稿重开 / 导入 JSON）。
+ * 位置信息不存进 DSL，统一交给 autoLayout 重新排版。
+ */
+export function fromFlowDSL(dsl: FlowDSL): {
+  nodes: FlowCanvasNode[];
+  edges: FlowCanvasEdge[];
+  meta: FlowMeta;
+} {
+  const nodes: FlowCanvasNode[] = dsl.nodes.map((n) => {
+    const data: FlowCanvasNodeData = {
+      nodeType: n.type,
+      label: n.name?.trim() || NODE_TYPE_META[n.type]?.label || n.type,
+    };
+    if (n.assignee) data.assignee = n.assignee;
+    if (n.countersign) data.countersign = n.countersign;
+    if (n.ccTo?.length) data.ccTo = n.ccTo;
+    if (n.reject) data.reject = n.reject;
+    if (n.fieldPermissions?.length) data.fieldPermissions = n.fieldPermissions;
+    return { id: n.id, type: 'designer', position: { x: 0, y: 0 }, data };
+  });
+
+  const edges: FlowCanvasEdge[] = dsl.edges.map((e) => ({
+    id: `e-${e.from}-${e.to}`,
+    source: e.from,
+    target: e.to,
+    data: {
+      mode: e.condition?.trim() ? 'expression' : 'rule',
+      condition: e.condition,
+      isDefault: e.default,
+    },
+  }));
+
+  return { nodes, edges, meta: { id: dsl.id, name: dsl.name, version: dsl.version } };
 }
 
 /** 规则模式 → 表达式，文本值自动加引号 */
@@ -520,8 +565,19 @@ export function validateFlowDSL(
           );
         }
       });
-      if (n.countersign && n.countersign.policy.mode !== 'all' && n.countersign.policy.mode !== 'any') {
-        problems.push(`会签节点 ${label} 的模式不合法`);
+      if (n.countersign) {
+        const mode = n.countersign.policy.mode;
+        if (mode !== 'all' && mode !== 'any' && mode !== 'percentage') {
+          problems.push(`会签节点 ${label} 的模式不合法`);
+        }
+        if (mode === 'percentage') {
+          const threshold = n.countersign.policy.threshold;
+          if (typeof threshold !== 'number' || Number.isNaN(threshold)) {
+            problems.push(`会签节点 ${label} 选择了按比例通过，但未填写通过阈值`);
+          } else if (threshold <= 0 || threshold > 100) {
+            problems.push(`会签节点 ${label} 的通过阈值需在 0～100 之间，当前 ${threshold}`);
+          }
+        }
       }
       // 后端引擎只遍历节点上的扁平 assignees 用户 id 数组生成待办，
       // 动态来源无法静态展开，会导致后端起流程时少人生成待办
