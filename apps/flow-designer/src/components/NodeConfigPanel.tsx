@@ -44,6 +44,20 @@ const DEFAULT_COUNTERSIGN: CountersignConfig = {
 
 const DEFAULT_REJECT: RejectConfig = { enabled: false, target: 'initiator' };
 
+/** 表单字段类型的中文短标签，用于字段权限行展示 */
+const FIELD_TYPE_LABEL: Record<string, string> = {
+  text: '文本',
+  textarea: '多行文本',
+  number: '数字',
+  date: '日期',
+  daterange: '日期区间',
+  select: '下拉',
+  radio: '单选',
+  checkbox: '多选',
+  switch: '开关',
+  upload: '附件',
+};
+
 /**
  * 节点配置面板：
  * - 审批节点：审批人四种来源 + 字段权限 + 驳回目标
@@ -423,7 +437,15 @@ export default function NodeConfigPanel({
                 <div key={f.name} className="field-perm-row">
                   <span>
                     {f.label}
+                    {f.required && (
+                      <em className="field-required" title="必填">
+                        *
+                      </em>
+                    )}
                     <code>{f.name}</code>
+                    {f.type && (
+                      <span className="field-type">{FIELD_TYPE_LABEL[f.type] ?? f.type}</span>
+                    )}
                   </span>
                   <label className="switch">
                     <input

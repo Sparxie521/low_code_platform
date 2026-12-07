@@ -46,19 +46,35 @@ export const ROLES: OrgRole[] = [
   { id: 'dean', name: '院长' },
 ];
 
-/** 流程绑定的表单字段（与表单 DSL v1 对齐，后端接入后从表单 DSL 读取） */
+/**
+ * 流程绑定的表单字段（与表单 DSL v1 对齐，后端接入后从表单 DSL 读取）。
+ * 除 name / label 外均为可选：主应用通过 iframe 传入时若带 type / required /
+ * options / rules，设计器会保留并用于展示与条件配置。
+ */
+export interface FormFieldOption {
+  label: string;
+  value: string;
+}
+
 export interface FormField {
   name: string;
   label: string;
+  /** 控件类型：text / textarea / number / date / daterange / select / radio / checkbox ... */
+  type?: string;
+  required?: boolean;
+  /** 下拉、单选、多选的可选值；允许纯字符串简写 */
+  options?: Array<string | FormFieldOption>;
+  /** 校验规则，原样透传，设计器不解析 */
+  rules?: unknown;
 }
 
 export const FORM_FIELDS: FormField[] = [
-  { name: 'applicant', label: '申请人' },
-  { name: 'deviceName', label: '设备名称' },
-  { name: 'days', label: '延期天数' },
-  { name: 'reason', label: '延期理由' },
-  { name: 'value', label: '设备价值(元)' },
-  { name: 'period', label: '借用时间' },
+  { name: 'applicant', label: '申请人', type: 'text', required: true },
+  { name: 'deviceName', label: '设备名称', type: 'text', required: true },
+  { name: 'days', label: '延期天数', type: 'number', required: true },
+  { name: 'reason', label: '延期理由', type: 'textarea' },
+  { name: 'value', label: '设备价值(元)', type: 'number' },
+  { name: 'period', label: '借用时间', type: 'daterange' },
 ];
 
 const USER_MAP = new Map(USERS.map((u) => [u.id, u]));

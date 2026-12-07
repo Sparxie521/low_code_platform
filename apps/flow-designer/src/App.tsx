@@ -24,10 +24,13 @@ import {
   clearDraft,
   getApiBase,
   getFormFields,
+  initRuntimeConfigBridge,
   loadDraft,
+  onRuntimeConfigChange,
   persistRuntimeConfig,
   saveDraft,
 } from './config';
+import type { FormField } from './data/orgMock';
 import { ApiClientError, requestJSON } from './api/errors';
 
 /** 统一错误展示：契约错误带 code / requestId / Retry-After */
@@ -37,14 +40,29 @@ function describeError(error: unknown): string {
 }
 
 export default function App() {
-  // mount 时把 URL 里的 ?api / ?fields 写入 localStorage，后续刷新也能用上
+  const [formFields, setFormFields] = useState<FormField[]>(getFormFields);
+  const [apiBase, setApiBase] = useState<string>(getApiBase);
+
+  // mount 时把 URL 里的 ?api / ?fields 写入 localStorage；
+  // 同时挂 postMessage 桥接，主应用推送新配置后立即刷新字段列表
   useEffect(() => {
     persistRuntimeConfig();
+    setFormFields(getFormFields());
+    setApiBase(getApiBase());
+
+    const offBridge = initRuntimeConfigBridge();
+    const offConfig = onRuntimeConfigChange(() => {
+      setFormFields(getFormFields());
+      setApiBase(getApiBase());
+    });
+
+    return () => {
+      offBridge();
+      offConfig();
+    };
   }, []);
 
-  const formFields = useMemo(getFormFields, []);
   const formFieldNames = useMemo(() => formFields.map((f) => f.name), [formFields]);
-  const apiBase = useMemo(getApiBase, []);
   // 本地草稿（刷新 / 重开浏览器后恢复上次编辑）
   const initialDraft = useMemo(loadDraft, []);
   const fileInputRef = useRef<HTMLInputElement>(null);
