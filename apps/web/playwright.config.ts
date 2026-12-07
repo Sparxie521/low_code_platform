@@ -28,6 +28,14 @@ export default defineConfig({
       timeout: 180_000,
     },
     {
+      // 流程设计器（5174）也要被 e2e 覆盖：画布交互与帧率
+      command: 'pnpm --filter @lowcode/flow-designer dev',
+      cwd: '../..',
+      url: 'http://127.0.0.1:5174',
+      reuseExistingServer: !process.env.CI,
+      timeout: 180_000,
+    },
+    {
       command: 'pnpm --filter @lowcode/api dev',
       cwd: '../..',
       url: 'http://127.0.0.1:3000/api/health',
