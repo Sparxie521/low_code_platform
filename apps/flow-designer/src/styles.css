@@ -291,6 +291,21 @@ button.link {
   font-size: 11px;
 }
 
+.field-required {
+  margin-left: 2px;
+  color: #cf1322;
+  font-style: normal;
+}
+
+.field-type {
+  margin-left: 6px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: #f0f5ff;
+  color: #1d39c4;
+  font-size: 11px;
+}
+
 .switch input {
   accent-color: #1677ff;
   margin-right: 4px;

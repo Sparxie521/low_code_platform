@@ -13,6 +13,9 @@ const API_BASE_KEY = 'flow-designer-api-base';
 const FIELDS_KEY = 'flow-designer-fields';
 const DEFAULT_API_BASE = 'http://localhost:3000';
 
+/** 运行时配置变更事件（URL / postMessage 推送后触发，编辑器据此刷新字段列表） */
+export const RUNTIME_CONFIG_EVENT = 'flow-designer:config-changed';
+
 function readQueryParam(key: string): string | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
@@ -23,11 +26,65 @@ function readQueryParam(key: string): string | null {
 function readJSONQuery<T>(key: string): T | null {
   const raw = readQueryParam(key);
   if (!raw) return null;
+  // URLSearchParams 已解码；若主应用多编码了一层，再兜底解码一次
+  const candidates = [raw];
   try {
-    return JSON.parse(decodeURIComponent(raw)) as T;
+    const again = decodeURIComponent(raw);
+    if (again !== raw) candidates.push(again);
   } catch {
-    return null;
+    // raw 中含非法百分号序列时忽略
   }
+  for (const candidate of candidates) {
+    try {
+      return JSON.parse(candidate) as T;
+    } catch {
+      // 尝试下一个候选
+    }
+  }
+  return null;
+}
+
+/**
+ * 归一化外部传入的表单字段：只要求 name，label 缺省用 name；
+ * type / required / options / rules 原样保留，非法项丢弃，重名去重。
+ */
+export function normalizeFormFields(input: unknown): FormField[] {
+  if (!Array.isArray(input)) return [];
+  const result: FormField[] = [];
+  const seen = new Set<string>();
+
+  for (const raw of input) {
+    if (!raw || typeof raw !== 'object') continue;
+    const item = raw as Record<string, unknown>;
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    if (!name || seen.has(name)) continue;
+    seen.add(name);
+
+    const field: FormField = {
+      name,
+      label:
+        typeof item.label === 'string' && item.label.trim() ? item.label.trim() : name,
+    };
+    if (typeof item.type === 'string' && item.type.trim()) {
+      field.type = item.type.trim();
+    }
+    if (typeof item.required === 'boolean') {
+      field.required = item.required;
+    }
+    if (Array.isArray(item.options)) {
+      const options = item.options.filter((opt) => {
+        if (typeof opt === 'string') return opt.trim().length > 0;
+        return Boolean(opt) && typeof opt === 'object';
+      });
+      if (options.length > 0) field.options = options as FormField['options'];
+    }
+    if (item.rules !== undefined) {
+      field.rules = item.rules;
+    }
+    result.push(field);
+  }
+
+  return result;
 }
 
 function stripTrailingSlash(url: string): string {
@@ -51,18 +108,18 @@ export function getApiBase(): string {
 }
 
 /**
- * 读取表单字段列表，优先级：URL ?fields= → localStorage → orgMock 默认。
+ * 读取表单字段列表，优先级：URL ?fields= → postMessage 推送（写入 localStorage）→ orgMock 默认。
  */
 export function getFormFields(): FormField[] {
-  const fromQuery = readJSONQuery<FormField[]>('fields');
-  if (Array.isArray(fromQuery) && fromQuery.length > 0) return fromQuery;
+  const fromQuery = normalizeFormFields(readJSONQuery<unknown>('fields'));
+  if (fromQuery.length > 0) return fromQuery;
 
   if (typeof localStorage !== 'undefined') {
     const cached = localStorage.getItem(FIELDS_KEY);
     if (cached) {
       try {
-        const parsed = JSON.parse(cached) as FormField[];
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        const parsed = normalizeFormFields(JSON.parse(cached));
+        if (parsed.length > 0) return parsed;
       } catch {
         // 忽略损坏的缓存
       }
@@ -74,15 +131,87 @@ export function getFormFields(): FormField[] {
 
 /** mount 时把 URL 参数写入 localStorage，后续刷新或独立打开也能用上。 */
 export function persistRuntimeConfig(): void {
+  if (typeof localStorage === 'undefined') return;
+
   const api = readQueryParam('api');
-  if (api && typeof localStorage !== 'undefined') {
+  if (api) {
     localStorage.setItem(API_BASE_KEY, stripTrailingSlash(api));
   }
 
-  const fields = readJSONQuery<FormField[]>('fields');
-  if (fields && fields.length > 0 && typeof localStorage !== 'undefined') {
+  const fields = normalizeFormFields(readJSONQuery<unknown>('fields'));
+  if (fields.length > 0) {
     localStorage.setItem(FIELDS_KEY, JSON.stringify(fields));
   }
+}
+
+/**
+ * postMessage 桥接：主应用若担心 URL 长度（字段多、rules 长），可在 iframe onload 后推送
+ *
+ *   iframe.contentWindow.postMessage(
+ *     { type: 'flow-designer:init', payload: { api: 'http://...:3000', fields: [...] } },
+ *     '*',
+ *   );
+ *
+ * 设计器收到后写入 localStorage 并回执 { type: 'flow-designer:ready' }。
+ * 返回清理函数。
+ */
+export function initRuntimeConfigBridge(): () => void {
+  if (typeof window === 'undefined') return () => {};
+
+  const onMessage = (event: MessageEvent) => {
+    const data = event.data as { type?: unknown; payload?: unknown } | null;
+    if (!data || typeof data !== 'object' || data.type !== 'flow-designer:init') return;
+
+    const payload = (data.payload ?? {}) as { api?: unknown; fields?: unknown };
+    let changed = false;
+
+    if (typeof payload.api === 'string' && payload.api.trim()) {
+      localStorage.setItem(API_BASE_KEY, stripTrailingSlash(payload.api.trim()));
+      changed = true;
+    }
+
+    // 显式传了空数组表示「清空外部字段」，回退到默认 mock
+    if (Array.isArray(payload.fields)) {
+      const fields = normalizeFormFields(payload.fields);
+      if (fields.length > 0) {
+        localStorage.setItem(FIELDS_KEY, JSON.stringify(fields));
+      } else {
+        localStorage.removeItem(FIELDS_KEY);
+      }
+      changed = true;
+    }
+
+    if (changed && typeof window !== 'undefined') {
+      // 清掉 URL 上的同名参数，否则下次读取仍以 URL 为准，推送的配置会被覆盖
+      const url = new URL(window.location.href);
+      if (typeof payload.api === 'string' && payload.api.trim()) {
+        url.searchParams.delete('api');
+      }
+      if (Array.isArray(payload.fields)) {
+        url.searchParams.delete('fields');
+      }
+      window.history.replaceState(null, '', url.toString());
+      window.dispatchEvent(new Event(RUNTIME_CONFIG_EVENT));
+    }
+
+    const source = event.source as Window | null;
+    if (source) {
+      source.postMessage(
+        { type: 'flow-designer:ready', payload: { api: getApiBase(), fieldCount: getFormFields().length } },
+        event.origin && event.origin !== 'null' ? event.origin : '*',
+      );
+    }
+  };
+
+  window.addEventListener('message', onMessage);
+  return () => window.removeEventListener('message', onMessage);
+}
+
+/** 订阅运行时配置变更（URL 参数 / postMessage 任意一路生效后都会触发） */
+export function onRuntimeConfigChange(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(RUNTIME_CONFIG_EVENT, callback);
+  return () => window.removeEventListener(RUNTIME_CONFIG_EVENT, callback);
 }
 
 /** 供主应用使用：把表单字段数组编码成 URL query 字符串片段。 */
