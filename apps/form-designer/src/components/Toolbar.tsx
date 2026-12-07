@@ -1,5 +1,5 @@
 import React, { useEffect, useState, useCallback, useRef } from 'react';
-import { Layout, Button, Tooltip, message, Dropdown, Tag } from 'antd';
+import { Layout, Button, Tooltip, message, Dropdown, Tag, Select, Modal } from 'antd';
 import type { MenuProps } from 'antd';
 import {
   UndoOutlined,
@@ -22,6 +22,9 @@ import {
   getOfflinePending,
   clearOfflinePending,
 } from '../store';
+import { getLockToken } from '../utils/collab';
+import { fetchUsers, getUsername, setUsername } from '../utils/collab';
+import type { UserInfo } from '../utils/collab';
 import {
   clearCanvas,
   undo,
@@ -33,6 +36,7 @@ import {
   setLastSyncTime,
   setPendingSync,
   setRevision,
+  setFormId,
   breakHistoryMerge,
 } from '../store/designerSlice';
 import { PreviewPanel } from './PreviewPanel';
@@ -45,9 +49,8 @@ const AUTO_SAVE_INTERVAL = 20000; // 20 秒
 
 export const Toolbar: React.FC = () => {
   const dispatch = useDispatch();
-  const { fields, selectedId, isOffline, lastSyncTime, pendingSync, revision } = useSelector(
-    (s: RootState) => s.designer,
-  );
+  const { fields, selectedId, isOffline, lastSyncTime, pendingSync, revision, formId } =
+    useSelector((s: RootState) => s.designer);
   const [previewVisible, setPreviewVisible] = useState(false);
   const [dslVisible, setDslVisible] = useState(false);
   const [syncing, setSyncing] = useState(false);
@@ -56,6 +59,28 @@ export const Toolbar: React.FC = () => {
   fieldsRef.current = fields;
   const revisionRef = useRef(revision);
   revisionRef.current = revision;
+  const formIdRef = useRef(formId);
+  formIdRef.current = formId;
+
+  // 身份：后端写接口要求 x-user-id 是用户表里的真实 username
+  const [users, setUsers] = useState<UserInfo[]>([]);
+  const [username, setLocalUsername] = useState<string | null>(getUsername());
+  const [identityModalOpen, setIdentityModalOpen] = useState(false);
+
+  useEffect(() => {
+    void fetchUsers().then((list) => {
+      setUsers(list);
+      if (getUsername() === null && list.length > 0) setIdentityModalOpen(true);
+    });
+  }, []);
+
+  const handleIdentityChange = (name: string) => {
+    setUsername(name);
+    setLocalUsername(name);
+    setIdentityModalOpen(false);
+    const u = users.find((x) => x.username === name);
+    message.success(`身份已设置：${u?.realName ?? name}`);
+  };
 
   // 全局快捷键监听
   useEffect(() => {
@@ -120,6 +145,45 @@ export const Toolbar: React.FC = () => {
     return () => clearTimeout(timer);
   }, [fields]);
 
+  /**
+   * 确保有真实表单 id（后端锁/draft 都要求正整数 id，"default" 会 400/500）。
+   * 无 id 时静默创建表单（创建即完成首次内容提交）；失败返回 null。
+   */
+  const ensureFormId = useCallback(
+    async (fieldsToCreate: unknown[]): Promise<{ id: number; created: boolean } | null> => {
+      if (formIdRef.current !== null) return { id: formIdRef.current, created: false };
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/forms`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-user-id': getUsername() ?? '' },
+          body: JSON.stringify({
+            name: '未命名表单',
+            dslJson: { fields: fieldsToCreate },
+            clientMutationId: crypto.randomUUID(),
+            token: getLockToken(),
+          }),
+        });
+        if (response.ok) {
+          const receipt = await response.json();
+          if (typeof receipt?.id === 'number') {
+            formIdRef.current = receipt.id;
+            dispatch(setFormId(receipt.id));
+            if (typeof receipt?.revision === 'number') dispatch(setRevision(receipt.revision));
+            return { id: receipt.id, created: true };
+          }
+        } else if (response.status === 423) {
+          console.warn('首次创建表单被拒：他人持锁（423）');
+        } else if (response.status === 409) {
+          console.warn('首次创建表单被拒：版本过期（409），请回读');
+        }
+      } catch {
+        // 网络错误交给调用方按离线处理
+      }
+      return null;
+    },
+    [dispatch],
+  );
+
   const autoSave = useCallback(async () => {
     const currentFields = fieldsRef.current;
     if (currentFields.length === 0) return;
@@ -144,18 +208,30 @@ export const Toolbar: React.FC = () => {
       setSyncing(true);
       const clientMutationId = crypto.randomUUID();
       try {
+        // 无真实表单 id 时先静默创建（创建即首次提交，本次同步完成）；
+        // 创建失败（网络/423/409）→ 抛出走离线队列；已有 id 则继续走 draft
+        const ensured = await ensureFormId(fieldsToSync);
+        if (ensured === null) throw new Error('no-form-id');
+        if (ensured.created) {
+          dispatch(setLastSyncTime(Date.now()));
+          dispatch(setPendingSync(false));
+          await saveDraftFull(fieldsToSync, true);
+          return;
+        }
         const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-user-id': getUsername() ?? '' },
           body: JSON.stringify({
+            formId: formIdRef.current,
             fields: fieldsToSync,
             timestamp: Date.now(),
             clientMutationId,
             revision: revisionRef.current,
+            token: getLockToken(),
           }),
         });
         if (response.ok) {
-          // 回执 { id, revision, serverTime }（张馨悦契约）
+          // 回执 { id, revision, serverTime, changed }；changed:false 表示内容没变 revision 不涨
           const receipt = await response.json();
           if (typeof receipt?.revision === 'number') {
             dispatch(setRevision(receipt.revision));
@@ -179,12 +255,16 @@ export const Toolbar: React.FC = () => {
         setSyncing(false);
       }
     },
-    [syncing, dispatch],
+    [syncing, dispatch, ensureFormId],
   );
 
   const flushOfflineSync = useCallback(async () => {
     const pending = await getOfflinePending();
     if (pending.length === 0) return;
+
+    // 恢复在线但还没有表单 id（离线期间创建失败）→ 先补创建
+    const ensured = await ensureFormId(pending[pending.length - 1].fields);
+    if (ensured === null) return; // 仍拿不到 id（仍离线/423），下次网络恢复再试
 
     const syncedIds: number[] = [];
     for (const record of pending) {
@@ -192,12 +272,14 @@ export const Toolbar: React.FC = () => {
         // 复用记录里持久化的 clientMutationId：响应丢失重发时服务端秒回原 revision（V10）
         const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: { 'Content-Type': 'application/json', 'x-user-id': getUsername() ?? '' },
           body: JSON.stringify({
+            formId: formIdRef.current,
             fields: record.fields,
             timestamp: record.timestamp,
             clientMutationId: record.clientMutationId,
             revision: revisionRef.current,
+            token: getLockToken(),
           }),
         });
         if (response.ok) {
@@ -222,7 +304,7 @@ export const Toolbar: React.FC = () => {
       dispatch(setPendingSync(remaining.length > 0));
       message.success(`已补传 ${syncedIds.length} 条离线编辑`);
     }
-  }, [dispatch]);
+  }, [dispatch, ensureFormId]);
 
   // 手动保存到后端（正式保存，非草稿）
   const handleSave = async () => {
@@ -240,12 +322,13 @@ export const Toolbar: React.FC = () => {
       name: formName,
       dslJson: { fields: plainFields },
       clientMutationId: crypto.randomUUID(), // 重复提交秒回原 revision（V03 幂等）
+      token: getLockToken(), // 持锁校验：锁 token 失效时后端拒绝写
     };
 
     try {
       const response = await fetch(`${API_BASE_URL}/api/forms`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'x-user-id': getUsername() ?? '' },
         body: JSON.stringify(payload),
       });
 
@@ -261,6 +344,10 @@ export const Toolbar: React.FC = () => {
 
       // 回执 { id, revision, serverTime }
       const receipt = await response.json();
+      if (typeof receipt?.id === 'number') {
+        formIdRef.current = receipt.id;
+        dispatch(setFormId(receipt.id));
+      }
       if (typeof receipt?.revision === 'number') dispatch(setRevision(receipt.revision));
       dispatch(breakHistoryMerge());
       message.success('保存成功！数据已存入数据库。');
@@ -284,6 +371,10 @@ export const Toolbar: React.FC = () => {
         )[0];
         if (latest.dslJson && latest.dslJson.fields) {
           dispatch(loadFields(latest.dslJson.fields));
+          if (typeof latest?.id === 'number') {
+            formIdRef.current = latest.id;
+            dispatch(setFormId(latest.id));
+          }
           if (typeof latest?.revision === 'number') dispatch(setRevision(latest.revision));
           message.success(`拉取成功！已恢复表单：${latest.name}`);
         } else {
@@ -388,6 +479,17 @@ export const Toolbar: React.FC = () => {
             同步于 {new Date(lastSyncTime).toLocaleTimeString()}
           </span>
         )}
+        <Select
+          value={username ?? undefined}
+          placeholder="选择身份"
+          size="small"
+          style={{ width: 170 }}
+          onChange={handleIdentityChange}
+          options={users.map((u) => ({
+            value: u.username,
+            label: `${u.realName} (${u.username})`,
+          }))}
+        />
       </div>
 
       {/* 右侧：操作按钮（紧凑，超出可横向滚动） */}
@@ -457,6 +559,25 @@ export const Toolbar: React.FC = () => {
 
       <PreviewPanel visible={previewVisible} onClose={() => setPreviewVisible(false)} />
       <DslEditorPanel visible={dslVisible} onClose={() => setDslVisible(false)} />
+      {/* 未选身份时强制选择（写接口需要真实用户名） */}
+      <Modal
+        open={identityModalOpen}
+        title="请选择当前身份"
+        closable={false}
+        maskClosable={false}
+        footer={null}
+        width={360}
+      >
+        <Select
+          placeholder="从用户列表中选择"
+          style={{ width: '100%' }}
+          onChange={handleIdentityChange}
+          options={users.map((u) => ({
+            value: u.username,
+            label: `${u.realName} (${u.username})`,
+          }))}
+        />
+      </Modal>
     </Header>
   );
 };

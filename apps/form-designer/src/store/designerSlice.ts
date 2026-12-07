@@ -131,6 +131,7 @@ const initialState: DesignerState = {
   lastSyncTime: null,
   pendingSync: false,
   revision: null,
+  formId: null,
 };
 
 // 递归复制并替换节点ID
@@ -293,6 +294,10 @@ const designerSlice = createSlice({
     setRevision: (state, action: PayloadAction<number | null>) => {
       state.revision = action.payload;
     },
+    /** 记录服务端表单 id（保存/回读/首次创建回执） */
+    setFormId: (state, action: PayloadAction<number | null>) => {
+      state.formId = action.payload;
+    },
   },
 });
 
@@ -317,6 +322,7 @@ export const {
   setPendingSync,
   breakHistoryMerge,
   setRevision,
+  setFormId,
 } = designerSlice.actions;
 
 export default designerSlice.reducer;

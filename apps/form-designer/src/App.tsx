@@ -11,7 +11,14 @@ import { Toolbar } from './components/Toolbar';
 import { ComponentPanel } from './components/ComponentPanel';
 import { Canvas } from './components/Canvas';
 import { PropertyPanel } from './components/PropertyPanel';
-import { acquireLock, heartbeatLock, releaseLock, getUserId, FORM_LOCK_ID } from './utils/collab';
+import {
+  acquireLock,
+  heartbeatLock,
+  releaseLock,
+  getUsername,
+  getLockToken,
+  setCurrentLockToken,
+} from './utils/collab';
 
 const { Sider, Content } = Layout;
 /** 流程设计器地址：环境变量优先，默认本地 5174 */
@@ -100,46 +107,93 @@ export default function App() {
     });
   }, []);
 
-  /** 编辑锁：进入获取 → 10 秒心跳 → 离开释放（V04，租约 30 秒） */
+  /**
+   * 编辑锁：跟随 当前身份 + 当前表单 id（后端要求真实 username 和正整数 id）
+   * 身份就绪且 formId 就绪（保存/回读/首次创建）→ 加锁 + 10 秒心跳；切换/卸载 → 释放旧锁
+   */
   useEffect(() => {
-    const userId = getUserId();
     let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+    let currentLockId: number | null = null;
+    let currentUser: string | null = null;
     let disposed = false;
 
-    void acquireLock(FORM_LOCK_ID, userId).then((result) => {
-      if (disposed) return;
-      if (result.ok) {
-        // 拿到锁，10 秒一次心跳续 30 秒租约
-        heartbeatTimer = setInterval(() => {
-          void heartbeatLock(FORM_LOCK_ID, userId).then((hb) => {
-            if (!hb.ok && hb.status !== 0) {
-              console.warn('编辑锁心跳失败：', hb.status);
-              // 失锁自愈：页面刷新时卸载阶段的迟到释放请求可能删掉了新锁，
-              // 或租约被服务端回收 —— 直接重新获取，不打断编辑
-              void acquireLock(FORM_LOCK_ID, userId).then((re) => {
-                if (re.ok) console.info('编辑锁已重新获取');
-              });
-            }
-          });
-        }, 10000);
-      } else if (result.status === 423) {
-        message.warning('表单正被其他人编辑，你可以继续设计，保存前请与对方协调');
-      } else if (result.status === 409) {
-        message.warning('本地版本已过期，建议点击「回读表单」获取最新版本');
+    const stopHeartbeat = () => {
+      if (heartbeatTimer) {
+        clearInterval(heartbeatTimer);
+        heartbeatTimer = null;
       }
-      // status 0 = 网络不通，静默，等服务恢复后保存链路自会处理
-    });
+    };
+
+    const releaseCurrent = () => {
+      stopHeartbeat();
+      if (currentLockId !== null && currentUser) {
+        void releaseLock(currentLockId, currentUser, getLockToken());
+        currentLockId = null;
+        setCurrentLockToken(undefined);
+      }
+    };
+
+    const startHeartbeat = (formId: number, user: string, token?: string) => {
+      stopHeartbeat();
+      heartbeatTimer = setInterval(() => {
+        void heartbeatLock(formId, user, token).then((hb) => {
+          if (!hb.ok && hb.status !== 0) {
+            console.warn('编辑锁心跳失败：', hb.status);
+            // 失锁自愈：token 失效/迟到释放删锁/租约被回收 —— 重新获取并更新 token
+            void acquireLock(formId, user).then((re) => {
+              if (re.ok && !disposed) {
+                token = re.token;
+                setCurrentLockToken(re.token);
+                console.info('编辑锁已重新获取');
+              }
+            });
+          }
+        });
+      }, 10000);
+    };
+
+    const syncLock = (user: string | null, formId: number | null) => {
+      if (disposed) return;
+      // 身份变化：释放旧锁重来
+      if (user !== currentUser) {
+        releaseCurrent();
+        currentUser = user;
+      }
+      if (user === null || formId === null || formId === currentLockId) return;
+      currentLockId = formId;
+      void acquireLock(formId, user).then((result) => {
+        if (disposed || currentLockId !== formId || currentUser !== user) return;
+        if (result.ok) {
+          setCurrentLockToken(result.token);
+          startHeartbeat(formId, user, result.token); // leaseMs 60000，10 秒心跳
+        } else if (result.status === 423) {
+          message.warning('表单正被其他人编辑，你可以继续设计，保存前请与对方协调');
+        } else if (result.status === 409) {
+          message.warning('本地版本已过期，建议点击「回读表单」获取最新版本');
+        }
+        // status 0 = 网络不通，静默，等服务恢复后保存链路自会处理
+      });
+    };
+
+    const syncFromStore = () => {
+      const state = store.getState().designer;
+      syncLock(getUsername(), state.formId);
+    };
+    syncFromStore();
+    const unsubscribe = store.subscribe(syncFromStore);
+    window.addEventListener('form-user-changed', syncFromStore);
 
     const handlePageHide = () => {
-      void releaseLock(FORM_LOCK_ID, userId);
+      releaseCurrent();
     };
     window.addEventListener('pagehide', handlePageHide);
 
     return () => {
       disposed = true;
-      if (heartbeatTimer) clearInterval(heartbeatTimer);
+      unsubscribe();
+      window.removeEventListener('form-user-changed', syncFromStore);
       window.removeEventListener('pagehide', handlePageHide);
-      void releaseLock(FORM_LOCK_ID, userId);
+      releaseCurrent();
     };
   }, []);
 

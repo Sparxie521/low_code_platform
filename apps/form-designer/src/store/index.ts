@@ -33,6 +33,7 @@ function loadDraft() {
           lastSyncTime: null,
           pendingSync: false,
           revision: null,
+          formId: null,
         },
       };
     }

@@ -72,6 +72,8 @@ export interface DesignerState {
   pendingSync: boolean;
   /** 服务端草稿 revision（保存回执返回，用于幂等与 409 版本冲突检测） */
   revision: number | null;
+  /** 服务端表单 id（正整数；锁与 draft 都要求真实 id，首次同步前静默创建获得） */
+  formId: number | null;
 }
 
 export interface DslError {
