@@ -11,7 +11,10 @@ import type { FlowCanvasEdge, FlowCanvasNode, FlowMeta } from './dsl';
 
 const API_BASE_KEY = 'flow-designer-api-base';
 const FIELDS_KEY = 'flow-designer-fields';
+const USER_ID_KEY = 'flow-designer-user-id';
 const DEFAULT_API_BASE = 'http://localhost:3000';
+/** 与后端默认值一致，馨悦那边不带头默认成这个 */
+const DEFAULT_USER_ID = 'u-1001';
 
 /** 运行时配置变更事件（URL / postMessage 推送后触发，编辑器据此刷新字段列表） */
 export const RUNTIME_CONFIG_EVENT = 'flow-designer:config-changed';
@@ -129,6 +132,22 @@ export function getFormFields(): FormField[] {
   return DEFAULT_FORM_FIELDS;
 }
 
+/**
+ * 读取当前用户 ID，优先级：URL ?user= → localStorage → 默认 u-1001。
+ * 馨悦后端 x-user-id 未传时默认 u-1001，保持一致。
+ */
+export function getUserId(): string {
+  const fromQuery = readQueryParam('user') ?? readQueryParam('assignee');
+  if (fromQuery?.trim()) return fromQuery.trim();
+
+  if (typeof localStorage !== 'undefined') {
+    const cached = localStorage.getItem(USER_ID_KEY);
+    if (cached?.trim()) return cached.trim();
+  }
+
+  return DEFAULT_USER_ID;
+}
+
 /** mount 时把 URL 参数写入 localStorage，后续刷新或独立打开也能用上。 */
 export function persistRuntimeConfig(): void {
   if (typeof localStorage === 'undefined') return;
@@ -141,6 +160,11 @@ export function persistRuntimeConfig(): void {
   const fields = normalizeFormFields(readJSONQuery<unknown>('fields'));
   if (fields.length > 0) {
     localStorage.setItem(FIELDS_KEY, JSON.stringify(fields));
+  }
+
+  const user = readQueryParam('user') ?? readQueryParam('assignee');
+  if (user?.trim()) {
+    localStorage.setItem(USER_ID_KEY, user.trim());
   }
 }
 
@@ -197,11 +221,16 @@ export function initRuntimeConfigBridge(): () => void {
     const data = event.data as { type?: unknown; payload?: unknown } | null;
     if (!data || typeof data !== 'object' || data.type !== 'flow-designer:init') return;
 
-    const payload = (data.payload ?? {}) as { api?: unknown; fields?: unknown };
+    const payload = (data.payload ?? {}) as { api?: unknown; fields?: unknown; user?: unknown };
     let changed = false;
 
     if (typeof payload.api === 'string' && payload.api.trim()) {
       localStorage.setItem(API_BASE_KEY, stripTrailingSlash(payload.api.trim()));
+      changed = true;
+    }
+
+    if (typeof payload.user === 'string' && payload.user.trim()) {
+      localStorage.setItem(USER_ID_KEY, payload.user.trim());
       changed = true;
     }
 

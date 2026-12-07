@@ -8,7 +8,13 @@
  *   4. 429 额外读取 Retry-After
  *
  * 多条件：error.details 是数组，逐条展示，不合并成一句。
+ *
+ * 统一请求头（与后端约定）：
+ *   - x-user-id：当前用户，默认 u-1001（后端未传时的默认值）
+ *   - client-mutation-id：幂等 key，POST/PATCH/PUT/DELETE 自动生成，重试时传同一个
  */
+
+import { getUserId } from '../config';
 
 export type ApiErrorCode =
   | 'VALIDATION_FAILED'
@@ -175,11 +181,56 @@ function defaultMessage(code: ApiErrorCode, status: number): string {
   }
 }
 
+function isMutationMethod(method: string | undefined): boolean {
+  if (!method) return false;
+  const m = method.toUpperCase();
+  return m === 'POST' || m === 'PATCH' || m === 'PUT' || m === 'DELETE';
+}
+
+function makeHeaders(init?: RequestInit): HeadersInit {
+  const existing = init?.headers;
+  const headers = new Headers(existing as HeadersInit | undefined);
+
+  // 必须：x-user-id
+  if (!headers.has('x-user-id')) {
+    headers.set('x-user-id', getUserId());
+  }
+
+  // 幂等 key：只对写请求加
+  const method = init?.method;
+  if (isMutationMethod(method) && !headers.has('client-mutation-id')) {
+    headers.set(
+      'client-mutation-id',
+      `fd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    );
+  }
+
+  // JSON 请求的 content-type（调用方没自己设时才加，避免覆盖 FormData 等）
+  if (!headers.has('content-type') && init?.body && typeof init.body !== 'string') {
+    // body 是 object / array 时转 JSON 并设 content-type
+  }
+
+  return headers;
+}
+
 /** 统一的 JSON 请求封装：负责错误契约解析，业务代码只关心成功数据 */
 export async function requestJSON<T>(url: string, init?: RequestInit): Promise<T> {
+  const headers = new Headers(makeHeaders(init));
+  const finalInit: RequestInit = { ...init, headers };
+
+  // body 是普通对象/数组时自动 JSON.stringify（FormData 等不走这里）
+  if (
+    finalInit.body !== undefined &&
+    typeof finalInit.body !== 'string' &&
+    !(finalInit.body instanceof FormData)
+  ) {
+    finalInit.body = JSON.stringify(finalInit.body);
+    if (!headers.has('content-type')) headers.set('content-type', 'application/json');
+  }
+
   let response: Response;
   try {
-    response = await fetch(url, init);
+    response = await fetch(url, finalInit);
   } catch (error) {
     throw new ApiClientError({
       code: 'NETWORK_ERROR',
