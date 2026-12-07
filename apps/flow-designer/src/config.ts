@@ -182,6 +182,15 @@ export function initRuntimeConfigBridge(): () => void {
     }
 
     if (changed && typeof window !== 'undefined') {
+      // 清掉 URL 上的同名参数，否则下次读取仍以 URL 为准，推送的配置会被覆盖
+      const url = new URL(window.location.href);
+      if (typeof payload.api === 'string' && payload.api.trim()) {
+        url.searchParams.delete('api');
+      }
+      if (Array.isArray(payload.fields)) {
+        url.searchParams.delete('fields');
+      }
+      window.history.replaceState(null, '', url.toString());
       window.dispatchEvent(new Event(RUNTIME_CONFIG_EVENT));
     }
 
