@@ -39,7 +39,14 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** PUT 覆盖保存 + 409 自动 refresh-retry（只重试一次，防止无限循环） */
+/**
+ * PUT 覆盖保存 + 409 精确恢复。
+ *
+ * 后端两种 409 都是 VERSION_CONFLICT，只看 code 会误判，必须按 details[0].field 分流：
+ *   - baseRevision：版本过期（别人先保存了）→ GET 最新 revision 后用新值重试一轮；
+ *   - clientMutationId：同一幂等键配了不同请求体，不是版本问题 → 不自动重试
+ *     （第二轮还是 409），提示用户重新保存以生成新幂等键。
+ */
 type FlowDefResp = { id?: number; revision?: number; version?: number };
 
 async function putFlowDef(
@@ -56,21 +63,37 @@ async function putFlowDef(
       body: { baseRevision, ...dsl },
     });
   } catch (err) {
-    if (
-      err instanceof ApiClientError &&
-      err.code === 'VERSION_CONFLICT' &&
-      err.status === 409
-    ) {
-      // 乐观锁冲突：后端有人先改了，GET 最新 revision → 用新值再 PUT 一次
-      const latest = await requestJSON<{ revision?: number }>(url, { method: 'GET' });
-      const newRev = typeof latest.revision === 'number' ? latest.revision : baseRevision + 1;
-      saveRevision(newRev);
-      return requestJSON<FlowDefResp>(url, {
-        method: 'PUT',
-        body: { baseRevision: newRev, ...dsl },
+    if (!(err instanceof ApiClientError) || err.code !== 'VERSION_CONFLICT' || err.status !== 409) {
+      throw err;
+    }
+
+    const conflictField = err.details[0]?.field?.toLowerCase();
+
+    // 幂等键冲突：请求体变了但复用了旧 key，重试也是 409，直接提示
+    if (conflictField === 'clientmutationid') {
+      throw new ApiClientError({
+        code: err.code,
+        status: err.status,
+        message: `${err.message}（同一幂等键提交了不同请求体，请重新保存以生成新幂等键）`,
+        details: err.details,
+        requestId: err.requestId,
+        retryAfter: err.retryAfter,
       });
     }
-    throw err;
+
+    // 只有明确是 baseRevision 冲突才自动恢复，其他未知 409 保守起见直接抛
+    if (conflictField !== 'baserevision') {
+      throw err;
+    }
+
+    // 乐观锁冲突：GET 最新 revision → 用新值再 PUT 一次
+    const latest = await requestJSON<{ revision?: number }>(url, { method: 'GET' });
+    const newRev = typeof latest.revision === 'number' ? latest.revision : baseRevision + 1;
+    saveRevision(newRev);
+    return requestJSON<FlowDefResp>(url, {
+      method: 'PUT',
+      body: { baseRevision: newRev, ...dsl },
+    });
   }
 }
 
