@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 
 import { Injectable, type OnModuleInit } from '@nestjs/common';
 
+import { ApiError } from '../common/api-error';
 import { DEMO_FLOW, USERS } from './demo-flow';
 import { actTask, createInstance, getCurrentFieldPermissions, type TaskAction } from './engine';
 import type { FlowDSL, WorkflowInstance } from './flow-types';
@@ -15,8 +16,13 @@ export interface CreateInstanceDto {
   flow?: FlowDSL;
 }
 
-/** 落盘位置：apps/api/data/workflow.json（gitignore 掉，重启后数据还在） */
-const DATA_FILE = join(process.cwd(), 'data', 'workflow.json');
+/**
+ * 落盘位置：apps/api/data/workflow.json（gitignore 掉，重启后数据还在）。
+ * 单测可用 WORKFLOW_DATA_FILE 指到临时文件，避免污染本地演示数据。
+ */
+function dataFile(): string {
+  return process.env.WORKFLOW_DATA_FILE ?? join(process.cwd(), 'data', 'workflow.json');
+}
 
 /**
  * 演示级实现：内存 + 一个 JSON 文件落盘。
@@ -58,7 +64,7 @@ export class WorkflowService implements OnModuleInit {
   saveFlow(flow: FlowDSL): FlowDSL {
     // version 每次保存 +1
     const existing = this.flowRegistry.get(flow.id);
-    const version = existing ? existing.version + 1 : flow.version ?? 1;
+    const version = existing ? existing.version + 1 : (flow.version ?? 1);
     const saved: FlowDSL = { ...flow, version };
     this.flowRegistry.set(flow.id, saved);
     this.flowSnapshots.set(this.snapshotKey(saved.id, saved.version), saved);
@@ -104,8 +110,9 @@ export class WorkflowService implements OnModuleInit {
 
   private load(): void {
     try {
-      if (!existsSync(DATA_FILE)) return;
-      const raw = JSON.parse(readFileSync(DATA_FILE, 'utf8')) as {
+      const file = dataFile();
+      if (!existsSync(file)) return;
+      const raw = JSON.parse(readFileSync(file, 'utf8')) as {
         instances?: WorkflowInstance[];
       };
       for (const instance of raw.instances ?? []) {
@@ -119,9 +126,10 @@ export class WorkflowService implements OnModuleInit {
 
   private persist(): void {
     try {
-      mkdirSync(dirname(DATA_FILE), { recursive: true });
+      const file = dataFile();
+      mkdirSync(dirname(file), { recursive: true });
       writeFileSync(
-        DATA_FILE,
+        file,
         JSON.stringify({ instances: [...this.instances.values()] }, null, 2),
         'utf8',
       );
@@ -183,12 +191,7 @@ export class WorkflowService implements OnModuleInit {
     return items;
   }
 
-  act(
-    taskId: string,
-    actor: string,
-    action: TaskAction,
-    comment?: string,
-  ): WorkflowInstance {
+  act(taskId: string, actor: string, action: TaskAction, comment?: string): WorkflowInstance {
     const instance = [...this.instances.values()].find((item) =>
       item.tasks.some((task) => task.id === taskId),
     );
@@ -198,6 +201,96 @@ export class WorkflowService implements OnModuleInit {
     const updated = actTask(flow, instance, taskId, actor, action, comment);
     this.persist();
     return updated;
+  }
+
+  /** 已办：本人处理过的任务（同意 / 驳回 / 弃权），按处理时间倒序 */
+  myDone(user: string) {
+    const items: Array<{
+      taskId: string;
+      instanceId: string;
+      title: string;
+      nodeName: string;
+      status: 'APPROVED' | 'REJECTED' | 'ABSTAINED';
+      comment?: string;
+      handledAt: string;
+      instanceStatus: WorkflowInstance['status'];
+    }> = [];
+
+    for (const instance of this.instances.values()) {
+      for (const task of instance.tasks) {
+        if (task.assignee !== user) continue;
+        if (
+          task.status !== 'APPROVED' &&
+          task.status !== 'REJECTED' &&
+          task.status !== 'ABSTAINED'
+        ) {
+          continue;
+        }
+        items.push({
+          taskId: task.id,
+          instanceId: instance.id,
+          title: instance.title,
+          nodeName: task.nodeName,
+          status: task.status,
+          comment: task.comment,
+          handledAt: task.updatedAt,
+          instanceStatus: instance.status,
+        });
+      }
+    }
+
+    return items.sort((a, b) => (a.handledAt < b.handledAt ? 1 : -1));
+  }
+
+  /**
+   * 转交：把待办改派给另一位用户，复用原任务（不新建），留一条 transfer 日志。
+   * 代理到期 / 退回等完整策略由 D 的账号模块负责，这里先给运行页可用的最小实现。
+   */
+  transfer(taskId: string, actor: string, toUser: string, comment?: string): WorkflowInstance {
+    if (!toUser) {
+      throw new ApiError('VALIDATION_FAILED', '缺少转交对象', [
+        { field: 'toUser', reason: '必填' },
+      ]);
+    }
+    if (toUser === actor) {
+      throw new ApiError('VALIDATION_FAILED', '不能转交给自己', [
+        { field: 'toUser', reason: '必须选择其他用户' },
+      ]);
+    }
+    if (!USERS.some((user) => user.id === toUser)) {
+      throw new ApiError('VALIDATION_FAILED', `未知用户 ${toUser}`, [
+        { field: 'toUser', reason: '用户不存在' },
+      ]);
+    }
+
+    const instance = [...this.instances.values()].find((item) =>
+      item.tasks.some((task) => task.id === taskId),
+    );
+    if (!instance) throw new ApiError('TASK_NOT_FOUND', `任务 ${taskId} 不存在`);
+    const task = instance.tasks.find((item) => item.id === taskId);
+    if (!task) throw new ApiError('TASK_NOT_FOUND', `任务 ${taskId} 不存在`);
+    if (task.status !== 'PENDING') {
+      throw new ApiError('TASK_ALREADY_HANDLED', '这条任务已经处理过了');
+    }
+    if (task.assignee !== actor) {
+      throw new ApiError('TASK_NOT_ASSIGNEE', `这条任务属于 ${task.assignee}，不是你`);
+    }
+
+    const now = new Date().toISOString();
+    task.transferredFrom = actor;
+    task.assignee = toUser;
+    task.updatedAt = now;
+    instance.updatedAt = now;
+    instance.logs.push({
+      at: now,
+      nodeId: task.nodeId,
+      nodeName: task.nodeName,
+      action: 'transfer',
+      actor,
+      comment: `转交给 ${toUser}${comment ? `：${comment}` : ''}`,
+    });
+    this.persist();
+    return instance;
   }
 
   /**

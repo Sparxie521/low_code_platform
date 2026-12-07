@@ -81,6 +81,8 @@ export interface WorkflowTask {
   status: TaskStatus;
   /** 第几次进入该节点（从 1 开始）；驳回后重新进入即新批次 */
   batch: number;
+  /** 由谁转交而来（转交代理留痕） */
+  transferredFrom?: string;
   comment?: string;
   createdAt: string;
   updatedAt: string;
@@ -99,6 +101,7 @@ export type WorkflowLogAction =
   | 'approve'
   | 'reject'
   | 'abstain'
+  | 'transfer'
   | 'countersign-done'
   | 'countersign-failed'
   | 'cc'

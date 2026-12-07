@@ -1,11 +1,4 @@
-import {
-  Body,
-  Controller,
-  Get,
-  Param,
-  Post,
-  Query,
-} from '@nestjs/common';
+import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
 
 import { ApiError } from '../common/api-error';
 import { WorkflowService } from './workflow.service';
@@ -82,11 +75,42 @@ export class WorkflowController {
     // 兼容两种参数名：?user= 与后端分支约定的 ?assignee=
     const who = user ?? assignee;
     if (!who) {
-      throw new ApiError('VALIDATION_FAILED', '缺少 user / assignee 参数，例：/api/my-todo?user=zhang', [
-        { field: 'user', reason: '必填' },
-      ]);
+      throw new ApiError(
+        'VALIDATION_FAILED',
+        '缺少 user / assignee 参数，例：/api/my-todo?user=zhang',
+        [{ field: 'user', reason: '必填' }],
+      );
     }
     return this.workflow.myTodo(who);
+  }
+
+  /** 已办：本人处理过的任务（同意 / 驳回 / 弃权） */
+  @Get('my-done')
+  myDone(@Query('user') user?: string, @Query('assignee') assignee?: string) {
+    const who = user ?? assignee;
+    if (!who) {
+      throw new ApiError(
+        'VALIDATION_FAILED',
+        '缺少 user / assignee 参数，例：/api/my-done?user=zhang',
+        [{ field: 'user', reason: '必填' }],
+      );
+    }
+    return this.workflow.myDone(who);
+  }
+
+  /** 转交：把待办改派给其他人（复用原任务，留 transfer 日志） */
+  @Post('tasks/:id/transfer')
+  transfer(
+    @Param('id') id: string,
+    @Body() body: { actor?: string; toUser?: string; comment?: string },
+  ) {
+    if (!body.actor) {
+      throw new ApiError('VALIDATION_FAILED', '缺少 actor', [{ field: 'actor', reason: '必填' }]);
+    }
+    if (!body.toUser) {
+      throw new ApiError('VALIDATION_FAILED', '缺少 toUser', [{ field: 'toUser', reason: '必填' }]);
+    }
+    return this.workflow.transfer(id, body.actor, body.toUser, body.comment);
   }
 
   @Post('tasks/:id/act')
