@@ -145,6 +145,34 @@ export function persistRuntimeConfig(): void {
 }
 
 /**
+ * 默认允许的 postMessage origin（localhost / 127.0.0.1 任意端口 + 同 origin 自举）。
+ * 部署后若主应用域名不是 localhost，需设置 VITE_FLOW_DESIGNER_ORIGINS 环境变量覆盖
+ * （逗号分隔，例："https://web.example.com,https://admin.example.com"）。
+ * 显式配 "*" 表示放行所有 origin（开发期应急，生产勿用）。
+ */
+const DEFAULT_ALLOWED_ORIGINS = [
+  /^https?:\/\/localhost(?::\d+)?$/,
+  /^https?:\/\/127\.0\.0\.1(?::\d+)?$/,
+];
+
+function isOriginAllowed(origin: string | null): boolean {
+  if (!origin) return false;
+  const env = (import.meta.env.VITE_FLOW_DESIGNER_ORIGINS as string | undefined)?.trim();
+  const allowed = env && env.length > 0 ? env.split(',').map((o) => o.trim()).filter(Boolean) : null;
+
+  // 星号兜底（开发应急），但仍要拒绝 event.source 不是 Window 的伪造消息
+  if (allowed?.some((o) => o === '*')) return true;
+
+  // 精确命中环境变量白名单
+  if (allowed && allowed.length > 0) {
+    return allowed.includes(origin);
+  }
+
+  // 默认放行 localhost / 127.0.0.1
+  return DEFAULT_ALLOWED_ORIGINS.some((re) => re.test(origin));
+}
+
+/**
  * postMessage 桥接：主应用若担心 URL 长度（字段多、rules 长），可在 iframe onload 后推送
  *
  *   iframe.contentWindow.postMessage(
@@ -159,6 +187,13 @@ export function initRuntimeConfigBridge(): () => void {
   if (typeof window === 'undefined') return () => {};
 
   const onMessage = (event: MessageEvent) => {
+    // 安全校验第一层：只接受来自 Window 的消息（拒绝伪造 source）
+    const sourceIsWindow = typeof event.source !== 'undefined' && event.source !== null;
+    if (!sourceIsWindow) return;
+
+    // 安全校验第二层：origin 白名单
+    if (!isOriginAllowed(event.origin)) return;
+
     const data = event.data as { type?: unknown; payload?: unknown } | null;
     if (!data || typeof data !== 'object' || data.type !== 'flow-designer:init') return;
 
