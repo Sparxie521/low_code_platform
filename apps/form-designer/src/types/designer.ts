@@ -12,7 +12,7 @@ export interface PropSchemaField {
 
 export interface FieldRule {
   triggerField: string;
-  operator: '>' | '<' | '==' | '!=';
+  operator: '>' | '<' | '==' | '!=' | '>=' | '<=';
   value: string | number | boolean;
   action: 'show' | 'hide' | 'required' | 'readonly';
 }
@@ -27,6 +27,18 @@ export interface MaterialNode {
   computed?: string;
   children?: MaterialNode[];
   rules?: FieldRule[];
+  /** 独立必填配置（非联动规则触发） */
+  required?: boolean;
+  /** 最小值（number/slider） */
+  min?: number;
+  /** 最大值（number/slider） */
+  max?: number;
+  /** 正则表达式校验（input/textarea） */
+  pattern?: string;
+  /** 最小长度（input/textarea） */
+  minLength?: number;
+  /** 最大长度（input/textarea） */
+  maxLength?: number;
 }
 
 export interface FormMaterial {
@@ -36,6 +48,8 @@ export interface FormMaterial {
   defaultProps: Record<string, MaterialProp>;
   propsSchema?: Record<string, PropSchemaField>;
   isContainer?: boolean;
+  /** 物料版本，用于插件冲突检测 */
+  version?: string;
 }
 
 export interface DesignerState {
@@ -43,5 +57,34 @@ export interface DesignerState {
   selectedId: string | null;
   history: MaterialNode[][];
   historyIndex: number;
-  clipboard: MaterialNode | null; // 👈 新增剪贴板
+  clipboard: MaterialNode | null;
+  /** 最后有效画布快照（用于非法 DSL 恢复） */
+  lastValidFields: MaterialNode[] | null;
+  /** 当前 DSL 编辑面板的源码文本 */
+  dslText: string;
+  /** DSL 解析错误信息 */
+  dslError: DslError | null;
+  /** 是否离线模式 */
+  isOffline: boolean;
+  /** 最后同步到服务端的时间戳 */
+  lastSyncTime: number | null;
+  /** 待补传的本地操作队列 */
+  pendingSync: boolean;
+  /** 服务端草稿 revision（保存回执返回，用于幂等与 409 版本冲突检测） */
+  revision: number | null;
+}
+
+export interface DslError {
+  line?: number;
+  column?: number;
+  path?: string;
+  reason: string;
+  suggestion?: string;
+}
+
+export interface HistoryEntry {
+  fields: MaterialNode[];
+  timestamp: number;
+  /** 被合并的命令数量 */
+  mergedCount?: number;
 }

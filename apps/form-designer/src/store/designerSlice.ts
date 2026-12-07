@@ -1,8 +1,8 @@
 import { createSlice } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
-import type { DesignerState, FormMaterial, MaterialNode } from '../types/designer';
+import type { DesignerState, FormMaterial, MaterialNode, DslError } from '../types/designer';
 import { findNode, removeNode, updateNode, generateCopyName } from '../utils/tree';
-import { pushHistory } from '../utils/history';
+import { pushHistory, resetMergeKey } from '../utils/history';
 
 export const DEFAULT_MATERIALS: FormMaterial[] = [
   {
@@ -124,6 +124,13 @@ const initialState: DesignerState = {
   history: [[]],
   historyIndex: 0,
   clipboard: null,
+  lastValidFields: [],
+  dslText: '',
+  dslError: null,
+  isOffline: false,
+  lastSyncTime: null,
+  pendingSync: false,
+  revision: null,
 };
 
 // 递归复制并替换节点ID
@@ -137,6 +144,11 @@ const cloneNodeWithNewId = (node: MaterialNode): MaterialNode => {
   }
   return cloned;
 };
+
+/** 更新 lastValidFields 快照 */
+function updateLastValid(state: DesignerState) {
+  state.lastValidFields = JSON.parse(JSON.stringify(state.fields));
+}
 
 const designerSlice = createSlice({
   name: 'designer',
@@ -153,19 +165,32 @@ const designerSlice = createSlice({
       }
       state.selectedId = node.id;
       pushHistory(state);
+      updateLastValid(state);
     },
     updateField: (
       state,
-      action: PayloadAction<{ id: string; changes: Partial<MaterialNode>; merge?: boolean }>,
+      action: PayloadAction<{
+        id: string;
+        changes: Partial<MaterialNode>;
+        merge?: boolean;
+        mergeKey?: string;
+      }>,
     ) => {
-      const { id, changes, merge } = action.payload;
+      const { id, changes, merge, mergeKey } = action.payload;
       state.fields = updateNode(state.fields, id, changes);
-      if (!merge) pushHistory(state);
+      if (!merge) {
+        pushHistory(state);
+        updateLastValid(state);
+      } else {
+        // 属性编辑时支持命令合并
+        pushHistory(state, mergeKey ?? `${id}:${Object.keys(changes).join(',')}`);
+      }
     },
     deleteField: (state, action: PayloadAction<string>) => {
       state.fields = removeNode(state.fields, action.payload);
       if (state.selectedId === action.payload) state.selectedId = null;
       pushHistory(state);
+      updateLastValid(state);
     },
     copyField: (state, action: PayloadAction<string>) => {
       const field = findNode(state.fields, action.payload);
@@ -182,6 +207,7 @@ const designerSlice = createSlice({
         state.fields.push(cloned);
         state.selectedId = cloned.id;
         pushHistory(state);
+        updateLastValid(state);
       }
     },
     moveField: (state, action: PayloadAction<{ oldIndex: number; newIndex: number }>) => {
@@ -189,6 +215,7 @@ const designerSlice = createSlice({
       const [moved] = state.fields.splice(oldIndex, 1);
       state.fields.splice(newIndex, 0, moved);
       pushHistory(state);
+      updateLastValid(state);
     },
     setSelectedId: (state, action: PayloadAction<string | null>) => {
       state.selectedId = action.payload;
@@ -196,25 +223,75 @@ const designerSlice = createSlice({
     clearCanvas: (state) => {
       state.fields = [];
       state.selectedId = null;
+      resetMergeKey();
       pushHistory(state);
+      updateLastValid(state);
     },
-
     loadFields: (state, action: PayloadAction<MaterialNode[]>) => {
       state.fields = action.payload;
       state.selectedId = null;
+      resetMergeKey();
       pushHistory(state);
+      updateLastValid(state);
     },
     undo: (state) => {
       if (state.historyIndex > 0) {
         state.historyIndex--;
         state.fields = JSON.parse(JSON.stringify(state.history[state.historyIndex]));
+        updateLastValid(state);
       }
     },
     redo: (state) => {
       if (state.historyIndex < state.history.length - 1) {
         state.historyIndex++;
         state.fields = JSON.parse(JSON.stringify(state.history[state.historyIndex]));
+        updateLastValid(state);
       }
+    },
+    /** 设置 DSL 源码文本 */
+    setDslText: (state, action: PayloadAction<string>) => {
+      state.dslText = action.payload;
+      state.dslError = null;
+    },
+    /** 设置 DSL 解析错误 */
+    setDslError: (state, action: PayloadAction<DslError | null>) => {
+      state.dslError = action.payload;
+    },
+    /** 从 DSL 恢复字段（合法时调用） */
+    applyDsl: (state, action: PayloadAction<MaterialNode[]>) => {
+      state.fields = action.payload;
+      state.selectedId = null;
+      state.dslError = null;
+      resetMergeKey();
+      pushHistory(state);
+      updateLastValid(state);
+    },
+    /** 恢复到最后有效画布（非法 DSL 时调用） */
+    restoreLastValid: (state) => {
+      if (state.lastValidFields) {
+        state.fields = JSON.parse(JSON.stringify(state.lastValidFields));
+        state.dslError = null;
+      }
+    },
+    /** 设置离线状态 */
+    setOffline: (state, action: PayloadAction<boolean>) => {
+      state.isOffline = action.payload;
+    },
+    /** 设置最后同步时间 */
+    setLastSyncTime: (state, action: PayloadAction<number>) => {
+      state.lastSyncTime = action.payload;
+    },
+    /** 设置待同步标记 */
+    setPendingSync: (state, action: PayloadAction<boolean>) => {
+      state.pendingSync = action.payload;
+    },
+    /** 强制拆分历史合并（失焦/保存时调用） */
+    breakHistoryMerge: () => {
+      resetMergeKey();
+    },
+    /** 记录服务端回执的 revision（保存/自动同步成功后调用） */
+    setRevision: (state, action: PayloadAction<number | null>) => {
+      state.revision = action.payload;
     },
   },
 });
@@ -231,6 +308,15 @@ export const {
   loadFields,
   undo,
   redo,
+  setDslText,
+  setDslError,
+  applyDsl,
+  restoreLastValid,
+  setOffline,
+  setLastSyncTime,
+  setPendingSync,
+  breakHistoryMerge,
+  setRevision,
 } = designerSlice.actions;
 
 export default designerSlice.reducer;

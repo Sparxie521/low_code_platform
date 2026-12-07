@@ -32,7 +32,9 @@ export const FormRenderer: React.FC<Props> = ({
   disabled = false,
   isMobile = false,
 }) => {
-  const common = { onChange, disabled, ...node.props };
+  // DSL 载入的节点可能没有 props，统一兜底避免运行时报错
+  const props = node.props ?? {};
+  const common = { onChange, disabled, ...props };
 
   switch (node.type) {
     case 'input':
@@ -55,7 +57,7 @@ export const FormRenderer: React.FC<Props> = ({
     case 'select':
       return (
         <Select
-          options={Array.isArray(node.props.options) ? node.props.options : undefined}
+          options={Array.isArray(props.options) ? props.options : undefined}
           style={{ width: '100%' }}
           {...common}
           value={value}
@@ -64,7 +66,7 @@ export const FormRenderer: React.FC<Props> = ({
     case 'radio':
       return (
         <Radio.Group
-          options={Array.isArray(node.props.options) ? node.props.options : undefined}
+          options={Array.isArray(props.options) ? props.options : undefined}
           {...common}
           value={value}
         />
@@ -72,7 +74,7 @@ export const FormRenderer: React.FC<Props> = ({
     case 'checkbox':
       return (
         <Checkbox.Group
-          options={Array.isArray(node.props.options) ? node.props.options : undefined}
+          options={Array.isArray(props.options) ? props.options : undefined}
           {...common}
           value={value as ComponentProps<typeof Checkbox.Group>['value']}
         />
@@ -115,7 +117,7 @@ export const FormRenderer: React.FC<Props> = ({
       return (
         <div style={{ border: '1px solid #e0e0e0', padding: 12, borderRadius: 4 }}>
           <div style={{ fontWeight: 'bold', marginBottom: 8 }}>
-            {typeof node.props.title === 'string' && node.props.title ? node.props.title : '分组'}
+            {typeof props.title === 'string' && props.title ? props.title : '分组'}
           </div>
           {node.children?.map((child) => (
             <Form.Item key={child.id} name={child.name} label={child.label}>
@@ -125,7 +127,7 @@ export const FormRenderer: React.FC<Props> = ({
         </div>
       );
     case 'grid': {
-      const cols = isMobile ? 1 : node.props.columns || 2;
+      const cols = isMobile ? 1 : props.columns || 2;
       return (
         <div
           style={{

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
-import { Layout, Button, Space } from 'antd';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
+import { Layout, Button, Tooltip, message, Dropdown, Tag } from 'antd';
+import type { MenuProps } from 'antd';
 import {
   UndoOutlined,
   RedoOutlined,
@@ -7,19 +8,54 @@ import {
   EyeOutlined,
   SaveOutlined,
   CloudDownloadOutlined,
+  CloudUploadOutlined,
+  CodeOutlined,
+  DownloadOutlined,
+  MoreOutlined,
 } from '@ant-design/icons';
 import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../store';
-import { clearDraft } from '../store';
-import { clearCanvas, undo, redo, copyField, pasteField, loadFields } from '../store/designerSlice';
+import {
+  clearDraftFull,
+  saveDraftFull,
+  queueOfflineSync,
+  getOfflinePending,
+  clearOfflinePending,
+} from '../store';
+import {
+  clearCanvas,
+  undo,
+  redo,
+  copyField,
+  pasteField,
+  loadFields,
+  setOffline,
+  setLastSyncTime,
+  setPendingSync,
+  setRevision,
+  breakHistoryMerge,
+} from '../store/designerSlice';
 import { PreviewPanel } from './PreviewPanel';
+import { DslEditorPanel } from './DslEditorPanel';
 
 const { Header } = Layout;
+/** 后端地址：默认空串走 Vite 代理（同源 /api，无跨域），生产配 VITE_API_BASE_URL */
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+const AUTO_SAVE_INTERVAL = 20000; // 20 秒
 
 export const Toolbar: React.FC = () => {
   const dispatch = useDispatch();
-  const { fields, selectedId } = useSelector((s: RootState) => s.designer);
+  const { fields, selectedId, isOffline, lastSyncTime, pendingSync, revision } = useSelector(
+    (s: RootState) => s.designer,
+  );
   const [previewVisible, setPreviewVisible] = useState(false);
+  const [dslVisible, setDslVisible] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const autoSaveTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
+  const revisionRef = useRef(revision);
+  revisionRef.current = revision;
 
   // 全局快捷键监听
   useEffect(() => {
@@ -44,92 +80,225 @@ export const Toolbar: React.FC = () => {
     return () => window.removeEventListener('keydown', handler);
   }, [dispatch, selectedId]);
 
-  // DSL 基础校验
-  const validateDSL = () => {
-    const names = new Set();
-    for (const f of fields) {
-      if (!f.name) {
-        alert(`校验失败：字段 "${f.label}" 的 name 不能为空`);
-        return false;
-      }
-      if (names.has(f.name)) {
-        alert(`校验失败：字段名 "${f.name}" 重复`);
-        return false;
-      }
-      names.add(f.name);
-    }
-    return true;
-  };
+  // 在线/离线检测
+  useEffect(() => {
+    const handleOnline = () => {
+      dispatch(setOffline(false));
+      message.success('网络已恢复，正在补传离线数据...');
+      void flushOfflineSync();
+    };
+    const handleOffline = () => {
+      dispatch(setOffline(true));
+      message.warning('网络已断开，编辑将保存到本地，恢复后自动补传');
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    dispatch(setOffline(!navigator.onLine));
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch]);
 
-  // 1. 保存到后端
-  const handleSave = async () => {
-    if (!validateDSL()) return;
-    if (fields.length === 0) {
-      alert('画布为空，请先添加组件');
+  // 20 秒自动保存到 IndexedDB + 尝试同步到服务端
+  useEffect(() => {
+    autoSaveTimer.current = setInterval(() => {
+      void autoSave();
+    }, AUTO_SAVE_INTERVAL);
+    return () => {
+      if (autoSaveTimer.current) clearInterval(autoSaveTimer.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // 立即保存到 IndexedDB（防抖 300ms）
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      void saveDraftFull(fieldsRef.current, false);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [fields]);
+
+  const autoSave = useCallback(async () => {
+    const currentFields = fieldsRef.current;
+    if (currentFields.length === 0) return;
+
+    await saveDraftFull(currentFields, false);
+
+    if (!navigator.onLine) {
+      // 离线排队：clientMutationId 生成后持久化，补传重试复用（V10 幂等）
+      await queueOfflineSync(currentFields, crypto.randomUUID());
+      dispatch(setPendingSync(true));
       return;
     }
 
-    // 弹窗让用户输入表单名称
-    const formName = prompt('请输入表单名称：', '请输入表单名称');
-    if (!formName) return; // 用户点取消，终止保存
+    // 尝试同步到服务端
+    await syncToServer(currentFields);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dispatch]);
 
-    // 深拷贝 剥离 Redux Proxy
+  const syncToServer = useCallback(
+    async (fieldsToSync: unknown[]) => {
+      if (syncing) return;
+      setSyncing(true);
+      const clientMutationId = crypto.randomUUID();
+      try {
+        const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: fieldsToSync,
+            timestamp: Date.now(),
+            clientMutationId,
+            revision: revisionRef.current,
+          }),
+        });
+        if (response.ok) {
+          // 回执 { id, revision, serverTime }（张馨悦契约）
+          const receipt = await response.json();
+          if (typeof receipt?.revision === 'number') {
+            dispatch(setRevision(receipt.revision));
+          }
+          dispatch(setLastSyncTime(Date.now()));
+          dispatch(setPendingSync(false));
+          await saveDraftFull(fieldsToSync, true);
+        } else if (response.status === 423) {
+          // 他人持锁：本地保留，不打扰自动保存
+          console.warn('自动保存跳过：表单正被他人编辑（423）');
+        } else if (response.status === 409) {
+          console.warn('自动保存被拒：本地版本过期（409），请回读表单');
+        } else {
+          throw new Error(`HTTP ${response.status}`);
+        }
+      } catch {
+        // 服务端同步失败，保留本地草稿
+        await queueOfflineSync(fieldsToSync, clientMutationId);
+        dispatch(setPendingSync(true));
+      } finally {
+        setSyncing(false);
+      }
+    },
+    [syncing, dispatch],
+  );
+
+  const flushOfflineSync = useCallback(async () => {
+    const pending = await getOfflinePending();
+    if (pending.length === 0) return;
+
+    const syncedIds: number[] = [];
+    for (const record of pending) {
+      try {
+        // 复用记录里持久化的 clientMutationId：响应丢失重发时服务端秒回原 revision（V10）
+        const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            fields: record.fields,
+            timestamp: record.timestamp,
+            clientMutationId: record.clientMutationId,
+            revision: revisionRef.current,
+          }),
+        });
+        if (response.ok) {
+          const receipt = await response.json();
+          if (typeof receipt?.revision === 'number') {
+            dispatch(setRevision(receipt.revision));
+          }
+          if (record.id !== undefined) syncedIds.push(record.id);
+        } else if (response.status === 409) {
+          // 版本过期：这条补传放弃，提示用户回读
+          if (record.id !== undefined) syncedIds.push(record.id);
+          message.warning('部分离线修改与服务器版本冲突（409），已丢弃，请「回读表单」获取最新版');
+        }
+      } catch {
+        // 保留未同步的记录
+      }
+    }
+
+    if (syncedIds.length > 0) {
+      await clearOfflinePending(syncedIds);
+      const remaining = await getOfflinePending();
+      dispatch(setPendingSync(remaining.length > 0));
+      message.success(`已补传 ${syncedIds.length} 条离线编辑`);
+    }
+  }, [dispatch]);
+
+  // 手动保存到后端（正式保存，非草稿）
+  const handleSave = async () => {
+    if (!validateDSL()) return;
+    if (fields.length === 0) {
+      message.warning('画布为空，请先添加组件');
+      return;
+    }
+
+    const formName = prompt('请输入表单名称：', '未命名表单');
+    if (!formName) return;
+
     const plainFields = JSON.parse(JSON.stringify(fields));
-
     const payload = {
       name: formName,
-      dslJson: {
-        fields: plainFields,
-      },
+      dslJson: { fields: plainFields },
+      clientMutationId: crypto.randomUUID(), // 重复提交秒回原 revision（V03 幂等）
     };
 
     try {
-      const response = await fetch('http://10.101.182.4:3000/api/forms', {
+      const response = await fetch(`${API_BASE_URL}/api/forms`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
 
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`);
+      if (response.status === 423) {
+        message.error('保存被拒：表单正被他人编辑（423），稍后再试');
+        return;
       }
+      if (response.status === 409) {
+        message.error('保存被拒：本地版本已过期（409），请「回读表单」恢复最新版');
+        return;
+      }
+      if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
-      const result = await response.json();
-      console.info('后端返回结果:', result);
-      alert('保存成功！数据已存入数据库。');
+      // 回执 { id, revision, serverTime }
+      const receipt = await response.json();
+      if (typeof receipt?.revision === 'number') dispatch(setRevision(receipt.revision));
+      dispatch(breakHistoryMerge());
+      message.success('保存成功！数据已存入数据库。');
     } catch (error) {
       console.error('请求失败:', error);
-      alert('保存失败！\n可能原因：\n1. 后端代码报 500 错误 \n2. 网络断开');
+      message.error('保存失败，请检查网络或后端服务');
     }
   };
 
-  // 2. 从后端拉取最新数据
+  // 从后端拉取最新数据
   const handleLoad = async () => {
     try {
-      const response = await fetch('http://10.101.182.4:3000/api/forms');
+      const response = await fetch(`${API_BASE_URL}/api/forms`);
       if (!response.ok) throw new Error('拉取失败');
       const data = await response.json();
-      console.info('拉取到的数据:', data);
 
       if (Array.isArray(data) && data.length > 0) {
-        const latest = data[data.length - 1];
-
+        // 后端返回按 id 降序（最新在前），保险起见按 updatedAt 取真正最新的一条
+        const latest = [...data].sort(
+          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
+        )[0];
         if (latest.dslJson && latest.dslJson.fields) {
           dispatch(loadFields(latest.dslJson.fields));
-          alert(`拉取成功！已恢复表单：${latest.name}`);
+          if (typeof latest?.revision === 'number') dispatch(setRevision(latest.revision));
+          message.success(`拉取成功！已恢复表单：${latest.name}`);
         } else {
-          alert('数据格式不符，找不到 dslJson.fields');
+          message.warning('数据格式不符，找不到 dslJson.fields');
         }
       } else {
-        alert('后端还没有数据哦，先点击保存吧！');
+        message.info('后端还没有数据，先点击保存吧！');
       }
     } catch (error) {
       console.error(error);
-      alert('拉取失败，请检查网络或接口状态');
+      message.error('拉取失败，请检查网络或接口状态');
     }
   };
 
-  // 3. 导出本地 JSON 文件
+  // 导出本地 JSON 文件
   const handleExportLocal = () => {
     if (!validateDSL()) return;
 
@@ -153,54 +322,141 @@ export const Toolbar: React.FC = () => {
     a.remove();
   };
 
+  // DSL 基础校验
+  const validateDSL = () => {
+    const names = new Set();
+    for (const f of fields) {
+      if (!f.name) {
+        message.error(`校验失败：字段 "${f.label}" 的 name 不能为空`);
+        return false;
+      }
+      if (names.has(f.name)) {
+        message.error(`校验失败：字段名 "${f.name}" 重复`);
+        return false;
+      }
+      names.add(f.name);
+    }
+    return true;
+  };
+
+  // 「更多」下拉菜单
+  const moreMenu: MenuProps['items'] = [
+    {
+      key: 'flush',
+      icon: <CloudUploadOutlined />,
+      label: '补传离线数据',
+      onClick: () => void flushOfflineSync(),
+    },
+    {
+      key: 'export',
+      icon: <DownloadOutlined />,
+      label: '下载 JSON',
+      onClick: handleExportLocal,
+    },
+  ];
+
   return (
     <Header
       style={{
         background: '#fff',
         display: 'flex',
-        justifyContent: 'space-between',
         alignItems: 'center',
-        padding: '0 24px',
+        gap: 16,
+        padding: '0 16px',
+        height: 56,
+        lineHeight: 'normal',
         borderBottom: '1px solid #f0f0f0',
+        overflow: 'hidden',
       }}
     >
-      <div style={{ fontSize: 18, fontWeight: 'bold' }}>低代码表单设计器</div>
+      {/* 左侧：标题 + 状态 */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <span style={{ fontSize: 16, fontWeight: 600, whiteSpace: 'nowrap' }}>
+          低代码表单设计器
+        </span>
+        <Tooltip title={isOffline ? '离线模式，编辑将保存到本地' : '在线模式，20 秒自动同步'}>
+          <Tag
+            color={isOffline ? 'orange' : 'green'}
+            style={{ margin: 0, fontSize: 12, lineHeight: '20px' }}
+          >
+            {isOffline ? '离线' : '在线'}
+            {pendingSync ? ' · 待补传' : ''}
+          </Tag>
+        </Tooltip>
+        {lastSyncTime && (
+          <span style={{ fontSize: 12, color: '#999', whiteSpace: 'nowrap' }}>
+            同步于 {new Date(lastSyncTime).toLocaleTimeString()}
+          </span>
+        )}
+      </div>
 
-      <Space>
-        <Button icon={<UndoOutlined />} onClick={() => dispatch(undo())}>
-          撤销
-        </Button>
-        <Button icon={<RedoOutlined />} onClick={() => dispatch(redo())}>
-          重做
-        </Button>
+      {/* 右侧：操作按钮（紧凑，超出可横向滚动） */}
+      <div
+        style={{
+          flex: 1,
+          minWidth: 0,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'flex-end',
+          gap: 8,
+          overflowX: 'auto',
+          overflowY: 'hidden',
+        }}
+      >
         <Button
-          icon={<ClearOutlined />}
+          size="small"
+          icon={<UndoOutlined />}
+          title="撤销 (Ctrl+Z)"
+          onClick={() => dispatch(undo())}
+        />
+        <Button
+          size="small"
+          icon={<RedoOutlined />}
+          title="重做 (Ctrl+Y)"
+          onClick={() => dispatch(redo())}
+        />
+        <Button
+          size="small"
           danger
+          icon={<ClearOutlined />}
+          title="清空画布"
           onClick={() => {
             if (confirm('确定清空画布吗？这也会清除本地草稿。')) {
               dispatch(clearCanvas());
-              clearDraft();
+              void clearDraftFull();
             }
           }}
+        />
+        <Button
+          size="small"
+          type="dashed"
+          icon={<EyeOutlined />}
+          onClick={() => setPreviewVisible(true)}
         >
-          清空
-        </Button>
-
-        <Button icon={<EyeOutlined />} type="dashed" onClick={() => setPreviewVisible(true)}>
           预览
         </Button>
-
-        <Button icon={<CloudDownloadOutlined />} onClick={handleLoad}>
-          回读表单
+        <Button size="small" icon={<CodeOutlined />} onClick={() => setDslVisible(true)}>
+          DSL 源码
         </Button>
-        <Button icon={<SaveOutlined />} type="primary" onClick={handleSave}>
-          保存到后端
+        <Button size="small" icon={<CloudDownloadOutlined />} onClick={handleLoad}>
+          回读
         </Button>
-
-        <Button onClick={handleExportLocal}>下载 JSON</Button>
-      </Space>
+        <Button
+          size="small"
+          type="primary"
+          icon={<SaveOutlined />}
+          onClick={handleSave}
+          loading={syncing}
+        >
+          保存
+        </Button>
+        <Dropdown menu={{ items: moreMenu }} trigger={['click']}>
+          <Button size="small" icon={<MoreOutlined />} title="更多操作" />
+        </Dropdown>
+      </div>
 
       <PreviewPanel visible={previewVisible} onClose={() => setPreviewVisible(false)} />
+      <DslEditorPanel visible={dslVisible} onClose={() => setDslVisible(false)} />
     </Header>
   );
 };

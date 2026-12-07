@@ -61,7 +61,9 @@ export const Canvas: React.FC = () => {
       onClick={() => dispatch(setSelectedId(null))}
     >
       <ReactSortable
-        list={fields}
+        // react-sortablejs 会直接往 list 元素上写 chosen/selected 字段，
+        // 不能把 Redux(Immer 冻结) 的对象交给它，否则报 state mutation
+        list={fields.map((field) => ({ ...field }))}
         setList={() => {}}
         onChange={(evt) => {
           const { oldIndex, newIndex } = evt;

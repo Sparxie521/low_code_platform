@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useDispatch } from 'react-redux';
 import { DraggableMaterial } from './DraggableMaterial';
-import { DEFAULT_MATERIALS, addField } from '../store/designerSlice';
+import { addField } from '../store/designerSlice';
+import { materialRegistry } from '../utils/materialRegistry';
 
 export const ComponentPanel: React.FC = () => {
   const dispatch = useDispatch();
+  const materials = useMemo(() => materialRegistry.getAll(), []);
 
   const handleClickAdd = (type: string, title: string) => {
     dispatch(
@@ -24,8 +26,12 @@ export const ComponentPanel: React.FC = () => {
     <div style={{ padding: 16 }}>
       <h3>组件库</h3>
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-        {DEFAULT_MATERIALS.map((m) => (
-          <DraggableMaterial key={m.type} material={m} onClick={handleClickAdd} />
+        {materials.map((m) => (
+          <DraggableMaterial
+            key={`${m.type}@${m.version ?? 'default'}`}
+            material={m}
+            onClick={handleClickAdd}
+          />
         ))}
       </div>
     </div>

@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
-import { Form, Input, InputNumber, Switch, Select, Button, Space } from 'antd';
+import { Form, Input, InputNumber, Switch, Select, Button, Space, Divider } from 'antd';
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import type { RootState } from '../store';
-import { updateField, DEFAULT_MATERIALS } from '../store/designerSlice';
+import { updateField, DEFAULT_MATERIALS, breakHistoryMerge } from '../store/designerSlice';
 import { findNode } from '../utils/tree';
 import type { PropSchemaField, FieldRule, MaterialNode, MaterialProp } from '../types/designer';
 
@@ -24,7 +24,14 @@ export const PropertyPanel: React.FC = () => {
   const rules = field.rules ?? [];
 
   const update = (changes: Partial<MaterialNode>, merge = true) => {
-    dispatch(updateField({ id: field.id, changes, merge }));
+    dispatch(
+      updateField({
+        id: field.id,
+        changes,
+        merge,
+        mergeKey: `${field.id}:${Object.keys(changes).join(',')}`,
+      }),
+    );
   };
 
   const renderPropControl = (key: string, cfg: PropSchemaField) => {
@@ -36,6 +43,7 @@ export const PropertyPanel: React.FC = () => {
           <Input
             value={typeof val === 'string' ? val : undefined}
             onChange={(event) => onChange(event.target.value)}
+            onBlur={() => dispatch(breakHistoryMerge())}
           />
         );
       case 'number':
@@ -45,6 +53,7 @@ export const PropertyPanel: React.FC = () => {
             min={cfg.minimum}
             max={cfg.maximum}
             onChange={onChange}
+            onBlur={() => dispatch(breakHistoryMerge())}
             style={{ width: '100%' }}
           />
         );
@@ -93,10 +102,26 @@ export const PropertyPanel: React.FC = () => {
       <h3>属性配置</h3>
       <Form layout="vertical" size="small">
         <Form.Item label="字段标签 (Label)">
-          <Input value={field.label} onChange={(e) => update({ label: e.target.value })} />
+          <Input
+            value={field.label}
+            onChange={(e) => update({ label: e.target.value })}
+            onBlur={() => dispatch(breakHistoryMerge())}
+          />
         </Form.Item>
         <Form.Item label="字段名 (Name)">
-          <Input value={field.name} onChange={(e) => update({ name: e.target.value })} />
+          <Input
+            value={field.name}
+            onChange={(e) => update({ name: e.target.value })}
+            onBlur={() => dispatch(breakHistoryMerge())}
+          />
+        </Form.Item>
+
+        {/* 独立必填配置 */}
+        <Form.Item label="必填">
+          <Switch
+            checked={!!field.required}
+            onChange={(checked) => update({ required: checked })}
+          />
         </Form.Item>
 
         {Object.entries(schema).map(([key, cfg]) => (
@@ -104,6 +129,57 @@ export const PropertyPanel: React.FC = () => {
             {renderPropControl(key, cfg)}
           </Form.Item>
         ))}
+
+        {/* 基础校验配置 */}
+        {(field.type === 'input' || field.type === 'textarea') && (
+          <>
+            <Divider plain>基础校验</Divider>
+            <Form.Item label="最小长度">
+              <InputNumber
+                min={0}
+                value={field.minLength}
+                onChange={(v) => update({ minLength: v ?? undefined })}
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+            <Form.Item label="最大长度">
+              <InputNumber
+                min={0}
+                value={field.maxLength}
+                onChange={(v) => update({ maxLength: v ?? undefined })}
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+            <Form.Item label="正则表达式 (pattern)">
+              <Input
+                placeholder="例如: ^[a-zA-Z0-9]+$"
+                value={field.pattern}
+                onChange={(e) => update({ pattern: e.target.value || undefined })}
+                onBlur={() => dispatch(breakHistoryMerge())}
+              />
+            </Form.Item>
+          </>
+        )}
+
+        {(field.type === 'number' || field.type === 'slider') && (
+          <>
+            <Divider plain>数值范围</Divider>
+            <Form.Item label="最小值">
+              <InputNumber
+                value={field.min}
+                onChange={(v) => update({ min: v ?? undefined })}
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+            <Form.Item label="最大值">
+              <InputNumber
+                value={field.max}
+                onChange={(v) => update({ max: v ?? undefined })}
+                style={{ width: '100%' }}
+              />
+            </Form.Item>
+          </>
+        )}
 
         {/* 联动规则可视化配置 */}
         <Form.Item label="联动规则配置">
@@ -127,8 +203,11 @@ export const PropertyPanel: React.FC = () => {
                     onChange={(v) => handleRuleChange(idx, 'operator', v)}
                     options={[
                       { label: '等于', value: '==' },
+                      { label: '不等于', value: '!=' },
                       { label: '大于', value: '>' },
                       { label: '小于', value: '<' },
+                      { label: '大于等于', value: '>=' },
+                      { label: '小于等于', value: '<=' },
                     ]}
                   />
                   <Input
@@ -146,6 +225,7 @@ export const PropertyPanel: React.FC = () => {
                       { label: '显示', value: 'show' },
                       { label: '隐藏', value: 'hide' },
                       { label: '必填', value: 'required' },
+                      { label: '只读', value: 'readonly' },
                     ]}
                   />
                 </Space>
@@ -171,6 +251,7 @@ export const PropertyPanel: React.FC = () => {
             placeholder="例如: price * count"
             value={field.computed}
             onChange={(e) => update({ computed: e.target.value })}
+            onBlur={() => dispatch(breakHistoryMerge())}
           />
         </Form.Item>
       </Form>

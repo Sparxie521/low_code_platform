@@ -18,8 +18,9 @@ export default defineConfig({
       allow: ['..', '../..'],
     },
     proxy: {
+      // 张馨悦的后端（内网 IP），改地址时这里和 VITE_API_BASE_URL 一起改
       '/api': {
-        target: 'http://localhost:3000',
+        target: 'http://10.101.219.119:3000',
         changeOrigin: true,
       },
     },

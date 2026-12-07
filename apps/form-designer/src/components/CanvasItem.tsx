@@ -19,6 +19,7 @@ const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
   const dispatch = useDispatch();
   const { selectedId } = useSelector((s: RootState) => s.designer);
   const isContainer = isContainerType(field.type);
+  const children = field.children ?? [];
 
   const [{ isOver }, drop] = useDrop(() => ({
     accept: 'COMPONENT',
@@ -67,12 +68,23 @@ const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
 
       {isContainer ? (
         <ReactSortable
-          list={field.children || []}
-          setList={(list) => dispatch(updateField({ id: field.id, changes: { children: list } }))}
+          // 必须传副本：react-sortablejs 会往元素上写 chosen/selected，直接传会改到 Redux 冻结对象
+          list={children.map((child) => ({ ...child }))}
+          setList={(next) => {
+            const byId = new Map(children.map((child) => [child.id, child]));
+            const ordered = next
+              .map((item) => byId.get(String(item.id)))
+              .filter((item): item is MaterialNode => Boolean(item));
+            // 跨容器移动等场景由上层处理，这里只处理同容器排序
+            if (ordered.length !== children.length) return;
+            // 顺序没变就不写，避免污染撤销历史
+            if (ordered.every((item, index) => item.id === children[index]?.id)) return;
+            dispatch(updateField({ id: field.id, changes: { children: ordered }, merge: false }));
+          }}
           group="nested"
           style={{ minHeight: 60, background: '#fff', border: '1px dashed #d9d9d9', padding: 8 }}
         >
-          {(field.children || []).map((child) => (
+          {children.map((child) => (
             <CanvasItem key={child.id} field={child} />
           ))}
         </ReactSortable>

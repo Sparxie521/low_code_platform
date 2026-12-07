@@ -23,11 +23,12 @@ function collectAllFields(nodes: MaterialNode[]): MaterialNode[] {
  */
 function buildComputedValues(
   fields: MaterialNode[],
-  rawValues: Record<string, unknown>,
+  rawValues: Record<string, unknown> | undefined,
 ): Record<string, unknown> {
-  const values: Record<string, unknown> = { ...rawValues };
+  const safeValues = rawValues ?? {};
+  const values: Record<string, unknown> = { ...safeValues };
   for (const f of fields) {
-    const v = rawValues[f.name];
+    const v = safeValues[f.name];
     if (f.type === 'dateRange' && Array.isArray(v)) {
       values[`${f.name}.start`] = v[0];
       values[`${f.name}.end`] = v[1];
@@ -44,8 +45,9 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
   const [device, setDevice] = useState<'pc' | 'mobile'>('pc');
   const [form] = Form.useForm();
 
-  // 实时监听整个表单的值
-  const rawValues = Form.useWatch([], form) as Record<string, unknown>;
+  // 实时监听整个表单的值（首次渲染为 undefined，需要兜底）
+  const watchedValues = Form.useWatch([], form) as Record<string, unknown> | undefined;
+  const rawValues = useMemo<Record<string, unknown>>(() => watchedValues ?? {}, [watchedValues]);
 
   // 收集所有字段（嵌套的也要）
   const allFields = useMemo(() => collectAllFields(fields), [fields]);
@@ -68,14 +70,15 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
   }, [allFields, computedValues]);
 
   /**
-   * 渲染单个字段，处理 computed（只读展示）和联动规则
+   * 渲染单个字段，处理 computed（只读展示）、联动规则和基础校验
    */
   const renderField = (field: MaterialNode) => {
     const isComputed = !!field.computed;
 
-    // 联动规则：hidden / required
+    // 联动规则：hidden / required / readonly
     let isHidden = false;
-    let isRequired = false;
+    let isRequired = !!field.required;
+    let isReadonly = false;
 
     if (field.rules && field.rules.length > 0) {
       for (const rule of field.rules) {
@@ -93,7 +96,7 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
           if (rule.action === 'hide') isHidden = true;
           if (rule.action === 'required') isRequired = true;
           if (rule.action === 'show') isHidden = false;
-          if (rule.action === 'readonly') isRequired = false; // readonly 标记暂用 disabled 体现
+          if (rule.action === 'readonly') isReadonly = true;
         }
       }
     }
@@ -119,14 +122,51 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
       );
     }
 
+    // 构建校验规则
+    const formRules: Array<Record<string, unknown>> = [];
+    if (isRequired) {
+      formRules.push({ required: true, message: `请输入${field.label}` });
+    }
+    if (field.minLength !== undefined) {
+      formRules.push({ min: field.minLength, message: `最少输入 ${field.minLength} 个字符` });
+    }
+    if (field.maxLength !== undefined) {
+      formRules.push({ max: field.maxLength, message: `最多输入 ${field.maxLength} 个字符` });
+    }
+    if (field.pattern) {
+      try {
+        formRules.push({
+          pattern: new RegExp(field.pattern),
+          message: `${field.label} 格式不正确`,
+        });
+      } catch {
+        // 非法正则，跳过
+      }
+    }
+    if (field.min !== undefined) {
+      formRules.push({
+        validator: (_: unknown, value: unknown) => {
+          if (value !== undefined && value !== null && Number(value) < field.min!) {
+            return Promise.reject(new Error(`不能小于 ${field.min}`));
+          }
+          return Promise.resolve();
+        },
+      });
+    }
+    if (field.max !== undefined) {
+      formRules.push({
+        validator: (_: unknown, value: unknown) => {
+          if (value !== undefined && value !== null && Number(value) > field.max!) {
+            return Promise.reject(new Error(`不能大于 ${field.max}`));
+          }
+          return Promise.resolve();
+        },
+      });
+    }
+
     return (
-      <Form.Item
-        key={field.id}
-        name={field.name}
-        label={field.label}
-        rules={[{ required: isRequired, message: `请输入${field.label}` }]}
-      >
-        <FormRenderer node={field} isMobile={device === 'mobile'} />
+      <Form.Item key={field.id} name={field.name} label={field.label} rules={formRules}>
+        <FormRenderer node={field} isMobile={device === 'mobile'} disabled={isReadonly} />
       </Form.Item>
     );
   };
@@ -138,7 +178,7 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
       onCancel={onClose}
       footer={null}
       width={device === 'pc' ? 800 : 400}
-      destroyOnClose
+      destroyOnHidden
     >
       <div style={{ textAlign: 'center', marginBottom: 16 }}>
         <Button
