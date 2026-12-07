@@ -34,9 +34,17 @@ export type ApiErrorCode =
   | 'INTERNAL_ERROR'
   | 'NETWORK_ERROR';
 
+/**
+ * 错误明细，馨悦后端可能带 line / column（DSL 校验定位）。
+ * ApiClientError.details 是数组，前端遍历逐条展示。
+ */
 export interface ApiErrorDetail {
   field?: string;
   reason: string;
+  /** 可选：DSL 源码行号（1-based） */
+  line?: number;
+  /** 可选：DSL 源码列号（1-based） */
+  column?: number;
 }
 
 export interface ApiErrorBody {
@@ -73,13 +81,28 @@ export class ApiClientError extends Error {
     this.retryAfter = params.retryAfter;
   }
 
-  /** 给用户看的一句话 + 可复制的排查信息 */
+  /**
+   * 给用户看的一句话 + 可复制的排查信息。
+   * details 非空时逐条展示（含 line/column 坐标），方便快速定位。
+   */
   toDisplay(): string {
-    const parts = [`${this.message}`];
+    const parts = [this.message];
+    if (this.details.length > 0) {
+      for (const d of this.details) {
+        const loc =
+          d.line !== undefined
+            ? d.column !== undefined
+              ? `@L${d.line}:${d.column}`
+              : `@L${d.line}`
+            : '';
+        const where = d.field ? `${d.field}${loc}` : loc;
+        parts.push(`- ${where ? `${where}: ` : ''}${d.reason}`);
+      }
+    }
     if (this.retryAfter !== undefined) parts.push(`请 ${this.retryAfter} 秒后重试`);
     parts.push(`[${this.code}]`);
     if (this.requestId) parts.push(`requestId: ${this.requestId}`);
-    return parts.join(' · ');
+    return parts.join('\n');
   }
 }
 
@@ -187,7 +210,16 @@ function isMutationMethod(method: string | undefined): boolean {
   return m === 'POST' || m === 'PATCH' || m === 'PUT' || m === 'DELETE';
 }
 
-function makeHeaders(init?: RequestInit): HeadersInit {
+/**
+ * 接受 body 为普通对象（会自动 JSON.stringify），同时也接受标准 BodyInit（FormData 等）。
+ * 普通 RequestInit.body 类型只接受 BodyInit，不接受 object。
+ */
+export type JsonRequestInit = Omit<RequestInit, 'body' | 'headers'> & {
+  body?: unknown;
+  headers?: HeadersInit;
+};
+
+function makeHeaders(init?: JsonRequestInit): HeadersInit {
   const existing = init?.headers;
   const headers = new Headers(existing as HeadersInit | undefined);
 
@@ -196,37 +228,47 @@ function makeHeaders(init?: RequestInit): HeadersInit {
     headers.set('x-user-id', getUserId());
   }
 
-  // 幂等 key：只对写请求加
+  // 幂等 key：只对写请求加；馨悦后端 client-mutation-id / x-client-mutation-id 都认，双写
   const method = init?.method;
-  if (isMutationMethod(method) && !headers.has('client-mutation-id')) {
-    headers.set(
-      'client-mutation-id',
-      `fd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    );
-  }
-
-  // JSON 请求的 content-type（调用方没自己设时才加，避免覆盖 FormData 等）
-  if (!headers.has('content-type') && init?.body && typeof init.body !== 'string') {
-    // body 是 object / array 时转 JSON 并设 content-type
+  if (isMutationMethod(method)) {
+    const existing = headers.get('client-mutation-id') ?? headers.get('x-client-mutation-id');
+    const idempotencyKey =
+      existing ?? `fd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    headers.set('client-mutation-id', idempotencyKey);
+    headers.set('x-client-mutation-id', idempotencyKey);
   }
 
   return headers;
 }
 
 /** 统一的 JSON 请求封装：负责错误契约解析，业务代码只关心成功数据 */
-export async function requestJSON<T>(url: string, init?: RequestInit): Promise<T> {
+export async function requestJSON<T>(url: string, init?: JsonRequestInit): Promise<T> {
   const headers = new Headers(makeHeaders(init));
-  const finalInit: RequestInit = { ...init, headers };
+  const userBody = init?.body;
 
-  // body 是普通对象/数组时自动 JSON.stringify（FormData 等不走这里）
-  if (
-    finalInit.body !== undefined &&
-    typeof finalInit.body !== 'string' &&
-    !(finalInit.body instanceof FormData)
-  ) {
-    finalInit.body = JSON.stringify(finalInit.body);
-    if (!headers.has('content-type')) headers.set('content-type', 'application/json');
+  // body 是普通对象/数组时自动 JSON.stringify，否则原样透传（FormData / string / null 等）
+  let finalBody: BodyInit | null | undefined = undefined;
+  if (userBody !== undefined) {
+    if (
+      typeof userBody === 'string' ||
+      userBody instanceof FormData ||
+      userBody instanceof URLSearchParams ||
+      userBody instanceof Blob ||
+      userBody instanceof ArrayBuffer ||
+      userBody === null
+    ) {
+      finalBody = userBody as BodyInit | null;
+    } else {
+      finalBody = JSON.stringify(userBody);
+      if (!headers.has('content-type')) headers.set('content-type', 'application/json');
+    }
   }
+
+  const finalInit: RequestInit = {
+    ...init,
+    headers,
+    body: finalBody,
+  };
 
   let response: Response;
   try {

@@ -39,6 +39,41 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** PUT 覆盖保存 + 409 自动 refresh-retry（只重试一次，防止无限循环） */
+type FlowDefResp = { id?: number; revision?: number; version?: number };
+
+async function putFlowDef(
+  apiBase: string,
+  flowDefId: number,
+  baseRevision: number,
+  dsl: FlowDSL,
+  saveRevision: (rev: number) => void,
+): Promise<FlowDefResp> {
+  const url = `${apiBase}/api/flow-definitions/${flowDefId}`;
+  try {
+    return await requestJSON<FlowDefResp>(url, {
+      method: 'PUT',
+      body: { baseRevision, ...dsl },
+    });
+  } catch (err) {
+    if (
+      err instanceof ApiClientError &&
+      err.code === 'VERSION_CONFLICT' &&
+      err.status === 409
+    ) {
+      // 乐观锁冲突：后端有人先改了，GET 最新 revision → 用新值再 PUT 一次
+      const latest = await requestJSON<{ revision?: number }>(url, { method: 'GET' });
+      const newRev = typeof latest.revision === 'number' ? latest.revision : baseRevision + 1;
+      saveRevision(newRev);
+      return requestJSON<FlowDefResp>(url, {
+        method: 'PUT',
+        body: { baseRevision: newRev, ...dsl },
+      });
+    }
+    throw err;
+  }
+}
+
 export default function App() {
   const [formFields, setFormFields] = useState<FormField[]>(getFormFields);
   const [apiBase, setApiBase] = useState<string>(getApiBase);
@@ -87,6 +122,14 @@ export default function App() {
   const [restoredAt, setRestoredAt] = useState<string | null>(
     initialDraft?.savedAt ?? null,
   );
+  /**
+   * 后端返回的数字主键（数据库 id），与 DSL 里的字符串 id 无关。
+   * 首次保存走 POST → 后端创建 → 拿到数字 id → 缓存下来。
+   * 后续保存/发布走 PUT /api/flow-definitions/:数字id 做覆盖。
+   */
+  const [savedFlowDefId, setSavedFlowDefId] = useState<number | null>(null);
+  /** 后端返回的 revision，乐观锁。每次 PUT 必须带 baseRevision 等于当前值。 */
+  const [savedRevision, setSavedRevision] = useState<number>(0);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishErrors, setPublishErrors] = useState<string[]>([]);
   const [debugOpen, setDebugOpen] = useState(false);
@@ -103,7 +146,15 @@ export default function App() {
     setErrors(validateFlowDSL(result, formFieldNames));
   };
 
-  /** 保存流程 DSL 到后端（POST ${apiBase}/api/flow-definitions） */
+  /**
+   * 保存流程 DSL 到后端。
+   * 首次保存（savedFlowDefId 为 null）走 POST /api/flow-definitions，
+   * 后端返回数字主键 + revision，缓存到本地；
+   * 后续保存走 PUT /api/flow-definitions/:数字id，带 baseRevision 做乐观锁，
+   * 遇到 409 VERSION_CONFLICT 自动 GET 最新 revision 再 PUT 一次。
+   *
+   * 馨悦后端约定：POST 每次新建新记录，PUT 才是覆盖；version 以返回的 revision 为准。
+   */
   const saveDSL = async () => {
     const dslResult = toFlowDSL(nodes, edges, meta);
     const errs = validateFlowDSL(dslResult, formFieldNames);
@@ -116,14 +167,30 @@ export default function App() {
     setSaving(true);
     setSaveMsg(null);
     try {
-      const body = await requestJSON<{ version?: number }>(`${apiBase}/api/flow-definitions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(dslResult),
-      });
-      const version = Number(body.version ?? dslResult.version);
-      setMeta((m) => ({ ...m, version }));
-      setSaveMsg(`保存成功 ✓（${dslResult.id} v${version}）`);
+      let body: FlowDefResp;
+      if (savedFlowDefId === null) {
+        // 首次保存：POST 新建
+        body = await requestJSON<FlowDefResp>(`${apiBase}/api/flow-definitions`, {
+          method: 'POST',
+          body: dslResult,
+        });
+      } else {
+        // 覆盖保存：PUT + baseRevision 乐观锁 + 409 自动 refresh-retry
+        body = await putFlowDef(
+          apiBase,
+          savedFlowDefId,
+          savedRevision,
+          dslResult,
+          setSavedRevision,
+        );
+      }
+      const newId = typeof body.id === 'number' ? body.id : savedFlowDefId;
+      const newRev = typeof body.revision === 'number' ? body.revision : savedRevision + 1;
+      const newVersion = Number(body.version ?? newRev);
+      if (typeof newId === 'number') setSavedFlowDefId(newId);
+      setSavedRevision(newRev);
+      setMeta((m) => ({ ...m, version: newVersion }));
+      setSaveMsg(`保存成功 ✓（DB id=${newId ?? '?'}, rev=${newRev}, ${dslResult.id} v${newVersion}）`);
     } catch (e) {
       setSaveMsg(`保存失败：${describeError(e)}`);
     } finally {
@@ -143,7 +210,13 @@ export default function App() {
     setPublishOpen(true);
   };
 
-  /** 确认发布：校验通过后版本号 +1 并写入后端 */
+  /**
+   * 确认发布：校验通过后版本号 +1。
+   * 首次保存时 POST 新建；已有数字 id 时 PUT 覆盖，带 baseRevision 乐观锁
+   * + 409 自动 refresh-retry。
+   * 馨悦说 /api/publish 仍要显式传 formId，设计器端暂只做 DSL 覆盖保存，
+   * 发布动作由主应用在拿到 formId 后触发。
+   */
   const publish = async () => {
     const next = toFlowDSL(nodes, edges, { ...meta, version: meta.version + 1 });
     const errs = validateFlowDSL(next, formFieldNames);
@@ -153,14 +226,28 @@ export default function App() {
     }
     setSaving(true);
     try {
-      const body = await requestJSON<{ version?: number }>(`${apiBase}/api/flow-definitions`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(next),
-      });
-      const version = Number(body.version ?? next.version);
-      setMeta((m) => ({ ...m, version }));
-      setSaveMsg(`已发布 v${version} ✓`);
+      let resp: FlowDefResp;
+      if (savedFlowDefId === null) {
+        resp = await requestJSON<FlowDefResp>(`${apiBase}/api/flow-definitions`, {
+          method: 'POST',
+          body: next,
+        });
+      } else {
+        resp = await putFlowDef(
+          apiBase,
+          savedFlowDefId,
+          savedRevision,
+          next,
+          setSavedRevision,
+        );
+      }
+      const newId = typeof resp.id === 'number' ? resp.id : savedFlowDefId;
+      const newRev = typeof resp.revision === 'number' ? resp.revision : savedRevision + 1;
+      const newVersion = Number(resp.version ?? newRev);
+      if (typeof newId === 'number') setSavedFlowDefId(newId);
+      setSavedRevision(newRev);
+      setMeta((m) => ({ ...m, version: newVersion }));
+      setSaveMsg(`已发布 v${newVersion} ✓（DB id=${newId ?? '?'}, rev=${newRev}）`);
       setPublishOpen(false);
     } catch (e) {
       setSaveMsg(`发布失败：${describeError(e)}`);
@@ -185,6 +272,9 @@ export default function App() {
       setDsl(parsed);
       setErrors(validateFlowDSL(parsed, formFieldNames));
       setSaveMsg(`已导入 ${parsed.name || parsed.id}（v${parsed.version}）`);
+      // 新 DSL 对应后端新记录，清掉上一份的数据库 id / revision，下次保存走 POST 新建
+      setSavedFlowDefId(null);
+      setSavedRevision(0);
     } catch (e) {
       setSaveMsg(`导入失败：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -200,6 +290,9 @@ export default function App() {
     setRestoredAt(null);
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
+    // 空白画布未绑定任何后端记录，下次保存走 POST 新建
+    setSavedFlowDefId(null);
+    setSavedRevision(0);
     setSaveMsg('已清空草稿');
   };
 
