@@ -79,7 +79,7 @@ low_code_platform/
 │  │  ├─ src/renderer/        DSL 渲染、联动规则、计算字段、校验
 │  │  ├─ src/runtime/         运行页（申请 / 待办 / 已办 / 实例详情）
 │  │  ├─ src/store/           设计器状态 + 30 步撤销栈
-│  │  └─ e2e/                 Playwright 用例（14 条：设计器 6 / 预览 3 / 运行页 5）
+│  │  └─ e2e/                 Playwright 用例（22 条：设计器 / 预览 / 运行页 / 设备借用 / 流程设计器 / 性能）
 │  ├─ api/                    NestJS：健康检查 + workflow 引擎/接口
 │  └─ flow-designer/          流程设计器（独立应用，5174）
 ├─ packages/
@@ -134,7 +134,7 @@ pnpm --filter @lowcode/flow-designer dev
 ## 测试与 CI
 
 - 单测：web 56 个、api 23 个、expression 13 个、其余包 8 个
-- 端到端：14 条 Playwright 用例（设计器拖拽/属性/撤销、预览联动与计算、运行页：必填拦截 / 弃权 / 转交 / 三种驳回目标 / 抄送）
+- 端到端：22 条 Playwright 用例（三个应用一起跑）：设计器、预览、运行页、设备借用边界、流程设计器、接口 P95 与画布帧率
 - CI 三个 job：质量门禁（lint / typecheck / test / build）、端到端（Chromium）、PR 提交信息校验
 
 ## 分支与提交
@@ -186,6 +186,7 @@ pnpm --filter @lowcode/flow-designer dev
 - [第 5 周：集成用例与缺陷清单](docs/week5-qa.md)
 - [审批链路说明](docs/approval-demo.md)
 - [运行页接入与验收](docs/runtime-acceptance.md)
+- [通用端到端与量化验收](docs/quantified-acceptance.md)
 - [ADR 0001：工程化选型](docs/adr/0001-monorepo-toolchain.md)
 
 ## 交付状态
