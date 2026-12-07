@@ -34,9 +34,17 @@ export type ApiErrorCode =
   | 'INTERNAL_ERROR'
   | 'NETWORK_ERROR';
 
+/**
+ * 错误明细，馨悦后端可能带 line / column（DSL 校验定位）。
+ * ApiClientError.details 是数组，前端遍历逐条展示。
+ */
 export interface ApiErrorDetail {
   field?: string;
   reason: string;
+  /** 可选：DSL 源码行号（1-based） */
+  line?: number;
+  /** 可选：DSL 源码列号（1-based） */
+  column?: number;
 }
 
 export interface ApiErrorBody {
@@ -73,13 +81,28 @@ export class ApiClientError extends Error {
     this.retryAfter = params.retryAfter;
   }
 
-  /** 给用户看的一句话 + 可复制的排查信息 */
+  /**
+   * 给用户看的一句话 + 可复制的排查信息。
+   * details 非空时逐条展示（含 line/column 坐标），方便快速定位。
+   */
   toDisplay(): string {
-    const parts = [`${this.message}`];
+    const parts = [this.message];
+    if (this.details.length > 0) {
+      for (const d of this.details) {
+        const loc =
+          d.line !== undefined
+            ? d.column !== undefined
+              ? `@L${d.line}:${d.column}`
+              : `@L${d.line}`
+            : '';
+        const where = d.field ? `${d.field}${loc}` : loc;
+        parts.push(`- ${where ? `${where}: ` : ''}${d.reason}`);
+      }
+    }
     if (this.retryAfter !== undefined) parts.push(`请 ${this.retryAfter} 秒后重试`);
     parts.push(`[${this.code}]`);
     if (this.requestId) parts.push(`requestId: ${this.requestId}`);
-    return parts.join(' · ');
+    return parts.join('\n');
   }
 }
 
@@ -205,13 +228,14 @@ function makeHeaders(init?: JsonRequestInit): HeadersInit {
     headers.set('x-user-id', getUserId());
   }
 
-  // 幂等 key：只对写请求加
+  // 幂等 key：只对写请求加；馨悦后端 client-mutation-id / x-client-mutation-id 都认，双写
   const method = init?.method;
-  if (isMutationMethod(method) && !headers.has('client-mutation-id')) {
-    headers.set(
-      'client-mutation-id',
-      `fd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    );
+  if (isMutationMethod(method)) {
+    const existing = headers.get('client-mutation-id') ?? headers.get('x-client-mutation-id');
+    const idempotencyKey =
+      existing ?? `fd-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    headers.set('client-mutation-id', idempotencyKey);
+    headers.set('x-client-mutation-id', idempotencyKey);
   }
 
   return headers;

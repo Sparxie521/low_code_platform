@@ -39,6 +39,41 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** PUT 覆盖保存 + 409 自动 refresh-retry（只重试一次，防止无限循环） */
+type FlowDefResp = { id?: number; revision?: number; version?: number };
+
+async function putFlowDef(
+  apiBase: string,
+  flowDefId: number,
+  baseRevision: number,
+  dsl: FlowDSL,
+  saveRevision: (rev: number) => void,
+): Promise<FlowDefResp> {
+  const url = `${apiBase}/api/flow-definitions/${flowDefId}`;
+  try {
+    return await requestJSON<FlowDefResp>(url, {
+      method: 'PUT',
+      body: { baseRevision, ...dsl },
+    });
+  } catch (err) {
+    if (
+      err instanceof ApiClientError &&
+      err.code === 'VERSION_CONFLICT' &&
+      err.status === 409
+    ) {
+      // 乐观锁冲突：后端有人先改了，GET 最新 revision → 用新值再 PUT 一次
+      const latest = await requestJSON<{ revision?: number }>(url, { method: 'GET' });
+      const newRev = typeof latest.revision === 'number' ? latest.revision : baseRevision + 1;
+      saveRevision(newRev);
+      return requestJSON<FlowDefResp>(url, {
+        method: 'PUT',
+        body: { baseRevision: newRev, ...dsl },
+      });
+    }
+    throw err;
+  }
+}
+
 export default function App() {
   const [formFields, setFormFields] = useState<FormField[]>(getFormFields);
   const [apiBase, setApiBase] = useState<string>(getApiBase);
@@ -116,7 +151,7 @@ export default function App() {
    * 首次保存（savedFlowDefId 为 null）走 POST /api/flow-definitions，
    * 后端返回数字主键 + revision，缓存到本地；
    * 后续保存走 PUT /api/flow-definitions/:数字id，带 baseRevision 做乐观锁，
-   * 避免覆盖别人的改动。
+   * 遇到 409 VERSION_CONFLICT 自动 GET 最新 revision 再 PUT 一次。
    *
    * 馨悦后端约定：POST 每次新建新记录，PUT 才是覆盖；version 以返回的 revision 为准。
    */
@@ -132,24 +167,21 @@ export default function App() {
     setSaving(true);
     setSaveMsg(null);
     try {
-      let body: { id?: number; revision?: number; version?: number };
+      let body: FlowDefResp;
       if (savedFlowDefId === null) {
         // 首次保存：POST 新建
-        body = await requestJSON<{ id?: number; revision?: number; version?: number }>(
-          `${apiBase}/api/flow-definitions`,
-          {
-            method: 'POST',
-            body: dslResult,
-          },
-        );
+        body = await requestJSON<FlowDefResp>(`${apiBase}/api/flow-definitions`, {
+          method: 'POST',
+          body: dslResult,
+        });
       } else {
-        // 覆盖保存：PUT + baseRevision 乐观锁
-        body = await requestJSON<{ id?: number; revision?: number; version?: number }>(
-          `${apiBase}/api/flow-definitions/${savedFlowDefId}`,
-          {
-            method: 'PUT',
-            body: { baseRevision: savedRevision, ...dslResult },
-          },
+        // 覆盖保存：PUT + baseRevision 乐观锁 + 409 自动 refresh-retry
+        body = await putFlowDef(
+          apiBase,
+          savedFlowDefId,
+          savedRevision,
+          dslResult,
+          setSavedRevision,
         );
       }
       const newId = typeof body.id === 'number' ? body.id : savedFlowDefId;
@@ -180,8 +212,8 @@ export default function App() {
 
   /**
    * 确认发布：校验通过后版本号 +1。
-   * 先保证已保存过（拿不到数字 id 就先 POST 新建），
-   * 然后 PUT 覆盖，带 baseRevision 乐观锁。
+   * 首次保存时 POST 新建；已有数字 id 时 PUT 覆盖，带 baseRevision 乐观锁
+   * + 409 自动 refresh-retry。
    * 馨悦说 /api/publish 仍要显式传 formId，设计器端暂只做 DSL 覆盖保存，
    * 发布动作由主应用在拿到 formId 后触发。
    */
@@ -194,20 +226,21 @@ export default function App() {
     }
     setSaving(true);
     try {
-      // 首次保存和发布合一：POST 新建
-      const method = savedFlowDefId === null ? 'POST' : 'PUT';
-      const url =
-        savedFlowDefId === null
-          ? `${apiBase}/api/flow-definitions`
-          : `${apiBase}/api/flow-definitions/${savedFlowDefId}`;
-      const body =
-        savedFlowDefId === null
-          ? next
-          : { baseRevision: savedRevision, ...next };
-      const resp = await requestJSON<{ id?: number; revision?: number; version?: number }>(url, {
-        method,
-        body,
-      });
+      let resp: FlowDefResp;
+      if (savedFlowDefId === null) {
+        resp = await requestJSON<FlowDefResp>(`${apiBase}/api/flow-definitions`, {
+          method: 'POST',
+          body: next,
+        });
+      } else {
+        resp = await putFlowDef(
+          apiBase,
+          savedFlowDefId,
+          savedRevision,
+          next,
+          setSavedRevision,
+        );
+      }
       const newId = typeof resp.id === 'number' ? resp.id : savedFlowDefId;
       const newRev = typeof resp.revision === 'number' ? resp.revision : savedRevision + 1;
       const newVersion = Number(resp.version ?? newRev);
