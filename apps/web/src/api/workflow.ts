@@ -1,5 +1,80 @@
-/** 后端流程接口的薄封装（开发时走 Vite 代理 /api → localhost:3000） */
+import { requestJSON } from './errors';
+
+/** 后端运行服务接口（apps/api，dev 分支 C 提供的契约） */
 const BASE = '/api';
+
+export type InstanceStatus = 'RUNNING' | 'COMPLETED' | 'REJECTED';
+export type TaskStatus = 'PENDING' | 'APPROVED' | 'REJECTED' | 'ABSTAINED' | 'CANCELLED';
+export type TaskAction = 'approve' | 'reject' | 'abstain';
+
+export interface UserDto {
+  id: string;
+  name: string;
+  role: string;
+}
+
+export interface FieldPermission {
+  field: string;
+  readonly: boolean;
+}
+
+export interface CcRecord {
+  at: string;
+  nodeId: string;
+  nodeName: string;
+  recipients: string[];
+}
+
+export interface TaskDto {
+  id: string;
+  instanceId: string;
+  nodeId: string;
+  nodeName: string;
+  assignee: string;
+  status: TaskStatus;
+  batch: number;
+  transferredFrom?: string;
+  comment?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface LogDto {
+  at: string;
+  nodeId: string;
+  nodeName: string;
+  action:
+    | 'start'
+    | 'approve'
+    | 'reject'
+    | 'abstain'
+    | 'countersign-done'
+    | 'countersign-failed'
+    | 'cc'
+    | 'rewind'
+    | 'late-vote'
+    | 'transfer';
+  actor: string;
+  comment?: string;
+}
+
+export interface InstanceDto {
+  id: string;
+  flowId: string;
+  flowVersion: number;
+  title: string;
+  applicant: string;
+  formData: Record<string, unknown>;
+  currentNodeId: string | null;
+  status: InstanceStatus;
+  tasks: TaskDto[];
+  logs: LogDto[];
+  ccRecords: CcRecord[];
+  createdAt: string;
+  updatedAt: string;
+  /** 当前节点的字段权限，运行页据此置灰 */
+  fieldPermissions?: FieldPermission[];
+}
 
 export interface TodoItemDto {
   taskId: string;
@@ -12,54 +87,31 @@ export interface TodoItemDto {
   createdAt: string;
 }
 
-export interface TaskDto {
-  id: string;
-  nodeId: string;
-  nodeName: string;
-  assignee: string;
-  status: 'PENDING' | 'APPROVED' | 'REJECTED';
-  comment?: string;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface LogDto {
-  at: string;
-  nodeName: string;
-  action: 'start' | 'approve' | 'reject' | 'countersign-done';
-  actor: string;
-  comment?: string;
-}
-
-export interface InstanceDto {
-  id: string;
+export interface DoneItemDto {
+  taskId: string;
+  instanceId: string;
   title: string;
-  applicant: string;
-  status: 'RUNNING' | 'COMPLETED' | 'REJECTED';
-  currentNodeId: string | null;
-  formData: Record<string, unknown>;
-  tasks: TaskDto[];
-  logs: LogDto[];
-  createdAt: string;
+  nodeName: string;
+  status: 'APPROVED' | 'REJECTED' | 'ABSTAINED';
+  comment?: string;
+  handledAt: string;
+  instanceStatus: InstanceStatus;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, {
-    headers: { 'Content-Type': 'application/json' },
-    ...init,
-  });
-  if (!response.ok) {
-    let message = `请求失败：${response.status}`;
-    try {
-      const body = (await response.json()) as { message?: string | string[] };
-      if (body.message)
-        message = Array.isArray(body.message) ? body.message.join('，') : body.message;
-    } catch {
-      // 后端没返回 JSON 就用状态码
-    }
-    throw new Error(message);
-  }
-  return (await response.json()) as T;
+export function fetchUsers(): Promise<UserDto[]> {
+  return requestJSON<UserDto[]>(`${BASE}/users`);
+}
+
+export function fetchTodo(assignee: string): Promise<TodoItemDto[]> {
+  return requestJSON<TodoItemDto[]>(`${BASE}/my-todo?assignee=${encodeURIComponent(assignee)}`);
+}
+
+export function fetchDone(assignee: string): Promise<DoneItemDto[]> {
+  return requestJSON<DoneItemDto[]>(`${BASE}/my-done?assignee=${encodeURIComponent(assignee)}`);
+}
+
+export function fetchInstance(id: string): Promise<InstanceDto> {
+  return requestJSON<InstanceDto>(`${BASE}/instance/${encodeURIComponent(id)}`);
 }
 
 export function createInstance(input: {
@@ -67,32 +119,29 @@ export function createInstance(input: {
   applicant?: string;
   formData: Record<string, unknown>;
 }): Promise<InstanceDto> {
-  return request<InstanceDto>('/instances', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
-}
-
-export function fetchTodo(user: string): Promise<TodoItemDto[]> {
-  return request<TodoItemDto[]>(`/my-todo?user=${encodeURIComponent(user)}`);
-}
-
-export function fetchInstance(id: string): Promise<InstanceDto> {
-  return request<InstanceDto>(`/instances/${encodeURIComponent(id)}`);
+  return requestJSON<InstanceDto>(`${BASE}/instances`, { method: 'POST', body: input });
 }
 
 export function actTask(input: {
   taskId: string;
   actor: string;
-  action: 'approve' | 'reject';
+  action: TaskAction;
   comment?: string;
 }): Promise<InstanceDto> {
-  return request<InstanceDto>(`/tasks/${encodeURIComponent(input.taskId)}/act`, {
+  return requestJSON<InstanceDto>(`${BASE}/tasks/${encodeURIComponent(input.taskId)}/act`, {
     method: 'POST',
-    body: JSON.stringify({
-      actor: input.actor,
-      action: input.action,
-      comment: input.comment,
-    }),
+    body: { actor: input.actor, action: input.action, comment: input.comment },
+  });
+}
+
+export function transferTask(input: {
+  taskId: string;
+  actor: string;
+  toUser: string;
+  comment?: string;
+}): Promise<InstanceDto> {
+  return requestJSON<InstanceDto>(`${BASE}/tasks/${encodeURIComponent(input.taskId)}/transfer`, {
+    method: 'POST',
+    body: { actor: input.actor, toUser: input.toUser, comment: input.comment },
   });
 }

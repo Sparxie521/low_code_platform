@@ -17,6 +17,10 @@ interface FormRendererProps {
   readOnly?: boolean;
   /** 提交按钮文案，例：发起申请 */
   submitText?: string;
+  /** 当前节点的字段权限（来自实例详情）：readonly 的字段置灰 */
+  fieldPermissions?: { field: string; readonly: boolean }[];
+  /** 回显已提交的数据（实例详情用） */
+  initialValues?: Record<string, unknown>;
 }
 
 function readNumberProp(
@@ -39,6 +43,8 @@ export function FormRenderer({
   onResult,
   readOnly = false,
   submitText = '提交',
+  fieldPermissions,
+  initialValues,
 }: FormRendererProps) {
   const [form] = Form.useForm();
   const [values, setValues] = useState<Record<string, unknown>>({});
@@ -47,6 +53,20 @@ export function FormRenderer({
     () => resolveFieldStates(schema.fields, schema.rules ?? [], values),
     [schema, values],
   );
+
+  // 回显：只在首次或换实例时灌一次，避免覆盖用户编辑
+  useEffect(() => {
+    if (!initialValues) return;
+    form.setFieldsValue(initialValues);
+    setValues(initialValues);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialValues]);
+
+  const readonlyByPermission = useMemo(() => {
+    const map = new Map<string, boolean>();
+    for (const item of fieldPermissions ?? []) map.set(item.field, item.readonly);
+    return map;
+  }, [fieldPermissions]);
 
   const visibleFields = useMemo(
     () => schema.fields.filter((field) => states[field.name]?.visible !== false),
@@ -145,7 +165,11 @@ export function FormRenderer({
               options={options}
               min={min}
               max={max}
-              disabled={readOnly || state?.readonly === true}
+              disabled={
+                readOnly ||
+                state?.readonly === true ||
+                readonlyByPermission.get(field.name) === true
+              }
             />
           </Form.Item>
         );
