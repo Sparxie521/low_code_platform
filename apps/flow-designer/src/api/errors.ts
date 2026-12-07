@@ -187,7 +187,16 @@ function isMutationMethod(method: string | undefined): boolean {
   return m === 'POST' || m === 'PATCH' || m === 'PUT' || m === 'DELETE';
 }
 
-function makeHeaders(init?: RequestInit): HeadersInit {
+/**
+ * 接受 body 为普通对象（会自动 JSON.stringify），同时也接受标准 BodyInit（FormData 等）。
+ * 普通 RequestInit.body 类型只接受 BodyInit，不接受 object。
+ */
+export type JsonRequestInit = Omit<RequestInit, 'body' | 'headers'> & {
+  body?: unknown;
+  headers?: HeadersInit;
+};
+
+function makeHeaders(init?: JsonRequestInit): HeadersInit {
   const existing = init?.headers;
   const headers = new Headers(existing as HeadersInit | undefined);
 
@@ -205,28 +214,37 @@ function makeHeaders(init?: RequestInit): HeadersInit {
     );
   }
 
-  // JSON 请求的 content-type（调用方没自己设时才加，避免覆盖 FormData 等）
-  if (!headers.has('content-type') && init?.body && typeof init.body !== 'string') {
-    // body 是 object / array 时转 JSON 并设 content-type
-  }
-
   return headers;
 }
 
 /** 统一的 JSON 请求封装：负责错误契约解析，业务代码只关心成功数据 */
-export async function requestJSON<T>(url: string, init?: RequestInit): Promise<T> {
+export async function requestJSON<T>(url: string, init?: JsonRequestInit): Promise<T> {
   const headers = new Headers(makeHeaders(init));
-  const finalInit: RequestInit = { ...init, headers };
+  const userBody = init?.body;
 
-  // body 是普通对象/数组时自动 JSON.stringify（FormData 等不走这里）
-  if (
-    finalInit.body !== undefined &&
-    typeof finalInit.body !== 'string' &&
-    !(finalInit.body instanceof FormData)
-  ) {
-    finalInit.body = JSON.stringify(finalInit.body);
-    if (!headers.has('content-type')) headers.set('content-type', 'application/json');
+  // body 是普通对象/数组时自动 JSON.stringify，否则原样透传（FormData / string / null 等）
+  let finalBody: BodyInit | null | undefined = undefined;
+  if (userBody !== undefined) {
+    if (
+      typeof userBody === 'string' ||
+      userBody instanceof FormData ||
+      userBody instanceof URLSearchParams ||
+      userBody instanceof Blob ||
+      userBody instanceof ArrayBuffer ||
+      userBody === null
+    ) {
+      finalBody = userBody as BodyInit | null;
+    } else {
+      finalBody = JSON.stringify(userBody);
+      if (!headers.has('content-type')) headers.set('content-type', 'application/json');
+    }
   }
+
+  const finalInit: RequestInit = {
+    ...init,
+    headers,
+    body: finalBody,
+  };
 
   let response: Response;
   try {
