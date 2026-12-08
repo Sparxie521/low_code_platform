@@ -68,6 +68,7 @@ export class WorkflowService implements OnModuleInit {
     const saved: FlowDSL = { ...flow, version };
     this.flowRegistry.set(flow.id, saved);
     this.flowSnapshots.set(this.snapshotKey(saved.id, saved.version), saved);
+    this.persist();
     return saved;
   }
 
@@ -114,7 +115,13 @@ export class WorkflowService implements OnModuleInit {
       if (!existsSync(file)) return;
       const raw = JSON.parse(readFileSync(file, 'utf8')) as {
         instances?: WorkflowInstance[];
+        definitions?: FlowDSL[];
+        snapshots?: FlowDSL[];
       };
+      for (const flow of raw.definitions ?? []) this.flowRegistry.set(flow.id, flow);
+      for (const flow of raw.snapshots ?? []) {
+        this.flowSnapshots.set(this.snapshotKey(flow.id, flow.version), flow);
+      }
       for (const instance of raw.instances ?? []) {
         if (!instance?.id) continue;
         this.instances.set(instance.id, normalizeInstance(instance));
@@ -130,7 +137,11 @@ export class WorkflowService implements OnModuleInit {
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(
         file,
-        JSON.stringify({ instances: [...this.instances.values()] }, null, 2),
+        JSON.stringify({
+          instances: [...this.instances.values()],
+          definitions: [...this.flowRegistry.values()],
+          snapshots: [...this.flowSnapshots.values()],
+        }, null, 2),
         'utf8',
       );
     } catch {
