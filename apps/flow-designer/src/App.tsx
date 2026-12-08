@@ -286,16 +286,17 @@ export default function App() {
       if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
         throw new Error('不是合法的 FlowDSL 文件（缺少 nodes / edges）');
       }
-      const problems = validateFlowDSL(parsed, formFieldNames);
-      if (problems.length) throw new Error(problems.join("；"));
       const next = fromFlowDSL(parsed);
+      const normalized = toFlowDSL(next.nodes, next.edges, next.meta);
+      const problems = validateFlowDSL(normalized, formFieldNames);
+      if (problems.length) throw new Error(problems.join('；'));
       setNodes(autoLayout(next.nodes, next.edges));
       setEdges(next.edges);
       setMeta(next.meta);
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
-      setDsl(parsed);
-      setErrors(validateFlowDSL(parsed, formFieldNames));
+      setDsl(normalized);
+      setErrors([]);
       setSaveMsg(`已导入 ${parsed.name || parsed.id}（v${parsed.version}）`);
       // 新 DSL 对应后端新记录，清掉上一份的数据库 id / revision，下次保存走 POST 新建
       setSavedFlowDefId(null);
@@ -328,16 +329,17 @@ export default function App() {
       if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
         return { ok: false, message: 'DSL 缺少 nodes / edges' };
       }
-      const problems = validateFlowDSL(parsed, formFieldNames);
-      if (problems.length) throw new Error(problems.join("；"));
       const next = fromFlowDSL(parsed);
+      const normalized = toFlowDSL(next.nodes, next.edges, next.meta);
+      const problems = validateFlowDSL(normalized, formFieldNames);
+      if (problems.length) throw new Error(problems.join('；'));
       setNodes(autoLayout(next.nodes, next.edges));
       setEdges(next.edges);
       setMeta(next.meta);
       setSelectedNodeId(null);
       setSelectedEdgeId(null);
-      setDsl(parsed);
-      setErrors(validateFlowDSL(parsed, formFieldNames));
+      setDsl(normalized);
+      setErrors([]);
       return { ok: true, message: '已应用到画布' };
     } catch (e) {
       return { ok: false, message: `解析失败：${e instanceof Error ? e.message : String(e)}` };
