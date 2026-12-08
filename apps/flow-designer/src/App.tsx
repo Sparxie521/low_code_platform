@@ -213,7 +213,7 @@ export default function App() {
       if (typeof newId === 'number') setSavedFlowDefId(newId);
       setSavedRevision(newRev);
       setMeta((m) => ({ ...m, version: newVersion }));
-      setSaveMsg(`保存成功 ✓（DB id=${newId ?? '?'}, rev=${newRev}, ${dslResult.id} v${newVersion}）`);
+      setSaveMsg(`保存成功 ✓（${dslResult.id} v${newVersion}）`);
     } catch (e) {
       setSaveMsg(`保存失败：${describeError(e)}`);
     } finally {
@@ -270,7 +270,7 @@ export default function App() {
       if (typeof newId === 'number') setSavedFlowDefId(newId);
       setSavedRevision(newRev);
       setMeta((m) => ({ ...m, version: newVersion }));
-      setSaveMsg(`已发布 v${newVersion} ✓（DB id=${newId ?? '?'}, rev=${newRev}）`);
+      setSaveMsg(`流程定义 v${newVersion} 已保存，应用待发布`);
       setPublishOpen(false);
     } catch (e) {
       setSaveMsg(`发布失败：${describeError(e)}`);
@@ -286,6 +286,8 @@ export default function App() {
       if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
         throw new Error('不是合法的 FlowDSL 文件（缺少 nodes / edges）');
       }
+      const problems = validateFlowDSL(parsed, formFieldNames);
+      if (problems.length) throw new Error(problems.join("；"));
       const next = fromFlowDSL(parsed);
       setNodes(autoLayout(next.nodes, next.edges));
       setEdges(next.edges);
@@ -326,6 +328,8 @@ export default function App() {
       if (!parsed || !Array.isArray(parsed.nodes) || !Array.isArray(parsed.edges)) {
         return { ok: false, message: 'DSL 缺少 nodes / edges' };
       }
+      const problems = validateFlowDSL(parsed, formFieldNames);
+      if (problems.length) throw new Error(problems.join("；"));
       const next = fromFlowDSL(parsed);
       setNodes(autoLayout(next.nodes, next.edges));
       setEdges(next.edges);
@@ -385,7 +389,7 @@ export default function App() {
       <div className="app">
         <header className="app-header">
           <span className="app-title">
-            流程设计器 · 于宏越 · 第 5 周（自动排版 / 小地图 / 流程进度）
+            流程设计器
           </span>
           <div className="app-actions">
             {saveMsg && (
@@ -393,7 +397,7 @@ export default function App() {
                 className="save-msg"
                 style={{
                   color:
-                    saveMsg.startsWith('保存成功') || saveMsg.startsWith('已发布')
+                    saveMsg.startsWith('保存成功') || saveMsg.startsWith('流程定义 v')
                       ? '#389e0d'
                       : '#d4380d',
                   fontSize: 12,
