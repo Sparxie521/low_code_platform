@@ -1,37 +1,32 @@
 import {
+  Body,
   Controller,
+  Delete,
   Get,
+  Headers,
+  Param,
   Post,
   Put,
-  Delete,
-  Body,
-  Param,
 } from '@nestjs/common';
-import { FormsService } from './forms.service';
-import { ApiBody } from '@nestjs/swagger';
 
-interface FormBody {
-  name?: string;
-  dslJson?: Record<string, unknown>;
-}
+import { IdPipe } from '../common/id.pipe';
+import { FormsService } from './forms.service';
 
 @Controller('api/forms')
 export class FormsController {
   constructor(private readonly formsService: FormsService) {}
 
   @Post()
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string', example: '设备借用申请' },
-        dslJson: { type: 'object', example: { fields: [] } },
-      },
+  create(
+    @Headers('x-user-id') actor: string | undefined,
+    @Body()
+    body: {
+      name: string;
+      dslJson: Record<string, unknown>;
+      clientMutationId?: string;
     },
-  })
-  create(@Body() body: FormBody) {
-    const pureBody = JSON.parse(JSON.stringify(body));
-    return this.formsService.create(pureBody);
+  ) {
+    return this.formsService.create(actor, body);
   }
 
   @Get()
@@ -39,28 +34,85 @@ export class FormsController {
     return this.formsService.findAll();
   }
 
+  @Post('draft')
+  saveDraft(
+    @Headers('x-user-id') actor: string | undefined,
+    @Body()
+    body: {
+      fields: unknown[];
+      timestamp: number;
+      formId?: number;
+      clientMutationId?: string;
+      lockToken?: string;
+      baseRevision?: number;
+    },
+  ) {
+    return this.formsService.saveDraft(actor, body);
+  }
+
   @Get(':id')
-  findOne(@Param('id') id: string) {
-    return this.formsService.findOne(+id);
+  findOne(@Param('id', IdPipe) id: number) {
+    return this.formsService.findOne(id);
   }
 
   @Put(':id')
-  @ApiBody({
-    schema: {
-      type: 'object',
-      properties: {
-        name: { type: 'string', example: '更新后的名字' },
-        dslJson: { type: 'object', example: { fields: [] } },
-      },
+  update(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body()
+    body: {
+      name?: string;
+      dslJson?: Record<string, unknown>;
+      lockToken?: string;
+      baseRevision?: number;
+      clientMutationId?: string;
     },
-  })
-  update(@Param('id') id: string, @Body() body: FormBody) {
-    const pureBody = JSON.parse(JSON.stringify(body));
-    return this.formsService.update(+id, pureBody);
+  ) {
+    return this.formsService.update(actor, id, body);
   }
 
   @Delete(':id')
-  remove(@Param('id') id: string) {
-    return this.formsService.remove(+id);
+  remove(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+  ) {
+    return this.formsService.remove(actor, id);
+  }
+
+  @Post(':id/lock')
+  lock(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body() body: { userId?: string; sessionId?: string } | undefined,
+  ) {
+    return this.formsService.lockForm(
+      actor || body?.userId,
+      id,
+      body?.sessionId,
+    );
+  }
+
+  @Put(':id/lock')
+  renew(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body()
+    body: { userId?: string; token?: string; sessionId?: string } | undefined,
+  ) {
+    return this.formsService.renewLock(
+      actor || body?.userId,
+      id,
+      body?.token || '',
+      body?.sessionId,
+    );
+  }
+
+  @Delete(':id/lock')
+  unlock(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body() body: { userId?: string; token?: string } | undefined,
+  ) {
+    return this.formsService.unlock(actor || body?.userId, id, body?.token);
   }
 }

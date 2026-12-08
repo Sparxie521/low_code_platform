@@ -1,0 +1,15 @@
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+.github
+.uploads
+docs/assets
+flow-designer-prototype
+apps/server/.agents
+apps/server/generated
+apps/server/tsconfig.build.tsbuildinfo
+*.log
+**/.env
+**/.env.*

@@ -1,11 +1,16 @@
-import { Controller, Post, Body, Res } from '@nestjs/common';
-import { CodegenService } from './codegen.service';
-import type { Response } from 'express';
+import { Body, Controller, Post, Res } from '@nestjs/common';
 import { ApiBody } from '@nestjs/swagger';
+import type { Response } from 'express';
+
+import { CodegenService } from './codegen.service';
 
 interface CodegenBody {
-  formDsl: { fields?: Array<Record<string, unknown>> };
-  flowDsl: { nodes?: Array<Record<string, unknown>> };
+  versionId?: number;
+  appKey?: string;
+  formId?: number;
+  flowId?: number;
+  formDsl?: { fields?: Array<Record<string, unknown>> };
+  flowDsl?: { nodes?: Array<Record<string, unknown>> };
 }
 
 @Controller('api/codegen')
@@ -17,29 +22,20 @@ export class CodegenController {
     schema: {
       type: 'object',
       properties: {
-        formDsl: {
-          type: 'object',
-          example: {
-            fields: [
-              {
-                name: 'deviceName',
-                label: '设备名称',
-                type: 'input',
-                required: true,
-              },
-              {
-                name: 'price',
-                label: '设备价值',
-                type: 'number',
-                required: true,
-              },
-            ],
-          },
+        versionId: {
+          type: 'number',
+          example: 1,
+          description: '已发布版本 id，优先使用',
         },
-        flowDsl: {
-          type: 'object',
-          example: { nodes: [{ id: 'start', type: 'start' }] },
+        appKey: {
+          type: 'string',
+          example: 'flow:1',
+          description: '应用当前发布指针',
         },
+        formId: { type: 'number', example: 1 },
+        flowId: { type: 'number', example: 1 },
+        formDsl: { type: 'object', example: { fields: [] } },
+        flowDsl: { type: 'object', example: { nodes: [], edges: [] } },
       },
     },
   })
@@ -47,13 +43,17 @@ export class CodegenController {
     @Body() body: CodegenBody,
     @Res() res: Response,
   ): Promise<void> {
-    const buffer = await this.codegenService.generateProject(body);
+    const result = await this.codegenService.generateProject(body);
 
     res.setHeader('Content-Type', 'application/zip');
     res.setHeader(
       'Content-Disposition',
-      'attachment; filename="device-borrow-code.zip"',
+      `attachment; filename="lowcode-export.zip"; filename*=UTF-8''${encodeURIComponent(result.filename)}`,
     );
-    res.send(buffer);
+    res.setHeader('x-export-checksum', result.checksum);
+    res.setHeader('x-export-version-id', String(result.versionId ?? ''));
+    res.setHeader('x-export-form-version', String(result.formVersion ?? ''));
+    res.setHeader('x-export-flow-version', String(result.flowVersion ?? ''));
+    res.send(result.buffer);
   }
 }

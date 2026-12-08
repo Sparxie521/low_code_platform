@@ -1,12 +1,22 @@
-import { Controller, Get, Post, Body, Param, Query } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Body,
+  Param,
+  Query,
+  Headers,
+} from '@nestjs/common';
 import { EngineService } from './engine.service';
 import { ApiBody, ApiQuery, ApiParam } from '@nestjs/swagger';
+import { IdPipe } from '../common/id.pipe';
 
 @Controller('api')
 export class EngineController {
   constructor(private readonly engineService: EngineService) {}
 
-  @Post('instance')
+  // 单数为主，复数作为兼容别名（于宏越前端历史上两种都写过）
+  @Post(['instance', 'instances'])
   @ApiBody({
     schema: {
       type: 'object',
@@ -16,13 +26,31 @@ export class EngineController {
           type: 'object',
           example: { days: 10, value: 60000, reason: '项目开发需要' },
         },
+        clientMutationId: { type: 'string', example: 'apply-20261207-001' },
       },
     },
   })
   start(
-    @Body() body: { flowDefId: number; formData: Record<string, unknown> },
+    @Headers('x-user-id') headerActor: string | undefined,
+    @Body()
+    body: {
+      flowDefId: number;
+      formData: Record<string, unknown>;
+      actorId?: string;
+      appKey?: string;
+      clientMutationId?: string;
+    },
   ) {
-    return this.engineService.startProcess(body.flowDefId, body.formData);
+    return this.engineService.startProcess(body.flowDefId, body.formData, {
+      clientMutationId: body.clientMutationId,
+      actorId: headerActor || body.actorId,
+      appKey: body.appKey,
+    });
+  }
+
+  @Get(['instance/:id', 'instances/:id'])
+  getDetail(@Param('id', IdPipe) id: number) {
+    return this.engineService.getInstanceDetail(id);
   }
 
   @Get('my-todo')
@@ -35,38 +63,53 @@ export class EngineController {
     return this.engineService.getMyTodo(assignee || 'all');
   }
 
-  @Get('instance/:id')
-  getDetail(@Param('id') id: string) {
-    return this.engineService.getInstanceDetail(+id);
-  }
-
-  @Post('task/:id/act')
+  @Post(['task/:id/act', 'tasks/:id/act'])
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
         action: { type: 'string', example: 'APPROVED' },
+        actorId: { type: 'string', example: 'u-1001' },
+        clientMutationId: { type: 'string', example: 'approve-t45-001' },
       },
     },
   })
   act(
-    @Param('id') id: string,
-    @Body() body: { action: 'APPROVED' | 'REJECTED' },
+    @Headers('x-user-id') headerActor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body()
+    body: {
+      action: 'APPROVED' | 'REJECTED' | 'ABSTAINED';
+      actorId?: string;
+      clientMutationId?: string;
+    },
   ) {
-    return this.engineService.approveTask(+id, body.action);
+    return this.engineService.approveTask(id, body.action, {
+      actorId: headerActor || body.actorId,
+      clientMutationId: body.clientMutationId,
+    });
   }
 
-  @Post('task/:id/transfer')
-  @ApiParam({ name: 'id', description: '要转交的任务 ID', example: 1 }) //告诉 Swagger 这里有必填的 id
+  @Post(['task/:id/transfer', 'tasks/:id/transfer'])
+  @ApiParam({ name: 'id', description: '要转交的任务 ID', example: 1 })
   @ApiBody({
     schema: {
       type: 'object',
       properties: {
         targetUser: { type: 'string', example: 'u-2001' },
+        fromUser: { type: 'string', example: 'u-1001' },
+        reason: { type: 'string', example: '请假外出' },
       },
     },
   })
-  transfer(@Param('id') id: string, @Body() body: { targetUser: string }) {
-    return this.engineService.transferTask(+id, body.targetUser);
+  transfer(
+    @Headers('x-user-id') headerActor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body() body: { targetUser: string; fromUser?: string; reason?: string },
+  ) {
+    return this.engineService.transferTask(id, body.targetUser, {
+      fromUser: headerActor || body.fromUser,
+      reason: body.reason,
+    });
   }
 }

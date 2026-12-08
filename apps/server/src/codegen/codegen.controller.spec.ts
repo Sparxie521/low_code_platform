@@ -1,18 +1,11 @@
-import { Test, TestingModule } from '@nestjs/testing';
 import { CodegenController } from './codegen.controller';
+import { CodegenService } from './codegen.service';
 
 describe('CodegenController', () => {
-  let controller: CodegenController;
-
-  beforeEach(async () => {
-    const module: TestingModule = await Test.createTestingModule({
-      controllers: [CodegenController],
-    }).compile();
-
-    controller = module.get<CodegenController>(CodegenController);
-  });
-
   it('should be defined', () => {
+    const controller = new CodegenController({
+      generateProject: vi.fn(),
+    } as unknown as CodegenService);
     expect(controller).toBeDefined();
   });
 });

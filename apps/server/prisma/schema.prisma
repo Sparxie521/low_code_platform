@@ -6,12 +6,34 @@ datasource db {
   provider = "mysql"
 }
 
+model Department {
+  id        Int      @id @default(autoincrement())
+  name      String   @unique
+  code      String?  @unique
+  createdAt DateTime @default(now())
+  users     User[]
+}
+
+model User {
+  id           Int         @id @default(autoincrement())
+  username     String      @unique
+  realName     String?
+  role         String      @default("user") // user / approver / admin
+  status       String      @default("ACTIVE") // ACTIVE / DISABLED
+  departmentId Int?
+  department   Department? @relation(fields: [departmentId], references: [id])
+  createdAt    DateTime    @default(now())
+
+  @@index([departmentId])
+}
+
 model FormDefinition {
   id        Int      @id @default(autoincrement())
   name      String
   dslJson   Json
-  version   Int      @default(1)
+  version   Int      @default(1) // 保留 version，美旭那边回读也要用
   status    String   @default("draft")
+  createdBy String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
@@ -23,34 +45,162 @@ model FlowDefinition {
   dslJson   Json
   version   Int      @default(1)
   status    String   @default("draft")
+  createdBy String?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
 
 model FlowInstance {
-  id           Int      @id @default(autoincrement())
-  flowDefId    Int
-  flowVersion  Int      @default(1)
-  formSnapshot Json     @default("{}")
-  status       String   @default("RUNNING")
-  currentNode  String?
-  createdAt    DateTime @default(now())
+  id              Int       @id @default(autoincrement())
+  flowDefId       Int
+  flowVersion     Int       @default(1)
+  flowVersionId   Int?
+  formVersionId   Int?
+  appKey          String?
+  flowSnapshot    Json      @default("{}")
+  formSnapshot    Json      @default("{}")
+  status          String    @default("RUNNING")
+  currentNode     String?
+  ccRecords       Json      @default("[]")
+  nodeBatches     Json      @default("{}")
+  closedBatches   Json      @default("{}")
+  clientMutationId String?  @unique
+  startedBy       String?
+  archivedAt      DateTime?
+  createdAt       DateTime  @default(now())
+
+  @@index([flowDefId])
+  @@index([createdAt])
 }
 
 model Task {
-  id           Int      @id @default(autoincrement())
-  instanceId   Int
-  nodeId       String
-  assignee     String
+  id             Int      @id @default(autoincrement())
+  instanceId     Int
+  nodeId         String
+  assignee       String
   originAssignee String?
-  status       String   @default("PENDING")
-  createdAt    DateTime @default(now())
+  batch          Int      @default(1)
+  status         String   @default("PENDING")
+  createdAt      DateTime @default(now())
+
+  @@index([instanceId])
+  @@index([assignee, status])
 }
 
-model User {
+model EditLock {
+  id            Int      @id @default(autoincrement())
+  objectType    String // form / flow
+  objectId      Int
+  ownerId       String
+  token         String
+  sessionId     String?
+  leaseExpireAt DateTime
+  acquiredAt    DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([objectType, objectId])
+  @@index([leaseExpireAt])
+}
+
+model AuditLog {
+  id         Int      @id @default(autoincrement())
+  actorId    String
+  action     String // FORCE_UNLOCK / TRANSFER_ACCEPT / DELEGATION_CREATE ...
+  objectType String
+  objectId   String
+  detail     Json?
+  requestId  String?
+  createdAt  DateTime @default(now())
+
+  @@index([objectType, objectId])
+  @@index([createdAt])
+}
+
+model FormVersion {
   id        Int      @id @default(autoincrement())
-  username  String   @unique
-  realName  String?
-  role      String   @default("user")
+  formId    Int
+  version   Int
+  dslJson   Json
+  checksum  String
+  createdBy String?
   createdAt DateTime @default(now())
+
+  @@unique([formId, version])
+}
+
+model FlowVersion {
+  id        Int      @id @default(autoincrement())
+  flowId    Int
+  version   Int
+  dslJson   Json
+  checksum  String
+  createdBy String?
+  createdAt DateTime @default(now())
+
+  @@unique([flowId, version])
+}
+
+model PublishedVersion {
+  id               Int      @id @default(autoincrement())
+  appKey           String
+  version          Int
+  formId           Int
+  flowId           Int
+  formVersion      Int      @default(1)
+  flowVersion      Int      @default(1)
+  formSnapshot     Json
+  flowSnapshot     Json
+  checksum         String
+  clientMutationId String?  @unique
+  publishedBy      String?
+  status           String   @default("PUBLISHED")
+  createdAt        DateTime @default(now())
+
+  @@unique([appKey, version])
+  @@index([appKey, createdAt])
+}
+
+model AppPointer {
+  appKey             String   @id
+  publishedVersionId Int
+  updatedAt          DateTime @updatedAt
+}
+
+model IdempotencyRecord {
+  id          Int      @id @default(autoincrement())
+  key         String   @unique
+  scope       String
+  requestHash String
+  response    Json?
+  createdAt   DateTime @default(now())
+}
+
+model TransferRequest {
+  id          Int       @id @default(autoincrement())
+  taskId      Int
+  fromUser    String
+  toUser      String
+  status      String    @default("PENDING") // PENDING / ACCEPTED / REJECTED / EXPIRED
+  reason      String?
+  expiresAt   DateTime
+  respondedAt DateTime?
+  createdAt   DateTime  @default(now())
+
+  @@index([taskId, status])
+  @@index([toUser, status])
+}
+
+model Delegation {
+  id          Int      @id @default(autoincrement())
+  principalId String
+  agentId     String
+  scope       String   @default("ALL") // ALL / flow:<id> / node:<nodeId>
+  startAt     DateTime
+  endAt       DateTime
+  status      String   @default("ACTIVE") // ACTIVE / REVOKED / EXPIRED
+  createdBy   String
+  createdAt   DateTime @default(now())
+
+  @@index([principalId, status])
+  @@index([agentId, status])
 }

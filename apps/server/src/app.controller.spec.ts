@@ -1,22 +1,12 @@
-import { Test, TestingModule } from '@nestjs/testing';
-import { AppController } from './app.controller.js';
-import { AppService } from './app.service.js';
+import { AppController } from './app.controller';
 
 describe('AppController', () => {
-  let appController: AppController;
-
-  beforeEach(async () => {
-    const app: TestingModule = await Test.createTestingModule({
-      controllers: [AppController],
-      providers: [AppService],
-    }).compile();
-
-    appController = app.get<AppController>(AppController);
-  });
-
-  describe('root', () => {
-    it('should return "Hello World!"', () => {
-      expect(appController.getHello()).toBe('Hello World!');
+  it('health 返回用户数量', async () => {
+    const prisma = { user: { count: vi.fn().mockResolvedValue(8) } };
+    const controller = new AppController(prisma as never);
+    await expect(controller.health()).resolves.toEqual({
+      status: 'ok',
+      userCount: 8,
     });
   });
 });

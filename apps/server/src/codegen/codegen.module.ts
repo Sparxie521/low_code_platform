@@ -1,8 +1,11 @@
 import { Module } from '@nestjs/common';
-import { CodegenService } from './codegen.service';
+
+import { PrismaModule } from '../prisma/prisma.module';
 import { CodegenController } from './codegen.controller';
+import { CodegenService } from './codegen.service';
 
 @Module({
+  imports: [PrismaModule],
   providers: [CodegenService],
   controllers: [CodegenController],
 })

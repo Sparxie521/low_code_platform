@@ -33,7 +33,9 @@ playwright-report/
 test-results/
 blob-report/
 
-# 本地数据库 / 上传文件
+# 本地数据库 / 上传文件 / 备份
 *.sqlite
 *.sqlite3
 apps/api/uploads/
+uploads/
+backups/

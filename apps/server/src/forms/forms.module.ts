@@ -1,10 +1,14 @@
 import { Module } from '@nestjs/common';
-import { FormsService } from './forms.service';
-import { FormsController } from './forms.controller';
+
+import { AccountsModule } from '../accounts/accounts.module';
+import { CommonModule } from '../common/common.module';
+import { LocksModule } from '../locks/locks.module';
 import { PrismaModule } from '../prisma/prisma.module';
+import { FormsController } from './forms.controller';
+import { FormsService } from './forms.service';
 
 @Module({
-  imports: [PrismaModule], // 加上这一行，关键！
+  imports: [PrismaModule, LocksModule, AccountsModule, CommonModule],
   controllers: [FormsController],
   providers: [FormsService],
 })
