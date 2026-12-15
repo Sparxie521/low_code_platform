@@ -238,6 +238,15 @@ export function App() {
     </Card>
   );
 
+  const flowDesignerTab = (
+    <div className="embedded-flow-designer">
+      <iframe
+        title="流程设计器"
+        src="http://127.0.0.1:5174/?api=http%3A%2F%2F127.0.0.1%3A3000"
+      />
+    </div>
+  );
+
   return (
     <Layout className="app-shell">
       <Header className="app-header">
@@ -269,6 +278,7 @@ export function App() {
           defaultActiveKey="designer"
           items={[
             { key: 'designer', label: '设计器', children: designerTab },
+            { key: 'flow', label: '流程设计器', children: flowDesignerTab },
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },
             { key: 'runtime', label: '运行页', children: <RuntimePage /> },
