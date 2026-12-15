@@ -239,19 +239,12 @@ export function App() {
   );
 
   const flowDesignerTab = (
-    <Card title="流程设计器" size="small">
-      <Paragraph type="secondary">
-        流程设计器使用独立工作区运行，避免在表单设计器中重复嵌套界面。
-      </Paragraph>
-      <Button
-        type="primary"
-        href="http://127.0.0.1:5174/?api=http%3A%2F%2F127.0.0.1%3A3000"
-        target="_blank"
-        rel="noreferrer"
-      >
-        打开流程设计器
-      </Button>
-    </Card>
+    <div className="embedded-flow-designer">
+      <iframe
+        title="流程设计器"
+        src="http://127.0.0.1:5174/?api=http%3A%2F%2F127.0.0.1%3A3000"
+      />
+    </div>
   );
 
   return (
