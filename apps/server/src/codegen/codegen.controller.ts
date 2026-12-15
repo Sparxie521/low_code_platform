@@ -51,6 +51,7 @@ export class CodegenController {
       `attachment; filename="lowcode-export.zip"; filename*=UTF-8''${encodeURIComponent(result.filename)}`,
     );
     res.setHeader('x-export-checksum', result.checksum);
+    res.setHeader('x-export-zip-sha256', result.zipSha256);
     res.setHeader('x-export-version-id', String(result.versionId ?? ''));
     res.setHeader('x-export-form-version', String(result.formVersion ?? ''));
     res.setHeader('x-export-flow-version', String(result.flowVersion ?? ''));

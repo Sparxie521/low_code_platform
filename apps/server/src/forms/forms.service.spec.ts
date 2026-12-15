@@ -1,5 +1,4 @@
 import { AccountsService } from '../accounts/accounts.service';
-import { ApiError } from '../common/api-error';
 import { IdempotencyService } from '../common/idempotency.service';
 import { LocksService } from '../locks/locks.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -7,25 +6,77 @@ import { FormsService } from './forms.service';
 
 describe('FormsService', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const prisma: any = {
-    formDefinition: { create: vi.fn() },
-    formVersion: { create: vi.fn() },
+  let prisma: any;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  let tx: any;
+  let locks: {
+    assertHeld: ReturnType<typeof vi.fn>;
+    acquire: ReturnType<typeof vi.fn>;
+    renew: ReturnType<typeof vi.fn>;
+    release: ReturnType<typeof vi.fn>;
   };
-  const locks = { assertHeld: vi.fn() };
-  const idempotency = {
-    run: vi.fn((options: { execute: (tx: unknown) => Promise<unknown> }) =>
-      options.execute(prisma),
-    ),
-  };
-  const accounts = {
-    requireUser: vi
-      .fn()
-      .mockResolvedValue({ id: 2, username: 'u-1001', role: 'approver' }),
-  };
+  let idempotency: { run: ReturnType<typeof vi.fn> };
+  let accounts: { requireUser: ReturnType<typeof vi.fn> };
   let service: FormsService;
 
+  const validDsl = {
+    fields: [{ name: 'days', label: '天数', type: 'number', required: true }],
+  };
+
+  const formRow = (overrides: Record<string, unknown> = {}) => ({
+    id: 5,
+    name: '请假申请',
+    dslJson: validDsl,
+    version: 1,
+    status: 'draft',
+    createdBy: 'u-1001',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  });
+
   beforeEach(() => {
-    vi.clearAllMocks();
+    tx = {
+      formDefinition: { create: vi.fn(), update: vi.fn(), delete: vi.fn() },
+      formVersion: { create: vi.fn(), upsert: vi.fn(), deleteMany: vi.fn() },
+    };
+    prisma = {
+      formDefinition: {
+        create: vi.fn(),
+        update: vi.fn(),
+        findMany: vi.fn(),
+        findUnique: vi.fn(),
+      },
+      formVersion: {
+        create: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      publishedVersion: { count: vi.fn().mockResolvedValue(0) },
+      $transaction: vi.fn((cb: (client: unknown) => Promise<unknown>) =>
+        cb(tx),
+      ),
+    };
+    locks = {
+      assertHeld: vi.fn().mockResolvedValue(undefined),
+      acquire: vi.fn(),
+      renew: vi.fn(),
+      release: vi.fn(),
+    };
+    idempotency = {
+      run: vi.fn(
+        (options: { execute: (client: unknown) => Promise<unknown> }) =>
+          options.execute(tx),
+      ),
+    };
+    accounts = {
+      requireUser: vi.fn((ref?: string) =>
+        Promise.resolve({
+          id: ref === 'admin' ? 1 : 2,
+          username: ref ?? 'u-1001',
+          role: ref === 'admin' ? 'admin' : 'approver',
+        }),
+      ),
+    };
     service = new FormsService(
       prisma as unknown as PrismaService,
       locks as unknown as LocksService,
@@ -34,58 +85,290 @@ describe('FormsService', () => {
     );
   });
 
-  it('非法 DSL 被拒绝，且不会写库', async () => {
-    await expect(
-      service.create(undefined, { name: '测试', dslJson: { wrong: true } }),
-    ).rejects.toBeInstanceOf(ApiError);
-    expect(prisma.formDefinition.create).not.toHaveBeenCalled();
+  describe('create', () => {
+    it('名称为空返回 VALIDATION_ERROR', async () => {
+      await expect(
+        service.create(undefined, { name: '  ', dslJson: validDsl }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('缺少 DSL 返回 VALIDATION_ERROR', async () => {
+      await expect(
+        service.create(undefined, { name: 'x' } as never),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('DSL 非法返回 VALIDATION_ERROR', async () => {
+      await expect(
+        service.create(undefined, { name: 'x', dslJson: { wrong: true } }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('创建成功写入 v1 版本并返回 revision', async () => {
+      tx.formDefinition.create.mockResolvedValue({ id: 5, version: 1 });
+      tx.formVersion.create.mockResolvedValue({ id: 1 });
+
+      const result = await service.create(undefined, {
+        name: ' 请假申请 ',
+        dslJson: validDsl,
+      });
+
+      expect(result).toMatchObject({ id: 5, revision: 1 });
+      expect(result.checksum).toHaveLength(64);
+      expect(tx.formDefinition.create.mock.calls[0][0].data.name).toBe(
+        '请假申请',
+      );
+      expect(tx.formVersion.create).toHaveBeenCalledTimes(1);
+    });
   });
 
-  it('合法 DSL 创建表单并写入首个版本', async () => {
-    prisma.formDefinition.create.mockResolvedValue({ id: 9, version: 1 });
-    prisma.formVersion.create.mockResolvedValue({ id: 1 });
-    const result = await service.create(undefined, {
-      name: '测试',
-      dslJson: { fields: [{ name: 'days', type: 'number', label: '天数' }] },
+  describe('findAll / findOne', () => {
+    it('findAll 映射 revision 且按更新时间倒序', async () => {
+      prisma.formDefinition.findMany.mockResolvedValue([formRow()]);
+      const result = await service.findAll();
+      expect(result[0]).toMatchObject({ id: 5, revision: 1, version: 1 });
+      expect(prisma.formDefinition.findMany.mock.calls[0][0].orderBy).toEqual({
+        updatedAt: 'desc',
+      });
     });
-    expect(result).toMatchObject({ id: 9, revision: 1 });
-    expect(prisma.formVersion.create).toHaveBeenCalledTimes(1);
+
+    it('findOne 不存在返回 RESOURCE_NOT_FOUND', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(null);
+      await expect(service.findOne(99)).rejects.toMatchObject({
+        code: 'RESOURCE_NOT_FOUND',
+      });
+    });
+
+    it('findOne 返回最近 20 个版本', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
+      prisma.formVersion.findMany.mockResolvedValue([
+        { version: 1, checksum: 'c', createdAt: new Date() },
+      ]);
+
+      const result = await service.findOne(5);
+      expect(result.revision).toBe(1);
+      expect(result.versions).toHaveLength(1);
+      expect(prisma.formVersion.findMany.mock.calls[0][0].take).toBe(20);
+    });
   });
 
-  it('持锁保存时校验锁标识', async () => {
-    locks.assertHeld.mockResolvedValue(undefined);
-    prisma.formDefinition.findUnique = vi
-      .fn()
-      .mockResolvedValue({ id: 1, version: 1, createdBy: 'u-1001' });
-    prisma.formDefinition.update = vi
-      .fn()
-      .mockResolvedValue({ id: 1, version: 2 });
-    prisma.formVersion.upsert = vi.fn().mockResolvedValue({});
-    await service.update(undefined, 1, {
-      dslJson: { fields: [] },
-      lockToken: 't-1',
+  describe('update', () => {
+    beforeEach(() => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
     });
-    expect(locks.assertHeld).toHaveBeenCalledWith('form', 1, 'u-1001', 't-1');
+
+    it('表单不存在返回 RESOURCE_NOT_FOUND', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(null);
+      await expect(
+        service.update('u-1001', 99, { name: 'x' }),
+      ).rejects.toMatchObject({ code: 'RESOURCE_NOT_FOUND' });
+    });
+
+    it('非创建者不能修改', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(
+        formRow({ createdBy: 'u-9999' }),
+      );
+      await expect(
+        service.update('u-1001', 5, { name: 'x' }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    });
+
+    it('管理员可以修改他人表单', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(
+        formRow({ createdBy: 'u-9999' }),
+      );
+      tx.formDefinition.update.mockResolvedValue(formRow({ name: '新名' }));
+      await expect(
+        service.update('admin', 5, { name: '新名' }),
+      ).resolves.toMatchObject({ id: 5 });
+    });
+
+    it('带 lockToken 时校验编辑锁', async () => {
+      tx.formDefinition.update.mockResolvedValue(formRow());
+      await service.update('u-1001', 5, { lockToken: 'tok' });
+      expect(locks.assertHeld).toHaveBeenCalledWith('form', 5, 'u-1001', 'tok');
+    });
+
+    it('baseRevision 不一致返回 REVISION_CONFLICT', async () => {
+      await expect(
+        service.update('u-1001', 5, { baseRevision: 9 }),
+      ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    });
+
+    it('DSL 非法返回 VALIDATION_ERROR', async () => {
+      await expect(
+        service.update('u-1001', 5, { dslJson: { wrong: true } }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('只改名称不递增版本', async () => {
+      tx.formDefinition.update.mockResolvedValue(formRow({ name: '新名' }));
+      const result = await service.update('u-1001', 5, { name: '新名' });
+      expect(result.checksum).toBeUndefined();
+      expect(tx.formVersion.upsert).not.toHaveBeenCalled();
+    });
+
+    it('带 DSL 时递增版本并写版本历史', async () => {
+      tx.formDefinition.update.mockResolvedValue(formRow({ version: 2 }));
+      const result = await service.update('u-1001', 5, { dslJson: validDsl });
+      expect(result.revision).toBe(2);
+      expect(result.checksum).toHaveLength(64);
+      expect(tx.formVersion.upsert).toHaveBeenCalledTimes(1);
+    });
   });
 
-  it('草稿保存未带 formId 会被拒绝，不再猜测最近编辑的表单', async () => {
-    await expect(
-      service.saveDraft(undefined, { fields: [], timestamp: 1 }),
-    ).rejects.toBeInstanceOf(ApiError);
+  describe('saveDraft', () => {
+    const base = () => ({
+      fields: validDsl.fields,
+      timestamp: Date.now(),
+      formId: 5,
+    });
+
+    it('fields 非数组返回 VALIDATION_ERROR', async () => {
+      await expect(
+        service.saveDraft(undefined, {
+          fields: {} as never,
+          timestamp: 1,
+          formId: 5,
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('缺少 formId 返回 VALIDATION_ERROR（不猜测目标表单）', async () => {
+      await expect(
+        service.saveDraft(undefined, { fields: [], timestamp: 1 }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('表单不存在返回 RESOURCE_NOT_FOUND', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(null);
+      await expect(service.saveDraft(undefined, base())).rejects.toMatchObject({
+        code: 'RESOURCE_NOT_FOUND',
+      });
+    });
+
+    it('草稿 DSL 非法返回 VALIDATION_ERROR', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
+      await expect(
+        service.saveDraft(undefined, {
+          fields: [{ label: '无名字段' }],
+          timestamp: 1,
+          formId: 5,
+        }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
+    it('带 lockToken 时校验锁并记录创建人', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(
+        formRow({ dslJson: { fields: [{ name: 'old', type: 'text' }] } }),
+      );
+      tx.formDefinition.update.mockResolvedValue({ id: 5, version: 2 });
+
+      const result = await service.saveDraft('u-1001', {
+        ...base(),
+        lockToken: 'tok',
+      });
+
+      expect(locks.assertHeld).toHaveBeenCalledWith('form', 5, 'u-1001', 'tok');
+      expect(result).toMatchObject({ changed: true, revision: 2 });
+      expect(tx.formVersion.upsert.mock.calls[0][0].create.createdBy).toBe(
+        'u-1001',
+      );
+    });
+
+    it('baseRevision 不一致返回 REVISION_CONFLICT', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
+      await expect(
+        service.saveDraft(undefined, { ...base(), baseRevision: 9 }),
+      ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    });
+
+    it('内容未变化时 changed:false 且不涨版本', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
+
+      const result = await service.saveDraft(undefined, base());
+
+      expect(result).toMatchObject({ changed: false, revision: 1 });
+      expect(result.message).toContain('未生成新版本');
+      expect(idempotency.run).not.toHaveBeenCalled();
+    });
+
+    it('内容变化时 changed:true 并递增版本', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(
+        formRow({ dslJson: { fields: [{ name: 'old', type: 'text' }] } }),
+      );
+      tx.formDefinition.update.mockResolvedValue({ id: 5, version: 2 });
+
+      const result = await service.saveDraft(undefined, base());
+      expect(result).toMatchObject({ changed: true, revision: 2 });
+      expect(tx.formDefinition.update.mock.calls[0][0].data.version).toEqual({
+        increment: 1,
+      });
+    });
   });
 
-  it('草稿内容未变化时不增加 revision', async () => {
-    prisma.formDefinition.findUnique = vi.fn().mockResolvedValue({
-      id: 27,
-      version: 5,
-      dslJson: { fields: [{ name: 'a', type: 'text' }] },
-      createdBy: 'u-1001',
+  describe('remove', () => {
+    beforeEach(() => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
     });
-    const result = await service.saveDraft(undefined, {
-      formId: 27,
-      fields: [{ name: 'a', type: 'text' }],
-      timestamp: 1,
+
+    it('表单不存在返回 RESOURCE_NOT_FOUND', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(null);
+      await expect(service.remove('u-1001', 99)).rejects.toMatchObject({
+        code: 'RESOURCE_NOT_FOUND',
+      });
     });
-    expect(result).toMatchObject({ id: 27, revision: 5, changed: false });
+
+    it('非创建者不能删除', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(
+        formRow({ createdBy: 'u-9999' }),
+      );
+      await expect(service.remove('u-1001', 5)).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      });
+    });
+
+    it('已有发布版本时禁止删除', async () => {
+      prisma.publishedVersion.count.mockResolvedValue(1);
+      await expect(service.remove('u-1001', 5)).rejects.toMatchObject({
+        code: 'VERSION_CONFLICT',
+      });
+      expect(tx.formDefinition.delete).not.toHaveBeenCalled();
+    });
+
+    it('无引用时事务内删除版本与定义', async () => {
+      await expect(service.remove('u-1001', 5)).resolves.toEqual({
+        message: '删除成功',
+      });
+      expect(tx.formVersion.deleteMany).toHaveBeenCalledWith({
+        where: { formId: 5 },
+      });
+    });
+  });
+
+  describe('编辑锁委托', () => {
+    it('lockForm 交给 acquire', async () => {
+      locks.acquire.mockResolvedValue({ token: 't' });
+      await service.lockForm('u-1001', 5, 'sess');
+      expect(locks.acquire).toHaveBeenCalledWith('form', 5, 'u-1001', 'sess');
+    });
+
+    it('renewLock 交给 renew', async () => {
+      locks.renew.mockResolvedValue({ token: 't' });
+      await service.renewLock('u-1001', 5, 'tok', 'sess');
+      expect(locks.renew).toHaveBeenCalledWith(
+        'form',
+        5,
+        'u-1001',
+        'tok',
+        'sess',
+      );
+    });
+
+    it('unlock 交给 release', async () => {
+      locks.release.mockResolvedValue({ message: '解锁成功' });
+      await service.unlock('u-1001', 5, 'tok');
+      expect(locks.release).toHaveBeenCalledWith('form', 5, 'u-1001', 'tok');
+    });
   });
 });

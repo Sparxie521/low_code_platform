@@ -9,7 +9,7 @@ import { ApiError, type ErrorDetail } from './api-error';
  * 设计要点：
  * 1. 结构校验交给 Ajv，业务规则（重名、悬空连线、网关出口等）单独补充；
  * 2. 每条错误都带 field（字段路径）、line/column（源码行列）和 suggestion；
- * 3. 保存前校验失败直接抛 VALIDATION_FAILED，绝不覆盖上一有效草稿/发布版。
+ * 3. 保存前校验失败直接抛 VALIDATION_ERROR，绝不覆盖上一有效草稿/发布版。
  */
 
 const ajv = new Ajv({ strict: false, allErrors: true, allowUnionTypes: true });
@@ -468,7 +468,7 @@ export function assertValidFormDsl(dsl: unknown): void {
   const result = validateFormDsl(dsl);
   if (!result.valid) {
     throw new ApiError(
-      'VALIDATION_FAILED',
+      'VALIDATION_ERROR',
       '表单 DSL 校验不通过',
       result.errors,
     );
@@ -479,7 +479,7 @@ export function assertValidFlowDsl(dsl: unknown): void {
   const result = validateFlowDsl(dsl);
   if (!result.valid) {
     throw new ApiError(
-      'VALIDATION_FAILED',
+      'VALIDATION_ERROR',
       '流程 DSL 校验不通过',
       result.errors,
     );
@@ -492,6 +492,191 @@ export function assertPublishableFlowDsl(dsl: unknown): void {
     throw new ApiError(
       'INVALID_DSL',
       '流程定义校验不通过，暂不能发布',
+      result.errors,
+    );
+  }
+}
+
+/** JS 保留字与表达式内置函数：从条件表达式抽取标识符时排除，避免误报为字段引用。 */
+const EXPRESSION_NON_FIELD = new Set<string>([
+  'true',
+  'false',
+  'null',
+  'undefined',
+  'NaN',
+  'Infinity',
+  'if',
+  'else',
+  'return',
+  'var',
+  'let',
+  'const',
+  'function',
+  'new',
+  'this',
+  'typeof',
+  'instanceof',
+  'in',
+  'of',
+  'for',
+  'while',
+  'do',
+  'switch',
+  'case',
+  'break',
+  'continue',
+  'throw',
+  'try',
+  'catch',
+  'finally',
+  'void',
+  'delete',
+  'yield',
+  'await',
+  'async',
+  'class',
+  'extends',
+  'super',
+  'import',
+  'export',
+  'default',
+  'Math',
+  'Date',
+  'JSON',
+  'Number',
+  'String',
+  'Boolean',
+  'Array',
+  'Object',
+  'parseInt',
+  'parseFloat',
+  'isNaN',
+  'isFinite',
+  'abs',
+  'floor',
+  'ceil',
+  'round',
+  'min',
+  'max',
+  'sqrt',
+  'pow',
+  'log',
+  'dateDiff',
+  'days',
+  'len',
+  'now',
+]);
+
+/** 从表达式字符串抽取可能引用的字段标识符（先去除字符串字面量与注释，降低误报）。 */
+function extractExpressionIdentifiers(expr: string): string[] {
+  const stripped = expr
+    .replace(/`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'/g, ' ')
+    .replace(/\/\/[^\n]*/g, ' ')
+    .replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const tokens = stripped.match(/[A-Za-z_$][A-Za-z0-9_$]*/g) ?? [];
+  const seen = new Set<string>();
+  for (const t of tokens) {
+    if (EXPRESSION_NON_FIELD.has(t)) continue;
+    seen.add(t);
+  }
+  return [...seen];
+}
+
+function collectAllFieldNames(fields: unknown[]): string[] {
+  const names: string[] = [];
+  const walk = (arr: unknown[]) => {
+    for (const raw of arr) {
+      if (!raw || typeof raw !== 'object') continue;
+      const f = raw as Record<string, unknown>;
+      if (typeof f.name === 'string' && f.name.length > 0) names.push(f.name);
+      if (Array.isArray(f.children)) walk(f.children);
+    }
+  };
+  walk(fields);
+  return names;
+}
+
+/**
+ * 跨 DSL 校验：流程引用的表单字段必须存在（H01：发布引用不存在字段的流程 → VALIDATION_ERROR 400）。
+ * 扫描 edge.condition、node.visibleWhen 表达式，以及 node.fieldPermissions 显式声明的字段。
+ */
+export function validateFlowFieldReferences(
+  formDsl: unknown,
+  flowDsl: unknown,
+): DslValidationResult {
+  const errors: ErrorDetail[] = [];
+  const form = formDsl as Record<string, unknown> | null;
+  const flow = flowDsl as Record<string, unknown> | null;
+  const fields = Array.isArray(form?.fields) ? (form!.fields as unknown[]) : [];
+  const fieldNames = new Set(collectAllFieldNames(fields));
+
+  const index = buildSourceIndex(flowDsl);
+  const locate = (pointer: string) => {
+    const offset = index.pointerToOffset.get(pointer);
+    if (offset === undefined) return {};
+    const pos = index.offsetToLineCol(offset);
+    return { line: pos.line, column: pos.column };
+  };
+
+  const checkRef = (referenced: string, pointer: string, label: string) => {
+    if (fieldNames.has(referenced)) return;
+    const pos = locate(pointer);
+    errors.push({
+      field: pointerToField(pointer),
+      reason: `${label}引用了不存在的表单字段 "${referenced}"`,
+      keyword: 'unknownFieldReference',
+      ...pos,
+      suggestion: fieldNames.size
+        ? `表单中不存在该字段；可选字段：${[...fieldNames].slice(0, 8).join('、')}${fieldNames.size > 8 ? ' 等' : ''}`
+        : '请先在表单中定义该字段',
+    });
+  };
+
+  const edges = Array.isArray(flow?.edges) ? (flow!.edges as unknown[]) : [];
+  edges.forEach((raw, i) => {
+    const e = raw as Record<string, unknown>;
+    if (typeof e.condition === 'string' && e.condition.trim().length > 0) {
+      for (const ref of extractExpressionIdentifiers(e.condition)) {
+        checkRef(ref, `/edges/${i}/condition`, '连线条件');
+      }
+    }
+  });
+
+  const nodes = Array.isArray(flow?.nodes) ? (flow!.nodes as unknown[]) : [];
+  nodes.forEach((raw, i) => {
+    const n = raw as Record<string, unknown>;
+    if (typeof n.visibleWhen === 'string' && n.visibleWhen.trim().length > 0) {
+      for (const ref of extractExpressionIdentifiers(n.visibleWhen)) {
+        checkRef(ref, `/nodes/${i}/visibleWhen`, '节点显隐条件');
+      }
+    }
+    if (Array.isArray(n.fieldPermissions)) {
+      (n.fieldPermissions as unknown[]).forEach((fp, j) => {
+        const p = fp as Record<string, unknown>;
+        if (typeof p.field === 'string' && p.field.length > 0) {
+          checkRef(
+            p.field,
+            `/nodes/${i}/fieldPermissions/${j}/field`,
+            '节点字段权限',
+          );
+        }
+      });
+    }
+  });
+
+  return { valid: errors.length === 0, errors };
+}
+
+/** 发布前断言流程引用的表单字段都存在；不通过抛 VALIDATION_ERROR（H01）。 */
+export function assertFlowFieldReferences(
+  formDsl: unknown,
+  flowDsl: unknown,
+): void {
+  const result = validateFlowFieldReferences(formDsl, flowDsl);
+  if (!result.valid) {
+    throw new ApiError(
+      'VALIDATION_ERROR',
+      '流程引用了不存在的表单字段',
       result.errors,
     );
   }

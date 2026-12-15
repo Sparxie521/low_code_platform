@@ -1,0 +1,135 @@
+{
+  "info": {
+    "name": "A02剩余场景-隔离服务",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "重置H09",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/reset",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H09超时接受-409",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/transfers/900001/accept",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H09核对退回状态",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/a02/state",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H13第1次-201",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/limited",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H13第2次-201",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/limited",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H13第3次-429",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/limited",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H13等待Retry-After秒数后再执行-201",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/limited",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H14内部异常-500",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/internal",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    },
+    {
+      "name": "H15模拟依赖不可用-503",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/a02/unavailable",
+        "header": [
+          {
+            "key": "x-a02-token",
+            "value": "{{a02Token}}"
+          }
+        ]
+      }
+    }
+  ],
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:3001"
+    },
+    {
+      "key": "a02Token",
+      "value": ""
+    }
+  ]
+}

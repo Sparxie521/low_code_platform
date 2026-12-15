@@ -41,12 +41,12 @@ export class FormsService {
 
   async create(actorRef: string | undefined, data: CreateFormInput) {
     if (!data?.name || !data.name.trim()) {
-      throw new ApiError('VALIDATION_FAILED', '表单名称不能为空', [
+      throw new ApiError('VALIDATION_ERROR', '表单名称不能为空', [
         { field: 'name', reason: '必填' },
       ]);
     }
     if (!data.dslJson || typeof data.dslJson !== 'object') {
-      throw new ApiError('VALIDATION_FAILED', '缺少表单 DSL', [
+      throw new ApiError('VALIDATION_ERROR', '缺少表单 DSL', [
         { field: 'dslJson', reason: '必须是对象' },
       ]);
     }
@@ -105,7 +105,7 @@ export class FormsService {
 
   async findOne(id: number) {
     const form = await this.prisma.formDefinition.findUnique({ where: { id } });
-    if (!form) throw new ApiError('NOT_FOUND', '表单不存在');
+    if (!form) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
     const versions = await this.prisma.formVersion.findMany({
       where: { formId: id },
       orderBy: { version: 'desc' },
@@ -131,7 +131,7 @@ export class FormsService {
     const existing = await this.prisma.formDefinition.findUnique({
       where: { id },
     });
-    if (!existing) throw new ApiError('NOT_FOUND', '表单不存在');
+    if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
     this.assertCanEdit(actor, existing.createdBy);
 
     if (data.lockToken)
@@ -141,7 +141,7 @@ export class FormsService {
       data.baseRevision !== existing.version
     ) {
       throw new ApiError(
-        'VERSION_CONFLICT',
+        'REVISION_CONFLICT',
         '版本已过期，请基于最新版本重新保存',
         [
           {
@@ -199,13 +199,13 @@ export class FormsService {
 
   async saveDraft(actorRef: string | undefined, data: SaveDraftInput) {
     if (!Array.isArray(data?.fields)) {
-      throw new ApiError('VALIDATION_FAILED', 'fields 必须是数组', [
+      throw new ApiError('VALIDATION_ERROR', 'fields 必须是数组', [
         { field: 'fields', reason: '类型应为 array' },
       ]);
     }
     // 草稿自动同步必须显式指定表单，禁止回退到“最近编辑的表单”，避免误改无关对象。
     if (!data.formId) {
-      throw new ApiError('VALIDATION_FAILED', '草稿保存必须携带 formId', [
+      throw new ApiError('VALIDATION_ERROR', '草稿保存必须携带 formId', [
         {
           field: 'formId',
           reason: '未指定 formId，服务端不会猜测目标表单',
@@ -217,7 +217,7 @@ export class FormsService {
     const form = await this.prisma.formDefinition.findUnique({
       where: { id: data.formId },
     });
-    if (!form) throw new ApiError('NOT_FOUND', '表单不存在');
+    if (!form) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
 
     const dsl = { fields: data.fields };
     assertValidFormDsl(dsl);
@@ -236,7 +236,7 @@ export class FormsService {
     }
     if (data.baseRevision !== undefined && data.baseRevision !== form.version) {
       throw new ApiError(
-        'VERSION_CONFLICT',
+        'REVISION_CONFLICT',
         '版本已过期，请基于最新版本重新保存',
         [
           {
@@ -307,7 +307,7 @@ export class FormsService {
   async remove(actorRef: string | undefined, id: number) {
     const actor = await this.accounts.requireUser(actorRef);
     const form = await this.prisma.formDefinition.findUnique({ where: { id } });
-    if (!form) throw new ApiError('NOT_FOUND', '表单不存在');
+    if (!form) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
     this.assertCanEdit(actor, form.createdBy);
     const published = await this.prisma.publishedVersion.count({
       where: { formId: id },

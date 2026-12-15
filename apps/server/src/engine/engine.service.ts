@@ -269,7 +269,8 @@ export class EngineService {
     const instance = await this.prisma.flowInstance.findUnique({
       where: { id },
     });
-    if (!instance) throw new ApiError('INSTANCE_NOT_FOUND');
+    // 公开读取：不存在统一返回 RESOURCE_NOT_FOUND（H04）
+    if (!instance) throw new ApiError('RESOURCE_NOT_FOUND');
     const tasks = await this.prisma.task.findMany({
       where: { instanceId: id },
       orderBy: { id: 'asc' },
@@ -366,19 +367,27 @@ export class EngineService {
           };
         }
 
+        // 转交中的任务不能直接审批（H07）；其余非待办状态视为已结束（H06）
+        if (task.status === 'PENDING_TRANSFER')
+          throw new ApiError(
+            'TASK_STATE_CONFLICT',
+            '任务正在转交中，不能直接审批，请等待转交结果',
+          );
         if (task.status !== 'PENDING')
-          throw new ApiError('TASK_ALREADY_HANDLED');
+          throw new ApiError('TASK_ALREADY_COMPLETED');
 
-        // 审批人校验：本人或有效代理人（代理链/过期代理在服务端判定）
+        // 审批人校验：本人或有效代理人；代理存在但已过期/撤销 → PROXY_GRANT_EXPIRED（H11）
         let actedBy = task.assignee;
         if (actor.username !== task.assignee) {
-          const delegation = await this.delegations.findActiveDelegate(
+          const delegation = await this.delegations.findDelegateRecord(
             task.assignee,
             actor.username,
             instance.flowDefId,
             task.nodeId,
           );
           if (!delegation) throw new ApiError('TASK_NOT_ASSIGNEE');
+          if (delegation.status !== 'ACTIVE')
+            throw new ApiError('PROXY_GRANT_EXPIRED');
           actedBy = actor.username;
         }
 
@@ -386,7 +395,8 @@ export class EngineService {
           where: { id: taskId, status: 'PENDING' },
           data: { status: action },
         });
-        if (updated.count === 0) throw new ApiError('TASK_ALREADY_HANDLED');
+        // 并发竞态：读取后被他人处理 → 视为已结束（H06）
+        if (updated.count === 0) throw new ApiError('TASK_ALREADY_COMPLETED');
 
         if (actedBy !== task.assignee) {
           await tx.auditLog.create({
@@ -527,7 +537,7 @@ export class EngineService {
     walk(dsl.fields);
     if (missing.length > 0) {
       throw new ApiError(
-        'VALIDATION_FAILED',
+        'VALIDATION_ERROR',
         '必填字段未通过，申请未创建',
         missing.map((m) => ({ field: m, reason: '必填字段为空' })),
       );

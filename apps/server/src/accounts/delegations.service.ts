@@ -30,13 +30,13 @@ export class DelegationsService {
       throw new ApiError('FORBIDDEN', '只能为本人设置代理，管理员可代设');
     }
     if (!input.agentId) {
-      throw new ApiError('VALIDATION_FAILED', '代理人不能为空', [
+      throw new ApiError('VALIDATION_ERROR', '代理人不能为空', [
         { field: 'agentId', reason: '必填' },
       ]);
     }
     const agent = await this.accounts.requireUser(input.agentId);
     if (agent.id === principal.id) {
-      throw new ApiError('VALIDATION_FAILED', '不能把任务代理给自己', [
+      throw new ApiError('VALIDATION_ERROR', '不能把任务代理给自己', [
         { field: 'agentId', reason: '代理人不能与授权人相同' },
       ]);
     }
@@ -48,7 +48,7 @@ export class DelegationsService {
       Number.isNaN(startAt.getTime()) ||
       Number.isNaN(endAt.getTime())
     ) {
-      throw new ApiError('VALIDATION_FAILED', '代理时间不合法', [
+      throw new ApiError('VALIDATION_ERROR', '代理时间不合法', [
         {
           field: 'endAt',
           reason: 'startAt/endAt 必须是合法时间，且 endAt 必填',
@@ -56,19 +56,19 @@ export class DelegationsService {
       ]);
     }
     if (endAt <= startAt) {
-      throw new ApiError('VALIDATION_FAILED', '代理结束时间必须晚于开始时间', [
+      throw new ApiError('VALIDATION_ERROR', '代理结束时间必须晚于开始时间', [
         { field: 'endAt', reason: 'endAt 必须大于 startAt' },
       ]);
     }
     if (endAt <= new Date()) {
-      throw new ApiError('VALIDATION_FAILED', '代理结束时间必须晚于当前时间', [
+      throw new ApiError('VALIDATION_ERROR', '代理结束时间必须晚于当前时间', [
         { field: 'endAt', reason: '不能设置已过期的代理' },
       ]);
     }
 
     const scope = (input.scope || 'ALL').trim();
     if (!/^(ALL|flow:\d+|node:[\w-]+)$/.test(scope)) {
-      throw new ApiError('VALIDATION_FAILED', '代理范围不合法', [
+      throw new ApiError('VALIDATION_ERROR', '代理范围不合法', [
         {
           field: 'scope',
           reason: '只支持 ALL / flow:<流程ID> / node:<节点ID>',
@@ -123,7 +123,7 @@ export class DelegationsService {
     const delegation = await this.prisma.delegation.findUnique({
       where: { id },
     });
-    if (!delegation) throw new ApiError('NOT_FOUND', '代理记录不存在');
+    if (!delegation) throw new ApiError('RESOURCE_NOT_FOUND', '代理记录不存在');
     if (delegation.principalId !== actor.username && actor.role !== 'admin') {
       throw new ApiError('FORBIDDEN', '只有授权人或管理员可以撤销代理');
     }
@@ -171,6 +171,24 @@ export class DelegationsService {
     });
   }
 
+  /**
+   * 返回该授权关系的最新记录（含 EXPIRED / REVOKED），
+   * 用于区分“根本没有代理”与“代理存在但已失效”（H11 PROXY_GRANT_EXPIRED）。
+   */
+  async findDelegateRecord(
+    principalId: string,
+    operatorId: string,
+    flowId: number,
+    nodeId: string,
+  ) {
+    await this.expireOverdue();
+    const scopes = ['ALL', `flow:${flowId}`, `node:${nodeId}`];
+    return this.prisma.delegation.findFirst({
+      where: { principalId, agentId: operatorId, scope: { in: scopes } },
+      orderBy: { createdAt: 'desc' },
+    });
+  }
+
   async expireOverdue() {
     return this.prisma.delegation.updateMany({
       where: { status: 'ACTIVE', endAt: { lt: new Date() } },
@@ -180,7 +198,7 @@ export class DelegationsService {
 
   private async assertResponsibleApprover(userId: number) {
     const user = await this.prisma.user.findUnique({ where: { id: userId } });
-    if (!user) throw new ApiError('UNAUTHORIZED', '授权人不存在');
+    if (!user) throw new ApiError('UNAUTHENTICATED', '授权人不存在');
     const pending = await this.prisma.task.count({
       where: { assignee: user.username, status: 'PENDING' },
     });

@@ -33,7 +33,7 @@ export class FlowsService {
   async create(actorRef: string | undefined, data: FlowInput) {
     const dslJson = this.extractDsl(data);
     if (!dslJson) {
-      throw new ApiError('VALIDATION_FAILED', '缺少流程 DSL', [
+      throw new ApiError('VALIDATION_ERROR', '缺少流程 DSL', [
         {
           field: 'dslJson',
           reason: '请传 dslJson，或直接提交包含 nodes/edges 的整份 FlowDSL',
@@ -127,7 +127,7 @@ export class FlowsService {
       data.baseRevision !== existing.version
     ) {
       throw new ApiError(
-        'VERSION_CONFLICT',
+        'REVISION_CONFLICT',
         '版本已过期，请基于最新版本重新保存',
         [
           {

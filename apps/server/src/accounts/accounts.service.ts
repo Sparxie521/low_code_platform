@@ -31,9 +31,9 @@ export class AccountsService {
 
   async requireUser(actorRef?: string) {
     const user = await this.resolveActor(actorRef);
-    if (!user) throw new ApiError('UNAUTHORIZED', '当前用户不存在或未登录');
+    if (!user) throw new ApiError('UNAUTHENTICATED', '当前用户不存在或未登录');
     if (user.status !== 'ACTIVE')
-      throw new ApiError('UNAUTHORIZED', '当前账号已停用');
+      throw new ApiError('UNAUTHENTICATED', '当前账号已停用');
     return user;
   }
 
@@ -65,7 +65,7 @@ export class AccountsService {
       where: { username: input.username! },
     });
     if (exists) {
-      throw new ApiError('VALIDATION_FAILED', '用户名已存在', [
+      throw new ApiError('VALIDATION_ERROR', '用户名已存在', [
         { field: 'username', reason: `"${input.username}" 已被占用` },
       ]);
     }
@@ -87,13 +87,13 @@ export class AccountsService {
     this.validateUserInput(input, false);
     await this.assertDepartment(input.departmentId ?? null);
     const existing = await this.prisma.user.findUnique({ where: { id } });
-    if (!existing) throw new ApiError('NOT_FOUND', '用户不存在');
+    if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '用户不存在');
     if (input.username && input.username !== existing.username) {
       const conflict = await this.prisma.user.findUnique({
         where: { username: input.username },
       });
       if (conflict) {
-        throw new ApiError('VALIDATION_FAILED', '用户名已存在', [
+        throw new ApiError('VALIDATION_ERROR', '用户名已存在', [
           { field: 'username', reason: '用户名必须唯一' },
         ]);
       }
@@ -118,7 +118,7 @@ export class AccountsService {
   async disableUser(actorRef: string | undefined, id: number) {
     await this.requireAdmin(actorRef);
     const user = await this.prisma.user.findUnique({ where: { id } });
-    if (!user) throw new ApiError('NOT_FOUND', '用户不存在');
+    if (!user) throw new ApiError('RESOURCE_NOT_FOUND', '用户不存在');
     const updated = await this.prisma.user.update({
       where: { id },
       data: { status: 'DISABLED' },
@@ -140,7 +140,7 @@ export class AccountsService {
   ) {
     await this.requireAdmin(actorRef);
     if (!body.name || !body.name.trim()) {
-      throw new ApiError('VALIDATION_FAILED', '部门名称不能为空', [
+      throw new ApiError('VALIDATION_ERROR', '部门名称不能为空', [
         { field: 'name', reason: '必填' },
       ]);
     }
@@ -156,7 +156,7 @@ export class AccountsService {
   ) {
     await this.requireAdmin(actorRef);
     const existing = await this.prisma.department.findUnique({ where: { id } });
-    if (!existing) throw new ApiError('NOT_FOUND', '部门不存在');
+    if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '部门不存在');
     return this.prisma.department.update({
       where: { id },
       data: {
@@ -180,17 +180,17 @@ export class AccountsService {
 
   private validateUserInput(input: UserInput, requireUsername: boolean) {
     if (requireUsername && (!input.username || !input.username.trim())) {
-      throw new ApiError('VALIDATION_FAILED', '用户名不能为空', [
+      throw new ApiError('VALIDATION_ERROR', '用户名不能为空', [
         { field: 'username', reason: '必填' },
       ]);
     }
     if (input.role && !ROLES.has(input.role)) {
-      throw new ApiError('VALIDATION_FAILED', '角色取值不合法', [
+      throw new ApiError('VALIDATION_ERROR', '角色取值不合法', [
         { field: 'role', reason: '只支持 user / approver / admin' },
       ]);
     }
     if (input.status && !STATUSES.has(input.status)) {
-      throw new ApiError('VALIDATION_FAILED', '状态取值不合法', [
+      throw new ApiError('VALIDATION_ERROR', '状态取值不合法', [
         { field: 'status', reason: '只支持 ACTIVE / DISABLED' },
       ]);
     }
@@ -202,7 +202,7 @@ export class AccountsService {
       where: { id: departmentId },
     });
     if (!dept) {
-      throw new ApiError('VALIDATION_FAILED', '部门不存在', [
+      throw new ApiError('VALIDATION_ERROR', '部门不存在', [
         { field: 'departmentId', reason: `未找到 id=${departmentId}` },
       ]);
     }

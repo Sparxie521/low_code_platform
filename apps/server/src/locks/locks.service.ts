@@ -25,7 +25,7 @@ export class LocksService {
   static normalizeType(value: string): LockObjectType {
     if (value === 'form' || value === 'forms') return 'form';
     if (value === 'flow' || value === 'flows') return 'flow';
-    throw new ApiError('VALIDATION_FAILED', '不支持的加锁对象类型', [
+    throw new ApiError('VALIDATION_ERROR', '不支持的加锁对象类型', [
       { field: 'objectType', reason: `收到 "${value}"，只支持 form/flow` },
     ]);
   }
@@ -117,20 +117,20 @@ export class LocksService {
     });
     if (!current) {
       throw new ApiError(
-        'EDIT_LOCK_CONFLICT',
+        'EDIT_LOCK_INVALID',
         '编辑锁不存在或已释放，请重新获取',
         [{ field: `${objectType}.${objectId}`, reason: '未找到有效锁' }],
       );
     }
     if (current.ownerId !== userId || current.token !== token) {
       throw new ApiError(
-        'EDIT_LOCK_CONFLICT',
+        'EDIT_LOCK_INVALID',
         '锁标识不匹配，请刷新后重新获取锁',
         [{ field: 'lockToken', reason: '当前用户或锁标识与持有者不一致' }],
       );
     }
     if (current.sessionId && sessionId && current.sessionId !== sessionId) {
-      throw new ApiError('EDIT_LOCK_CONFLICT', '登录会话已变化，编辑锁已失效', [
+      throw new ApiError('EDIT_LOCK_INVALID', '登录会话已变化，编辑锁已失效', [
         { field: 'sessionId', reason: '锁绑定的是旧会话' },
       ]);
     }
@@ -145,7 +145,7 @@ export class LocksService {
       data: { leaseExpireAt: new Date(now.getTime() + LOCK_LEASE_MS) },
     });
     if (updated.count === 0) {
-      throw new ApiError('EDIT_LOCK_CONFLICT', '编辑锁已过期，请重新获取', [
+      throw new ApiError('EDIT_LOCK_INVALID', '编辑锁已过期，请重新获取', [
         { field: `${objectType}.${objectId}`, reason: '租约已到期' },
       ]);
     }
@@ -166,19 +166,19 @@ export class LocksService {
       where: { objectType_objectId: { objectType, objectId } },
     });
     if (!current) {
-      throw new ApiError('EDIT_LOCK_CONFLICT', '未持有编辑锁，不能保存', [
+      throw new ApiError('EDIT_LOCK_INVALID', '未持有编辑锁，不能保存', [
         { field: 'lockToken', reason: '该对象当前没有有效编辑锁' },
       ]);
     }
     if (current.ownerId !== userId || current.token !== token) {
       throw new ApiError(
-        'EDIT_LOCK_CONFLICT',
+        'EDIT_LOCK_INVALID',
         '锁已失效或不属于当前用户，保存被拒绝',
         [{ field: 'lockToken', reason: '锁标识不匹配' }],
       );
     }
     if (current.leaseExpireAt <= new Date()) {
-      throw new ApiError('EDIT_LOCK_CONFLICT', '编辑锁已过期，保存被拒绝', [
+      throw new ApiError('EDIT_LOCK_INVALID', '编辑锁已过期，保存被拒绝', [
         {
           field: 'lockToken',
           reason: `租约已于 ${current.leaseExpireAt.toISOString()} 到期`,
@@ -197,7 +197,7 @@ export class LocksService {
       where: { objectType_objectId: { objectType, objectId } },
     });
     if (!current) {
-      throw new ApiError('NOT_FOUND', '编辑锁不存在或已释放', [
+      throw new ApiError('RESOURCE_NOT_FOUND', '编辑锁不存在或已释放', [
         {
           field: `${objectType}.${objectId}`,
           reason: '没有可释放的锁，可能已到期或已被解锁',
@@ -210,6 +210,19 @@ export class LocksService {
       ]);
     }
     await this.prisma.editLock.delete({ where: { id: current.id } });
+    // 普通解锁同样留痕：记录持有者与释放时间（V04 六项记录中的“释放时间”）
+    await this.prisma.auditLog.create({
+      data: {
+        actorId: userId,
+        action: 'LOCK_RELEASE',
+        objectType,
+        objectId: String(objectId),
+        detail: {
+          ownerId: current.ownerId,
+          releasedAt: new Date().toISOString(),
+        },
+      },
+    });
     return { message: '解锁成功' };
   }
 
@@ -268,13 +281,13 @@ export class LocksService {
       const form = await this.prisma.formDefinition.findUnique({
         where: { id: objectId },
       });
-      if (!form) throw new ApiError('NOT_FOUND', '表单不存在');
+      if (!form) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
       return;
     }
     const flow = await this.prisma.flowDefinition.findUnique({
       where: { id: objectId },
     });
-    if (!flow) throw new ApiError('NOT_FOUND', '流程定义不存在');
+    if (!flow) throw new ApiError('RESOURCE_NOT_FOUND', '流程定义不存在');
   }
 
   private async assertAdmin(actorId: string) {

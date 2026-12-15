@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+
 import { Injectable } from '@nestjs/common';
 import JSZip from 'jszip';
 
@@ -29,6 +31,7 @@ interface RawField {
 
 export interface CodegenResult {
   buffer: Buffer;
+  zipSha256: string;
   filename: string;
   checksum: string;
   versionId: number | null;
@@ -100,11 +103,14 @@ export class CodegenService {
     zip.file('README.md', this.renderReadme(summary));
 
     const buffer = await zip.generateAsync({ type: 'nodebuffer' });
+    // ZIP 二进制的 SHA-256，供客户端校验下载完整性（FT-04a：响应头与压缩包一致）
+    const zipSha256 = createHash('sha256').update(buffer).digest('hex');
     const slug = String(source.formName || 'lowcode-form')
       .replace(/[^\w\u4e00-\u9fa5-]+/g, '-')
       .slice(0, 40);
     return {
       buffer,
+      zipSha256,
       filename: `${slug || 'lowcode-form'}-v${source.versionId ?? source.formVersion ?? 1}.zip`,
       checksum,
       versionId: source.versionId,
@@ -123,7 +129,10 @@ export class CodegenService {
           })
         : await this.currentPublished(body.appKey!);
       if (!published)
-        throw new ApiError('NOT_FOUND', '发布版本不存在或应用尚未发布');
+        throw new ApiError(
+          'RESOURCE_NOT_FOUND',
+          '发布版本不存在或应用尚未发布',
+        );
       return {
         formDsl: published.formSnapshot as { fields?: RawField[] },
         flowDsl: published.flowSnapshot as {
@@ -143,7 +152,7 @@ export class CodegenService {
         this.prisma.formDefinition.findUnique({ where: { id: body.formId } }),
         this.prisma.flowDefinition.findUnique({ where: { id: body.flowId } }),
       ]);
-      if (!form) throw new ApiError('NOT_FOUND', '表单不存在');
+      if (!form) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
       if (!flow) throw new ApiError('FLOW_NOT_FOUND');
       return {
         formDsl: form.dslJson as { fields?: RawField[] },
@@ -170,7 +179,7 @@ export class CodegenService {
         formName: 'lowcode-form',
       };
     }
-    throw new ApiError('VALIDATION_FAILED', '缺少导出数据源', [
+    throw new ApiError('VALIDATION_ERROR', '缺少导出数据源', [
       {
         field: 'versionId',
         reason: '请传 versionId / appKey，或 formId+flowId，或 formDsl+flowDsl',

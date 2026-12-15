@@ -40,10 +40,10 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
     const task = await this.prisma.task.findUnique({ where: { id: taskId } });
     if (!task) throw new ApiError('TASK_NOT_FOUND');
     if (task.status === 'PENDING_TRANSFER') {
-      throw new ApiError('TASK_ALREADY_HANDLED', '该任务已在转交等待接受中');
+      throw new ApiError('TASK_STATE_CONFLICT', '该任务已在转交等待接受中');
     }
     if (task.status !== 'PENDING') {
-      throw new ApiError('TASK_ALREADY_HANDLED', '该任务已处理，不能转交');
+      throw new ApiError('TASK_ALREADY_COMPLETED', '该任务已处理，不能转交');
     }
     const actor = await this.accounts.requireUser(fromUser || task.assignee);
     if (actor.username !== task.assignee) {
@@ -51,7 +51,7 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
     }
     const target = await this.accounts.requireUser(targetUser);
     if (target.username === task.assignee) {
-      throw new ApiError('VALIDATION_FAILED', '不能转交给自己', [
+      throw new ApiError('VALIDATION_ERROR', '不能转交给自己', [
         { field: 'targetUser', reason: '目标不能与当前审批人相同' },
       ]);
     }
@@ -62,7 +62,7 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
     });
     if (pending)
       throw new ApiError(
-        'TASK_ALREADY_HANDLED',
+        'TASK_STATE_CONFLICT',
         '该任务已有一条待接受的转交申请',
       );
 
@@ -132,23 +132,29 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
     const request = await this.prisma.transferRequest.findUnique({
       where: { id: transferId },
     });
-    if (!request) throw new ApiError('NOT_FOUND', '转交记录不存在');
+    if (!request) throw new ApiError('RESOURCE_NOT_FOUND', '转交记录不存在');
     if (request.toUser !== actor.username) {
       throw new ApiError('FORBIDDEN', '只有被转交人可以接受该任务');
     }
     if (request.status !== 'PENDING') {
-      throw new ApiError('TASK_ALREADY_HANDLED', '该转交已处理，不能重复接受');
+      throw new ApiError(
+        'TRANSFER_STATE_CONFLICT',
+        '该转交已处理，不能重复接受',
+      );
     }
     if (request.expiresAt <= new Date()) {
       await this.expireOne(request.id, request.taskId, request.fromUser);
-      throw new ApiError('VERSION_CONFLICT', '转交已超时，任务已退回原审批人');
+      throw new ApiError('TRANSFER_EXPIRED', '转交已超时，任务已退回原审批人');
     }
 
     const task = await this.prisma.task.findUnique({
       where: { id: request.taskId },
     });
     if (!task || task.status !== 'PENDING_TRANSFER') {
-      throw new ApiError('TASK_ALREADY_HANDLED', '原任务状态已变化，无法接受');
+      throw new ApiError(
+        'TRANSFER_STATE_CONFLICT',
+        '原任务状态已变化，无法接受',
+      );
     }
 
     const result = await this.prisma.$transaction(async (tx) => {
@@ -182,12 +188,15 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
     const request = await this.prisma.transferRequest.findUnique({
       where: { id: transferId },
     });
-    if (!request) throw new ApiError('NOT_FOUND', '转交记录不存在');
+    if (!request) throw new ApiError('RESOURCE_NOT_FOUND', '转交记录不存在');
     if (request.toUser !== actor.username) {
       throw new ApiError('FORBIDDEN', '只有被转交人可以拒绝该任务');
     }
     if (request.status !== 'PENDING') {
-      throw new ApiError('TASK_ALREADY_HANDLED', '该转交已处理，不能重复拒绝');
+      throw new ApiError(
+        'TRANSFER_STATE_CONFLICT',
+        '该转交已处理，不能重复拒绝',
+      );
     }
     const result = await this.prisma.$transaction(async (tx) => {
       await tx.transferRequest.update({

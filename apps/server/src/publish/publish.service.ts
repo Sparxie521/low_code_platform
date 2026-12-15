@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 
 import { ApiError } from '../common/api-error';
 import {
+  assertFlowFieldReferences,
   assertPublishableFlowDsl,
   assertValidFormDsl,
   checksumOf,
@@ -29,7 +30,7 @@ export class PublishService {
   async publish(actorRef: string | undefined, input: PublishInput) {
     if (!input.formId || !input.flowId) {
       throw new ApiError(
-        'VALIDATION_FAILED',
+        'VALIDATION_ERROR',
         '发布必须同时指定 formId 和 flowId',
         [{ field: 'formId', reason: 'formId 与 flowId 均为必填' }],
       );
@@ -39,12 +40,14 @@ export class PublishService {
       this.prisma.formDefinition.findUnique({ where: { id: input.formId } }),
       this.prisma.flowDefinition.findUnique({ where: { id: input.flowId } }),
     ]);
-    if (!form) throw new ApiError('NOT_FOUND', '表单不存在');
+    if (!form) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
     if (!flow) throw new ApiError('FLOW_NOT_FOUND');
     this.assertCanPublish(actor, form.createdBy);
 
     assertValidFormDsl(form.dslJson);
     assertPublishableFlowDsl(flow.dslJson);
+    // 跨 DSL 校验：流程引用的表单字段必须存在（H01）
+    assertFlowFieldReferences(form.dslJson, flow.dslJson);
 
     const appKey = input.appKey?.trim() || `flow:${flow.id}`;
     const formChecksum = checksumOf(form.dslJson);
@@ -167,14 +170,15 @@ export class PublishService {
 
   async current(appKey: string) {
     if (!appKey) {
-      throw new ApiError('VALIDATION_FAILED', '缺少 appKey', [
+      throw new ApiError('VALIDATION_ERROR', '缺少 appKey', [
         { field: 'appKey', reason: '必填' },
       ]);
     }
     const pointer = await this.prisma.appPointer.findUnique({
       where: { appKey },
     });
-    if (!pointer) throw new ApiError('NOT_FOUND', '该应用尚未发布任何版本');
+    if (!pointer)
+      throw new ApiError('RESOURCE_NOT_FOUND', '该应用尚未发布任何版本');
     return this.prisma.publishedVersion.findUnique({
       where: { id: pointer.publishedVersionId },
     });
@@ -182,7 +186,7 @@ export class PublishService {
 
   async versions(appKey: string) {
     if (!appKey) {
-      throw new ApiError('VALIDATION_FAILED', '缺少 appKey', [
+      throw new ApiError('VALIDATION_ERROR', '缺少 appKey', [
         { field: 'appKey', reason: '必填' },
       ]);
     }
@@ -196,7 +200,7 @@ export class PublishService {
     const found = await this.prisma.publishedVersion.findUnique({
       where: { id },
     });
-    if (!found) throw new ApiError('NOT_FOUND', '发布版本不存在');
+    if (!found) throw new ApiError('RESOURCE_NOT_FOUND', '发布版本不存在');
     return found;
   }
 

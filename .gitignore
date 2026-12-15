@@ -32,6 +32,9 @@ desktop.ini
 playwright-report/
 test-results/
 blob-report/
+.test-tmp/
+a02-results/
+a02-isolated-evidence.json
 
 # 本地数据库 / 上传文件 / 备份
 *.sqlite

@@ -20,7 +20,7 @@ export interface IdempotentOptions<T> {
  * 持久化幂等（V11 / V12 / E2E-01b）。
  *
  * 同一 clientMutationId 只产生一次有效写入；重复请求返回首次结果。
- * 同键不同体会被拒绝（VERSION_CONFLICT），避免前端重试时误改数据。
+ * 同键不同体会被拒绝（IDEMPOTENCY_CONFLICT），避免前端重试时误改数据。
  * 并发同键依赖 IdempotencyRecord.key 的唯一索引串行化。
  */
 @Injectable()
@@ -43,7 +43,7 @@ export class IdempotencyService {
           if (existing) {
             if (existing.requestHash !== requestHash) {
               throw new ApiError(
-                'VERSION_CONFLICT',
+                'IDEMPOTENCY_CONFLICT',
                 '幂等键重复但请求体不同，请使用新的 clientMutationId',
                 [
                   {
@@ -80,7 +80,7 @@ export class IdempotencyService {
         if (winner) {
           if (winner.requestHash !== requestHash) {
             throw new ApiError(
-              'VERSION_CONFLICT',
+              'IDEMPOTENCY_CONFLICT',
               '幂等键重复但请求体不同，请使用新的 clientMutationId',
             );
           }

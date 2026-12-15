@@ -18,14 +18,34 @@ import {
 
 /** HTTP 状态 → 业务错误码（未显式抛 ApiError 的兜底映射） */
 const STATUS_TO_CODE: Record<number, ErrorCode> = {
-  400: 'VALIDATION_FAILED',
-  401: 'UNAUTHORIZED',
+  400: 'VALIDATION_ERROR',
+  401: 'UNAUTHENTICATED',
   403: 'FORBIDDEN',
-  404: 'NOT_FOUND',
+  404: 'RESOURCE_NOT_FOUND',
   409: 'VERSION_CONFLICT',
   422: 'INVALID_DSL',
+  423: 'EDIT_LOCK_INVALID',
   429: 'RATE_LIMITED',
+  503: 'SERVICE_UNAVAILABLE',
 };
+
+/** 视为“依赖暂不可用”的 Prisma 错误码（连接不可达 / 超时 / 连接池耗尽 / 连接断开）→ 503（H15）。 */
+const PRISMA_UNAVAILABLE_CODES = new Set(['P1001', 'P1008', 'P1017', 'P2024']);
+
+function isDependencyUnavailable(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) return false;
+  const name = (err as { name?: string }).name;
+  if (
+    name === 'PrismaClientInitializationError' ||
+    name === 'PrismaClientRustPanicError'
+  )
+    return true;
+  if (name === 'PrismaClientKnownRequestError') {
+    const code = (err as { code?: string }).code;
+    return typeof code === 'string' && PRISMA_UNAVAILABLE_CODES.has(code);
+  }
+  return false;
+}
 
 /**
  * 全局异常过滤器：把任何异常收敛成 A02 契约格式。
@@ -58,7 +78,7 @@ export class ApiExceptionFilter implements ExceptionFilter {
       status = exception.getStatus();
       code =
         STATUS_TO_CODE[status] ??
-        (status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION_FAILED');
+        (status >= 500 ? 'INTERNAL_ERROR' : 'VALIDATION_ERROR');
       const payload = exception.getResponse();
       if (typeof payload === 'string') {
         message = payload;
@@ -73,6 +93,11 @@ export class ApiExceptionFilter implements ExceptionFilter {
           message = ERROR_DEFS[code].message;
         }
       }
+    } else if (isDependencyUnavailable(exception)) {
+      // 保存依赖（数据库）暂不可用 → 503 SERVICE_UNAVAILABLE（H15）
+      status = 503;
+      code = 'SERVICE_UNAVAILABLE';
+      message = ERROR_DEFS.SERVICE_UNAVAILABLE.message;
     } else if (exception instanceof Error) {
       message = exception.message || ERROR_DEFS.INTERNAL_ERROR.message;
     }
