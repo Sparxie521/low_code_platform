@@ -1,74 +1,25 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Button,
   Card,
   Col,
   ConfigProvider,
   Empty,
-  Form,
-  Input,
-  Modal,
   Row,
-  Space,
   Tabs,
   Tag,
   Typography,
   App as AntApp,
 } from 'antd';
-import {
-  DndContext,
-  PointerSensor,
-  pointerWithin,
-  useSensor,
-  useSensors,
-  type CollisionDetection,
-  type DragEndEvent,
-} from '@dnd-kit/core';
 
-import { Canvas } from './designer/Canvas';
-import { Palette } from './designer/Palette';
-import { PropertyPanel } from './designer/PropertyPanel';
-import { FIELD_MATERIAL_MAP } from './materials';
-import type { FieldMaterial } from './materials/types';
-import {
-  createField,
-  DEFAULT_FORM_DETAILS,
-  duplicateField,
-  formDetails,
-  fromFormSchema,
-  isFieldName,
-  parseFormFile,
-  toFormSchema,
-  type FormDetails,
-} from './model/dsl';
-import { DEVICE_BORROW_SCHEMA } from './model/examples';
-import { saveDraft } from './model/storage';
+import { useAppSelector } from './store/hooks';
+import { toFormSchema } from './model/dsl';
 import { FormRenderer } from './renderer/FormRenderer';
 import type { ValidationResult } from './renderer/validate';
 import { TodoPage } from './runtime/TodoPage';
 import { ApprovalDemo } from './runtime/ApprovalDemo';
-import {
-  addField,
-  clearFields,
-  insertField,
-  moveField,
-  redo,
-  removeField,
-  replaceFields,
-  select,
-  undo,
-  updateDetails,
-  updateField,
-} from './store/designerSlice';
-import { useAppDispatch, useAppSelector } from './store/hooks';
 
 const { Text } = Typography;
-
-const canvasCollision: CollisionDetection = (args) => {
-  const collisions = pointerWithin(args);
-  const field = collisions.find(({ id }) => id !== 'canvas');
-  return field ? [field] : collisions;
-};
 
 const theme = {
   token: {
@@ -81,6 +32,12 @@ const theme = {
   },
 };
 
+/** 子应用地址 —— 与各自 vite.config.ts 端口对齐 */
+const FORM_DESIGNER_URL =
+  import.meta.env.VITE_FORM_DESIGNER_URL ?? 'http://localhost:5175';
+const FLOW_DESIGNER_URL =
+  import.meta.env.VITE_FLOW_DESIGNER_URL ?? 'http://localhost:5174';
+
 export function App() {
   return (
     <ConfigProvider theme={theme}>
@@ -92,228 +49,47 @@ export function App() {
 }
 
 function Workspace() {
-  const { message } = AntApp.useApp();
-  const dispatch = useAppDispatch();
   const fields = useAppSelector((state) => state.designer.fields);
   const rules = useAppSelector((state) => state.designer.rules);
   const details = useAppSelector((state) => state.designer.details);
-  const selectedId = useAppSelector((state) => state.designer.selectedId);
   const schema = useMemo(() => toFormSchema(fields, rules, details), [fields, rules, details]);
+  const [activeTab, setActiveTab] = useState('designer');
   const [submission, setSubmission] = useState<{
     schema: typeof schema;
     result: ValidationResult;
   } | null>(null);
   const result = submission?.schema === schema ? submission.result : null;
-  const [draftSaved, setDraftSaved] = useState(false);
-  const [activeTab, setActiveTab] = useState('designer');
-  const [editingDetails, setEditingDetails] = useState(false);
-  const importInput = useRef<HTMLInputElement>(null);
-  const [detailsForm] = Form.useForm<Pick<FormDetails, 'name' | 'description'>>();
 
-  useEffect(() => {
-    setDraftSaved(saveDraft(schema));
-  }, [schema]);
-
-  const selectedField = fields.find((field) => field.id === selectedId);
-  const pastCount = useAppSelector((state) => state.designer.past.length);
-  const futureCount = useAppSelector((state) => state.designer.future.length);
-
-  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 5 } }));
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
-    if (!over) return;
-
-    const activeId = String(active.id);
-    if (activeId.startsWith('palette:')) {
-      const type = activeId.slice('palette:'.length);
-      if (!Object.hasOwn(FIELD_MATERIAL_MAP, type)) return;
-      const material = FIELD_MATERIAL_MAP[type];
-      if (!material) return;
-      const overIndex = fields.findIndex((field) => field.id === over.id);
-      dispatch(
-        insertField({
-          field: createField(material, fields),
-          index: overIndex >= 0 ? overIndex : fields.length,
-        }),
-      );
-      return;
-    }
-
-    if (active.id !== over.id) {
-      const from = fields.findIndex((field) => field.id === active.id);
-      const to = fields.findIndex((field) => field.id === over.id);
-      if (from >= 0 && to >= 0) dispatch(moveField({ from, to }));
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab !== 'designer' || editingDetails) return;
-    const handler = (event: KeyboardEvent) => {
-      if (!(event.ctrlKey || event.metaKey)) return;
-      const target = event.target as HTMLElement | null;
-      const tag = target?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA' || target?.isContentEditable) return;
-
-      const key = event.key.toLowerCase();
-      if (key === 'z' && !event.shiftKey) {
-        event.preventDefault();
-        dispatch(undo());
-      } else if ((key === 'z' && event.shiftKey) || key === 'y') {
-        event.preventDefault();
-        dispatch(redo());
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => {
-      window.removeEventListener('keydown', handler);
-    };
-  }, [activeTab, dispatch, editingDetails]);
-
-  const handleAdd = (material: FieldMaterial) => {
-    dispatch(addField(createField(material, fields)));
-  };
-
-  const handleClear = () => {
-    dispatch(clearFields());
-    message.success('画布已清空');
-  };
-
-  const replaceSchema = (next: typeof schema) => {
-    dispatch(
-      replaceFields({
-        fields: fromFormSchema(next),
-        rules: next.rules ?? [],
-        details: formDetails(next),
-      }),
-    );
-    setActiveTab('designer');
-  };
-
-  const handleLoadExample = () => {
-    replaceSchema(DEVICE_BORROW_SCHEMA);
-    message.success('已加载示例：设备借用申请');
-  };
-
-  const handleImport = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = '';
-    if (!file) return;
-    try {
-      replaceSchema(parseFormFile(await file.text()));
-      message.success('表单已导入，可撤销此次替换');
-    } catch (error) {
-      message.error(error instanceof Error ? error.message : '无法读取表单文件。');
-    }
-  };
-
-  const handleDownload = () => {
-    const file = new Blob([JSON.stringify(schema, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(file);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `${schema.name.replace(/[<>:"/\\|?*]/g, '-').trim() || 'form'}.json`;
-    link.click();
-    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-  };
-
-  const handleCopy = () => {
-    if (!navigator.clipboard) {
-      message.warning('当前浏览器不支持剪贴板');
-      return;
-    }
-    navigator.clipboard
-      .writeText(JSON.stringify(schema, null, 2))
-      .then(() => {
-        message.success('DSL 已复制');
-      })
-      .catch(() => {
-        message.error('复制失败，请选中 JSON 复制');
-      });
-  };
-
+  /** 表单设计器 Tab —— iframe 嵌入独立的 apps/form-designer (port 5175) */
   const designerTab = (
-    <DndContext sensors={sensors} collisionDetection={canvasCollision} onDragEnd={handleDragEnd}>
-      <Space wrap className="history-actions">
-        <Button
-          size="small"
-          title="Ctrl / ⌘ + Z"
-          disabled={pastCount === 0}
-          onClick={() => dispatch(undo())}
+    <div className="iframe-wrap">
+      <div className="iframe-header">
+        <span className="iframe-title">表单设计器（独立应用）</span>
+        <a
+          href={FORM_DESIGNER_URL}
+          target="_blank"
+          rel="noreferrer"
+          className="iframe-link"
         >
-          撤销
-        </Button>
-        <Button
-          size="small"
-          title="Ctrl + Y 或 ⌘ + Shift + Z"
-          disabled={futureCount === 0}
-          onClick={() => dispatch(redo())}
-        >
-          重做
-        </Button>
-        <Button
-          type="text"
-          danger
-          size="small"
-          disabled={
-            fields.length === 0 &&
-            rules.length === 0 &&
-            details.id === DEFAULT_FORM_DETAILS.id &&
-            details.name === DEFAULT_FORM_DETAILS.name &&
-            !details.description
-          }
-          onClick={handleClear}
-        >
-          清空画布
-        </Button>
-      </Space>
-      <div className="designer-grid">
-        <aside className="designer-palette" aria-label="组件库">
-          <Palette onAdd={handleAdd} />
-        </aside>
-        <section className="designer-canvas" aria-label="表单画布">
-          <Canvas
-            fields={fields}
-            selectedId={selectedId}
-            onSelect={(id) => {
-              dispatch(select(id));
-            }}
-            onRemove={(id) => {
-              dispatch(removeField(id));
-            }}
-            onDuplicate={(field, index) => {
-              dispatch(insertField({ field: duplicateField(field, fields), index: index + 1 }));
-            }}
-            onMove={(from, to) => {
-              dispatch(moveField({ from, to }));
-            }}
-          />
-        </section>
-        <aside className="designer-properties" aria-label="字段属性">
-          <PropertyPanel
-            field={selectedField}
-            onChange={(patch) => {
-              if (!selectedField) return;
-              dispatch(updateField({ id: selectedField.id, patch }));
-            }}
-            validateName={(name) => {
-              if (!isFieldName(name)) return '请输入有效的字段名';
-              if (fields.some((field) => field.id !== selectedId && field.name === name)) {
-                return '字段名已存在';
-              }
-              return undefined;
-            }}
-          />
-        </aside>
+          在新标签页打开 ↗
+        </a>
       </div>
-    </DndContext>
+      <iframe
+        src={FORM_DESIGNER_URL}
+        title="表单设计器"
+        className="form-designer-iframe"
+        allow="clipboard-read; clipboard-write"
+      />
+    </div>
   );
 
   const previewTab =
     fields.length === 0 ? (
       <Card className="panel">
-        <Empty description="添加字段后即可预览">
-          <Button onClick={() => setActiveTab('designer')}>返回设计器</Button>
+        <Empty description="当前表单暂无字段。设计器已切换为独立的表单设计器应用">
+          <a href={FORM_DESIGNER_URL} target="_blank" rel="noreferrer">
+            前往表单设计器
+          </a>
         </Empty>
       </Card>
     ) : (
@@ -352,8 +128,12 @@ function Workspace() {
     );
 
   const dslTab = (
-    <Card size="small" title="表单 DSL" extra={<Button onClick={handleCopy}>复制 JSON</Button>}>
-      <pre className="json-block">{JSON.stringify(schema, null, 2)}</pre>
+    <Card size="small" title="表单 DSL">
+      {fields.length === 0 ? (
+        <Text type="secondary">当前表单暂无字段。请到表单设计器应用设计后再返回此页查看 DSL。</Text>
+      ) : (
+        <pre className="json-block">{JSON.stringify(schema, null, 2)}</pre>
+      )}
     </Card>
   );
 
@@ -368,6 +148,14 @@ function Workspace() {
             <i />
           </span>
           <span className="brand-name">低代码工作台</span>
+          <div className="quick-links">
+            <Button size="small" href={FORM_DESIGNER_URL} target="_blank" rel="noreferrer">
+              🎨 表单设计器
+            </Button>
+            <Button size="small" href={FLOW_DESIGNER_URL} target="_blank" rel="noreferrer">
+              🔀 流程设计器
+            </Button>
+          </div>
         </div>
       </header>
 
@@ -377,88 +165,21 @@ function Workspace() {
             <h1>{schema.name}</h1>
             <div className="workspace-meta">
               <span>{fields.length} 个字段</span>
-              <span className="status-divider" aria-hidden="true" />
-              <span
-                className={draftSaved ? 'draft-status' : 'draft-status is-unsaved'}
-                role="status"
-              >
-                {draftSaved ? '已保存到本机' : '草稿未保存'}
-              </span>
             </div>
           </div>
-          <Space wrap className="workspace-actions">
-            <Button
-              onClick={() => {
-                detailsForm.setFieldsValue({
-                  name: details.name,
-                  description: details.description,
-                });
-                setEditingDetails(true);
-              }}
-            >
-              表单设置
-            </Button>
-            <Button onClick={handleLoadExample}>加载示例</Button>
-            <Button onClick={() => importInput.current?.click()}>导入 DSL</Button>
-            <Button type="primary" onClick={handleDownload}>
-              下载 DSL
-            </Button>
-          </Space>
-          <input
-            ref={importInput}
-            type="file"
-            accept=".json,application/json"
-            hidden
-            onChange={handleImport}
-          />
         </div>
         <Tabs
           className="workspace-tabs"
           activeKey={activeTab}
           onChange={setActiveTab}
           items={[
-            { key: 'designer', label: '设计器', children: designerTab },
+            { key: 'designer', label: '表单设计器', children: designerTab },
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },
             { key: 'todo', label: '待办', children: <TodoPage /> },
             { key: 'approval', label: '申请与审批', children: <ApprovalDemo /> },
           ]}
         />
-        <Modal
-          title="表单设置"
-          open={editingDetails}
-          forceRender
-          okText="保存"
-          cancelText="取消"
-          onCancel={() => setEditingDetails(false)}
-          onOk={() => detailsForm.submit()}
-        >
-          <Form
-            form={detailsForm}
-            layout="vertical"
-            onFinish={({ name, description }) => {
-              dispatch(
-                updateDetails({
-                  ...details,
-                  name: name.trim(),
-                  description: description?.trim() || undefined,
-                }),
-              );
-              setEditingDetails(false);
-            }}
-          >
-            <Form.Item
-              name="name"
-              label="表单名称"
-              rules={[{ required: true, whitespace: true, message: '请输入表单名称' }]}
-            >
-              <Input />
-            </Form.Item>
-            <Form.Item name="description" label="表单说明">
-              <Input.TextArea rows={4} />
-            </Form.Item>
-          </Form>
-        </Modal>
       </main>
     </>
   );

@@ -49,7 +49,6 @@ export default function NodeConfigPanel({
   node,
   nodes,
   edges,
-  formFields,
   onChange,
   onClose,
 }: Props) {

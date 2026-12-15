@@ -378,3 +378,68 @@ body {
     grid-column: 2;
   }
 }
+
+/* iframe 嵌入子应用 */
+.iframe-wrap {
+  display: flex;
+  flex-direction: column;
+  height: 70vh;
+  min-height: 560px;
+  border: 1px solid #d6e0df;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #fff;
+}
+
+.iframe-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  background: #f4f8f6;
+  border-bottom: 1px solid #d6e0df;
+  font-size: 13px;
+}
+
+.iframe-title {
+  color: #52636d;
+  font-weight: 500;
+}
+
+.iframe-link {
+  color: #176b5d;
+  text-decoration: none;
+  font-size: 12px;
+}
+
+.iframe-link:hover {
+  text-decoration: underline;
+}
+
+.form-designer-iframe {
+  flex: 1;
+  width: 100%;
+  border: none;
+}
+
+/* 顶栏快速链接 */
+.quick-links {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.quick-links .ant-btn {
+  color: rgba(255, 255, 255, 0.9) !important;
+  border-color: rgba(255, 255, 255, 0.4) !important;
+}
+
+.quick-links .ant-btn:hover {
+  color: #fff !important;
+  border-color: #fff !important;
+}
+
+.header-inner {
+  display: flex;
+  align-items: center;
+}
