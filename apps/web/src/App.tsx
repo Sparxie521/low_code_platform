@@ -278,7 +278,7 @@ export function App() {
           defaultActiveKey="designer"
           items={[
             { key: 'designer', label: '设计器', children: designerTab },
-            { key: 'flow', label: '流程设计器', children: flowDesignerTab },
+            { key: 'flow', label: '流程', children: flowDesignerTab },
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },
             { key: 'runtime', label: '运行页', children: <RuntimePage /> },
