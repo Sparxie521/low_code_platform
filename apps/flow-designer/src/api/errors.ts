@@ -57,6 +57,7 @@ export interface ApiErrorDetail {
   line?: number;
   /** 可选：DSL 源码列号（1-based） */
   column?: number;
+  suggestion?: string;
 }
 
 export interface ApiErrorBody {
@@ -108,7 +109,8 @@ export class ApiClientError extends Error {
               : `@L${d.line}`
             : '';
         const where = d.field ? `${d.field}${loc}` : loc;
-        parts.push(`- ${where ? `${where}: ` : ''}${d.reason}`);
+        const suggestion = d.suggestion ? `（建议：${d.suggestion}）` : '';
+        parts.push(`- ${where ? `${where}: ` : ''}${d.reason}${suggestion}`);
       }
     }
     if (this.retryAfter !== undefined) parts.push(`请 ${this.retryAfter} 秒后重试`);
@@ -126,6 +128,8 @@ const STATUS_TO_CODE: Record<number, ApiErrorCode> = {
   409: 'VERSION_CONFLICT',
   422: 'INVALID_DSL',
   429: 'RATE_LIMITED',
+  423: 'EDIT_LOCK_INVALID',
+  503: 'SERVICE_UNAVAILABLE',
 };
 
 const KNOWN_CODES = new Set<string>([
