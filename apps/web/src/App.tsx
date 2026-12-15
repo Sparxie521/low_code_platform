@@ -33,6 +33,8 @@ import { clearDraft, saveDraft } from './model/storage';
 import { FormRenderer } from './renderer/FormRenderer';
 import type { ValidationResult } from './renderer/validate';
 import { RuntimePage } from './runtime/RuntimePage';
+import EmbeddedFlowDesigner from './flow-designer/App';
+import './flow-designer/styles.css';
 import {
   addField,
   clearFields,
@@ -238,14 +240,7 @@ export function App() {
     </Card>
   );
 
-  const flowDesignerTab = (
-    <div className="embedded-flow-designer">
-      <iframe
-        title="流程设计器"
-        src="http://127.0.0.1:5174/?api=http%3A%2F%2F127.0.0.1%3A3000"
-      />
-    </div>
-  );
+  const flowDesignerTab = <EmbeddedFlowDesigner />;
 
   return (
     <Layout className="app-shell">
