@@ -16,13 +16,13 @@ import {
   type RejectConfig,
   type RejectTargetType,
 } from '../dsl';
-import { DEPARTMENTS, type FormField, ROLES, USERS, describeAssignee } from '../data/orgMock';
+import { DEPARTMENTS, ROLES, USERS, describeAssignee } from '../data/orgMock';
+import { getFormFields } from '../config';
 
 interface Props {
   node: FlowCanvasNode;
   nodes: FlowCanvasNode[];
   edges: FlowCanvasEdge[];
-  formFields: FormField[];
   onChange: (id: string, patch: Partial<FlowCanvasNodeData>) => void;
   onClose: () => void;
 }
@@ -53,6 +53,7 @@ export default function NodeConfigPanel({
   onChange,
   onClose,
 }: Props) {
+  const formFields = getFormFields();
   const { nodeType, label, assignee, fieldPermissions = [] } = node.data;
   const meta = NODE_TYPE_META[nodeType];
   const isUserTask = nodeType === 'userTask';

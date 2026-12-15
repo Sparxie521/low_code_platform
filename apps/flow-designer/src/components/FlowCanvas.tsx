@@ -36,122 +36,23 @@ const nodeTypes = { designer: DesignerNode };
  *   └─ 默认分支 → 管理员与设备负责人会签
  * 会签（两人全票通过）→ 结束
  */
+/** 空白画布默认：只有开始和结束节点，用户自己拖中间节点、自己连线 */
 const defaultNodes: FlowCanvasNode[] = [
   {
     id: 'start',
     type: 'designer',
-    position: { x: 40, y: 220 },
+    position: { x: 80, y: 220 },
     data: { nodeType: 'start', label: '开始' },
-  },
-  {
-    id: 't1',
-    type: 'designer',
-    position: { x: 250, y: 220 },
-    data: {
-      nodeType: 'userTask',
-      label: '导师审批',
-      assignee: { source: 'user', value: 'u-3002' },
-      fieldPermissions: [{ field: 'deviceName', readonly: true }],
-      reject: { enabled: true, target: 'initiator' },
-    },
-  },
-  {
-    id: 'gwValue',
-    type: 'designer',
-    position: { x: 470, y: 220 },
-    data: { nodeType: 'exclusiveGateway', label: '价值分支' },
-  },
-  {
-    id: 't2',
-    type: 'designer',
-    position: { x: 690, y: 100 },
-    data: {
-      nodeType: 'userTask',
-      label: '院系领导审批',
-      assignee: { source: 'user', value: 'u-3001' },
-      fieldPermissions: [{ field: 'value', readonly: true }],
-      reject: { enabled: true, target: 'previous' },
-    },
-  },
-  {
-    id: 'gwDays',
-    type: 'designer',
-    position: { x: 920, y: 220 },
-    data: { nodeType: 'exclusiveGateway', label: '天数分支' },
-  },
-  {
-    id: 'cc',
-    type: 'designer',
-    position: { x: 1140, y: 60 },
-    data: {
-      nodeType: 'cc',
-      label: '抄送实验中心主任',
-      ccTo: [{ source: 'user', value: 'u-1002' }],
-    },
-  },
-  {
-    id: 'cs',
-    type: 'designer',
-    position: { x: 1370, y: 220 },
-    data: {
-      nodeType: 'countersign',
-      label: '管理员与设备负责人会签',
-      countersign: {
-        assignees: [
-          { source: 'user', value: 'u-2001' },
-          { source: 'user', value: 'u-2002' },
-        ],
-        policy: { mode: 'all', rejectPolicy: 'oneVoteVeto' },
-      },
-    },
   },
   {
     id: 'end',
     type: 'designer',
-    position: { x: 1610, y: 220 },
+    position: { x: 680, y: 220 },
     data: { nodeType: 'end', label: '结束' },
   },
 ];
 
-const defaultEdges: FlowCanvasEdge[] = [
-  { id: 'e-start-t1', source: 'start', target: 't1' },
-  { id: 'e-t1-gwValue', source: 't1', target: 'gwValue' },
-  {
-    id: 'e-gwValue-t2',
-    source: 'gwValue',
-    target: 't2',
-    data: {
-      mode: 'rule',
-      condition: 'value > 50000',
-      rule: { field: 'value', operator: '>', value: '50000' },
-    },
-  },
-  {
-    id: 'e-gwValue-gwDays',
-    source: 'gwValue',
-    target: 'gwDays',
-    data: { mode: 'expression', isDefault: true },
-  },
-  { id: 'e-t2-gwDays', source: 't2', target: 'gwDays' },
-  {
-    id: 'e-gwDays-cc',
-    source: 'gwDays',
-    target: 'cc',
-    data: {
-      mode: 'rule',
-      condition: 'days > 7',
-      rule: { field: 'days', operator: '>', value: '7' },
-    },
-  },
-  {
-    id: 'e-gwDays-cs',
-    source: 'gwDays',
-    target: 'cs',
-    data: { mode: 'expression', isDefault: true },
-  },
-  { id: 'e-cc-cs', source: 'cc', target: 'cs' },
-  { id: 'e-cs-end', source: 'cs', target: 'end' },
-];
+const defaultEdges: FlowCanvasEdge[] = [];
 
 interface Props {
   nodes: FlowCanvasNode[];

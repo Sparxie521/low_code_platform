@@ -62,10 +62,7 @@ export type GatewayType = 'exclusive' | 'parallel';
 /** 需要配置审批人的节点类型 */
 export const APPROVAL_NODE_TYPES: FlowNodeType[] = ['userTask', 'countersign'];
 
-export const ASSIGNEE_SOURCE_META: Record<
-  AssigneeSource,
-  { label: string; hint: string }
-> = {
+export const ASSIGNEE_SOURCE_META: Record<AssigneeSource, { label: string; hint: string }> = {
   user: { label: '指定某个人', hint: '从用户列表里选一个固定审批人' },
   role: { label: '指定某个角色', hint: '如 dept_leader，运行时按角色找人' },
   deptLeader: { label: '发起人部门负责人', hint: '按申请人所在部门自动解析' },
@@ -87,10 +84,7 @@ export const COUNTERSIGN_MODE_META: Record<
   },
 };
 
-export const REJECT_TARGET_META: Record<
-  RejectTargetType,
-  { label: string; hint: string }
-> = {
+export const REJECT_TARGET_META: Record<RejectTargetType, { label: string; hint: string }> = {
   initiator: { label: '发起人', hint: '退回发起人修改后重新提交' },
   previous: { label: '上一节点', hint: '回到当前节点的直接上游节点' },
   node: { label: '指定历史节点', hint: '在流程的上游路径中任选一个节点' },
@@ -213,10 +207,7 @@ export function resolveAssigneeListUserIds(list: AssigneeConfig[] | undefined): 
   return [...new Set(ids)];
 }
 
-export const NODE_TYPE_META: Record<
-  FlowNodeType,
-  { label: string; color: string; bg: string }
-> = {
+export const NODE_TYPE_META: Record<FlowNodeType, { label: string; color: string; bg: string }> = {
   start: { label: '开始', color: '#389e0d', bg: '#f6ffed' },
   end: { label: '结束', color: '#cf1322', bg: '#fff1f0' },
   userTask: { label: '审批', color: '#0958d9', bg: '#e6f4ff' },
@@ -227,12 +218,23 @@ export const NODE_TYPE_META: Record<
   autoTask: { label: '自动任务', color: '#1d39c4', bg: '#f0f5ff' },
 };
 
+/** 流程元信息：设计器可编辑的 id / 名称 / 版本 */
+export interface FlowMeta {
+  id: string;
+  name: string;
+  version: number;
+}
+
 /** 把画布内容转成流程 DSL（节点配置、会签参数、驳回目标、分支条件一并写入） */
-export function toFlowDSL(nodes: FlowCanvasNode[], edges: FlowCanvasEdge[]): FlowDSL {
+export function toFlowDSL(
+  nodes: FlowCanvasNode[],
+  edges: FlowCanvasEdge[],
+  meta?: Partial<FlowMeta>,
+): FlowDSL {
   return {
-    id: 'flow_demo',
-    version: 1,
-    name: '设备借用审批流程',
+    id: meta?.id ?? 'flow_demo',
+    version: meta?.version ?? 1,
+    name: meta?.name ?? '设备借用审批流程',
     nodes: nodes.map((n) => {
       const node: FlowDSLNode = {
         id: n.id,
@@ -303,7 +305,11 @@ export function validateConditionExpression(
     problems.push('包含无法识别的字符');
     return problems;
   }
-  if (/\b(function|return|new|eval|typeof|instanceof|constructor|prototype|this)\b/.test(withoutStrings)) {
+  if (
+    /\b(function|return|new|eval|typeof|instanceof|constructor|prototype|this)\b/.test(
+      withoutStrings,
+    )
+  ) {
     problems.push('包含不允许的关键字');
     return problems;
   }
@@ -316,7 +322,15 @@ export function validateConditionExpression(
   }
   if (depth !== 0) problems.push('括号不匹配');
 
-  const reserved = new Set(['true', 'false', 'null', 'undefined', 'includes', 'startsWith', 'endsWith']);
+  const reserved = new Set([
+    'true',
+    'false',
+    'null',
+    'undefined',
+    'includes',
+    'startsWith',
+    'endsWith',
+  ]);
   const identifiers = withoutStrings.match(/[A-Za-z_][A-Za-z0-9_.]*/g) ?? [];
   const fieldSet = new Set(formFieldNames);
   for (const id of identifiers) {
@@ -398,10 +412,7 @@ function findCycle(nodeIds: string[], adjacency: Map<string, string[]>): string[
 }
 
 /** 校验 DSL 是否合法，返回问题列表（空数组 = 合法） */
-export function validateFlowDSL(
-  dsl: FlowDSL,
-  formFieldNames: string[] = [],
-): string[] {
+export function validateFlowDSL(dsl: FlowDSL, formFieldNames: string[] = []): string[] {
   const problems: string[] = [];
   const nodeIds = new Set(dsl.nodes.map((n) => n.id));
   const nodeById = new Map(dsl.nodes.map((n) => [n.id, n]));
@@ -470,21 +481,14 @@ export function validateFlowDSL(
     }
 
     // 分支必须落在显式网关上，避免普通节点多出线语义含糊
-    if (
-      outCount > 1 &&
-      n.type !== 'exclusiveGateway' &&
-      n.type !== 'parallelGateway'
-    ) {
+    if (outCount > 1 && n.type !== 'exclusiveGateway' && n.type !== 'parallelGateway') {
       problems.push(`节点 ${label} 有多条出线，条件分支请改用排他网关`);
     }
 
     if (n.type === 'userTask') {
       if (!n.assignee) {
         problems.push(`审批节点 ${label} 未配置审批人`);
-      } else if (
-        n.assignee.source !== 'deptLeader' &&
-        !n.assignee.value?.trim()
-      ) {
+      } else if (n.assignee.source !== 'deptLeader' && !n.assignee.value?.trim()) {
         problems.push(
           `审批节点 ${label} 的审批人来源「${ASSIGNEE_SOURCE_META[n.assignee.source].label}」未选择具体值`,
         );
@@ -509,7 +513,11 @@ export function validateFlowDSL(
           );
         }
       });
-      if (n.countersign && n.countersign.policy.mode !== 'all' && n.countersign.policy.mode !== 'any') {
+      if (
+        n.countersign &&
+        n.countersign.policy.mode !== 'all' &&
+        n.countersign.policy.mode !== 'any'
+      ) {
         problems.push(`会签节点 ${label} 的模式不合法`);
       }
       // 后端引擎只遍历节点上的扁平 assignees 用户 id 数组生成待办，

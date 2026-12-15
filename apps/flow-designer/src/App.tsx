@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import NodePanel from './components/NodePanel';
@@ -15,93 +15,78 @@ import {
   type FlowCanvasNode,
   type FlowCanvasNodeData,
   type FlowDSL,
+  type FlowMeta,
 } from './dsl';
-import { FORM_FIELDS } from './data/orgMock';
-
-interface BoundForm {
-  name: string;
-  fields: { name: string; label: string }[];
-}
-
-const starterNodes = defaultNodes
-  .filter((node) => node.data.nodeType === 'start' || node.data.nodeType === 'end')
-  .map((node, index) => ({ ...node, position: { x: 70 + index * 550, y: 220 } }));
+import { getApiBase, getFormFields, persistRuntimeConfig } from './config';
 
 export default function App() {
-  const [nodes, setNodes] = useState<FlowCanvasNode[]>(starterNodes);
-  const [edges, setEdges] = useState<FlowCanvasEdge[]>([]);
-  const [canvasRevision, setCanvasRevision] = useState(0);
+  // mount 时把 URL 里的 ?api / ?fields 写入 localStorage，后续刷新也能用上
+  useEffect(() => {
+    persistRuntimeConfig();
+  }, []);
+
+  const formFields = useMemo(getFormFields, []);
+  const formFieldNames = useMemo(() => formFields.map((f) => f.name), [formFields]);
+  const apiBase = useMemo(getApiBase, []);
+
+  const [nodes, setNodes] = useState<FlowCanvasNode[]>(defaultNodes);
+  const [edges, setEdges] = useState<FlowCanvasEdge[]>(defaultEdges);
   const [dsl, setDsl] = useState<FlowDSL | null>(null);
   const [errors, setErrors] = useState<string[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [progressOpen, setProgressOpen] = useState(false);
-  const [form, setForm] = useState<BoundForm>();
-  const [name, setName] = useState('');
-  const [notice, setNotice] = useState<{ text: string; error?: boolean }>();
-  const [publishing, setPublishing] = useState(false);
-  const fields = form?.fields ?? FORM_FIELDS;
-  const currentFlow = () => ({ ...toFlowDSL(nodes, edges), name: name.trim() || '未命名流程' });
-
-  const resetCanvas = (sample: boolean) => {
-    setNodes(sample ? defaultNodes : starterNodes);
-    setEdges(sample ? defaultEdges : []);
-    setSelectedNodeId(null);
-    setSelectedEdgeId(null);
-    setDsl(null);
-    setNotice(undefined);
-    setCanvasRevision((value) => value + 1);
-  };
+  const [metaOpen, setMetaOpen] = useState(false);
+  const [meta, setMeta] = useState<FlowMeta>({
+    id: 'flow_demo',
+    name: '设备借用审批流程',
+    version: 1,
+  });
+  const [saving, setSaving] = useState(false);
+  const [saveMsg, setSaveMsg] = useState<string | null>(null);
 
   const exportDSL = () => {
-    const result = currentFlow();
+    const result = toFlowDSL(nodes, edges, meta);
     setDsl(result);
-    setErrors(
-      validateFlowDSL(
-        result,
-        fields.map((field) => field.name),
-      ),
-    );
+    setErrors(validateFlowDSL(result, formFieldNames));
   };
 
-  const bindForm = async (file: File) => {
-    try {
-      const input = JSON.parse((await file.text()).replace(/^\uFEFF/, '')) as BoundForm;
-      if (
-        !input ||
-        typeof input.name !== 'string' ||
-        !Array.isArray(input.fields) ||
-        !input.fields.length ||
-        !input.fields.every(
-          (field) => field && typeof field.name === 'string' && typeof field.label === 'string',
-        )
-      ) {
-        throw new Error('无效表单');
-      }
-      setForm(input);
-      setName((previous) => previous || input.name);
-      setNotice(undefined);
-    } catch {
-      setNotice({ text: '无法绑定表单，请选择从表单设计器下载的有效 JSON', error: true });
+  /** 保存流程 DSL 到后端（POST ${apiBase}/api/flow-definitions） */
+  const saveDSL = async () => {
+    const dslResult = toFlowDSL(nodes, edges, meta);
+    const errs = validateFlowDSL(dslResult, formFieldNames);
+    if (errs.length > 0) {
+      setErrors(errs);
+      setDsl(dslResult);
+      setSaveMsg('DSL 有校验错误，已在下方 JSON 面板显示');
+      return;
     }
-  };
-
-  const publish = async () => {
-    setNotice(undefined);
-    setPublishing(true);
+    setSaving(true);
+    setSaveMsg(null);
     try {
-      const response = await fetch('/api/published-apps', {
+      const res = await fetch(`${apiBase}/api/flow-definitions`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: name.trim(), form, flow: currentFlow() }),
+        body: JSON.stringify(dslResult),
       });
-      const result = (await response.json()) as { name?: string; message?: string };
-      if (!response.ok) throw new Error(result.message || '应用发布失败');
-      setNotice({ text: `「${result.name}」已发布，可到表单工作台的「申请与审批」发起申请。` });
-    } catch (error) {
-      setNotice({ text: error instanceof Error ? error.message : '应用发布失败', error: true });
+      if (!res.ok) {
+        setSaveMsg(`保存失败：HTTP ${res.status}（后端 ${apiBase} 可能还没实现这个接口）`);
+      } else {
+        const body = await res.json().catch(() => ({}));
+        setMeta((m) => ({
+          ...m,
+          version: (body.version ?? m.version) + (body.version ? 0 : 0),
+        }));
+        setSaveMsg(`保存成功 ✓（后端已收到 ${dslResult.id}，v${dslResult.version}）`);
+      }
+    } catch (e) {
+      setSaveMsg(
+        `保存失败：${e instanceof Error ? e.message : String(e)}（后端 ${apiBase} 未连通）`,
+      );
     } finally {
-      setPublishing(false);
+      setSaving(false);
+      setDsl(dslResult);
+      setErrors([]);
     }
   };
 
@@ -141,46 +126,41 @@ export default function App() {
     <ReactFlowProvider>
       <div className="app">
         <header className="app-header">
-          <span className="app-title">流程设计器</span>
+          <span className="app-title">
+            流程设计器 · 于宏越 · 第 5 周（自动排版 / 小地图 / 流程进度）
+          </span>
           <div className="app-actions">
-            <button onClick={() => resetCanvas(false)}>新建流程</button>
-            <button onClick={() => resetCanvas(true)}>加载示例</button>
+            {saveMsg && (
+              <span
+                className="save-msg"
+                style={{
+                  color: saveMsg.startsWith('保存成功') ? '#389e0d' : '#d4380d',
+                  fontSize: 12,
+                  marginRight: 8,
+                }}
+              >
+                {saveMsg}
+              </span>
+            )}
+            <button onClick={() => setMetaOpen(true)} title="编辑流程 id / 名称 / 版本">
+              流程信息
+            </button>
             <button onClick={() => setProgressOpen(true)}>流程进度</button>
+            <button
+              onClick={saveDSL}
+              disabled={saving}
+              title={`POST ${apiBase}/api/flow-definitions`}
+            >
+              {saving ? '保存中…' : '保存到后端'}
+            </button>
             <button className="primary" onClick={exportDSL}>
               导出 DSL
             </button>
           </div>
         </header>
-        <section className="publish-bar" aria-label="发布应用">
-          <label>
-            应用名称 <input value={name} onChange={(event) => setName(event.target.value)} />
-          </label>
-          <label>
-            绑定表单
-            <input
-              type="file"
-              accept=".json,application/json"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                event.currentTarget.value = '';
-                if (file) void bindForm(file);
-              }}
-            />
-          </label>
-          {form && <span>已绑定 {form.name}</span>}
-          <button
-            className="primary"
-            disabled={publishing || !form || !name.trim()}
-            onClick={() => void publish()}
-          >
-            {publishing ? '发布中…' : '发布应用'}
-          </button>
-          {notice && <span role={notice.error ? 'alert' : 'status'}>{notice.text}</span>}
-        </section>
         <div className="app-body">
           <NodePanel />
           <FlowCanvas
-            key={canvasRevision}
             nodes={nodes}
             edges={edges}
             selectedNodeId={activeNodeId}
@@ -193,7 +173,6 @@ export default function App() {
           {selectedNode && (
             <NodeConfigPanel
               key={selectedNode.id}
-              formFields={fields}
               node={selectedNode}
               nodes={nodes}
               edges={edges}
@@ -204,7 +183,6 @@ export default function App() {
           {selectedEdge && edgeSource && edgeTarget && (
             <EdgeConfigPanel
               key={selectedEdge.id}
-              formFields={fields}
               edge={selectedEdge}
               sourceNode={edgeSource}
               targetNode={edgeTarget}
@@ -218,9 +196,82 @@ export default function App() {
           <JsonPanel dsl={dsl} errors={errors} />
         </div>
         {progressOpen && (
-          <ProgressModal nodes={nodes} edges={edges} onClose={() => setProgressOpen(false)} />
+          <ProgressModal
+            nodes={nodes}
+            edges={edges}
+            apiBase={apiBase}
+            onClose={() => setProgressOpen(false)}
+          />
+        )}
+        {metaOpen && (
+          <MetaModal meta={meta} onChange={setMeta} onClose={() => setMetaOpen(false)} />
         )}
       </div>
     </ReactFlowProvider>
+  );
+}
+
+/** 流程元信息编辑弹窗：id / 名称 / 版本 */
+function MetaModal({
+  meta,
+  onChange,
+  onClose,
+}: {
+  meta: FlowMeta;
+  onChange: (m: FlowMeta) => void;
+  onClose: () => void;
+}) {
+  const update = (patch: Partial<FlowMeta>) => onChange({ ...meta, ...patch });
+
+  return (
+    <div className="modal-mask" onClick={onClose}>
+      <div
+        className="modal"
+        style={{ width: 420, padding: '18px 20px', gap: 14 }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="modal-header">
+          <span className="modal-title">流程信息</span>
+          <button onClick={onClose} aria-label="关闭">
+            ✕
+          </button>
+        </div>
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 12, color: '#666' }}>流程 ID</span>
+          <input
+            value={meta.id}
+            onChange={(e) => update({ id: e.target.value })}
+            placeholder="flow_demo"
+            style={{ padding: '6px 10px', border: '1px solid #d9d9d9', borderRadius: 6 }}
+          />
+        </label>
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 12, color: '#666' }}>流程名称</span>
+          <input
+            value={meta.name}
+            onChange={(e) => update({ name: e.target.value })}
+            placeholder="设备借用审批流程"
+            style={{ padding: '6px 10px', border: '1px solid #d9d9d9', borderRadius: 6 }}
+          />
+        </label>
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 12, color: '#666' }}>版本号</span>
+          <input
+            type="number"
+            min={1}
+            value={meta.version}
+            onChange={(e) => update({ version: Math.max(1, Number(e.target.value) || 1) })}
+            style={{ padding: '6px 10px', border: '1px solid #d9d9d9', borderRadius: 6 }}
+          />
+        </label>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button onClick={onClose}>关闭</button>
+        </div>
+      </div>
+    </div>
   );
 }
