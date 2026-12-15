@@ -26,6 +26,9 @@ export interface CreateInstanceInput {
  * 会签节点按 assignees 逐人生成待办（同一批次）。
  */
 export function createInstance(flow: FlowDSL, input: CreateInstanceInput): WorkflowInstance {
+  const start = flow.nodes.find((node) => node.type === 'start');
+  if (!start) throw new ApiError('INVALID_DSL', '流程缺少开始节点');
+
   const now = new Date().toISOString();
   const instance: WorkflowInstance = {
     id: `INS-${randomUUID().slice(0, 8)}`,
@@ -40,8 +43,8 @@ export function createInstance(flow: FlowDSL, input: CreateInstanceInput): Workf
     logs: [
       {
         at: now,
-        nodeId: 'start',
-        nodeName: '开始',
+        nodeId: start.id,
+        nodeName: start.name ?? '开始',
         action: 'start',
         actor: input.applicant,
       },
@@ -52,9 +55,6 @@ export function createInstance(flow: FlowDSL, input: CreateInstanceInput): Workf
     createdAt: now,
     updatedAt: now,
   };
-
-  const start = flow.nodes.find((node) => node.type === 'start');
-  if (!start) throw new ApiError('INVALID_DSL', '流程缺少开始节点');
 
   advanceFrom(flow, instance, start.id);
   return instance;

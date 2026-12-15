@@ -25,6 +25,7 @@ import {
   getApiBase,
   getFormFields,
   initRuntimeConfigBridge,
+  getUserId,
   loadDraft,
   onRuntimeConfigChange,
   persistRuntimeConfig,
@@ -39,62 +40,13 @@ function describeError(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/**
- * PUT 覆盖保存 + 409 精确恢复。
- *
- * 后端两种 409 都是 VERSION_CONFLICT，只看 code 会误判，必须按 details[0].field 分流：
- *   - baseRevision：版本过期（别人先保存了）→ GET 最新 revision 后用新值重试一轮；
- *   - clientMutationId：同一幂等键配了不同请求体，不是版本问题 → 不自动重试
- *     （第二轮还是 409），提示用户重新保存以生成新幂等键。
- */
 type FlowDefResp = { id?: number; revision?: number; version?: number };
 
-async function putFlowDef(
-  apiBase: string,
-  flowDefId: number,
-  baseRevision: number,
-  dsl: FlowDSL,
-  saveRevision: (rev: number) => void,
-): Promise<FlowDefResp> {
-  const url = `${apiBase}/api/flow-definitions/${flowDefId}`;
-  try {
-    return await requestJSON<FlowDefResp>(url, {
-      method: 'PUT',
-      body: { baseRevision, ...dsl },
-    });
-  } catch (err) {
-    if (!(err instanceof ApiClientError) || err.code !== 'VERSION_CONFLICT' || err.status !== 409) {
-      throw err;
-    }
-
-    const conflictField = err.details[0]?.field?.toLowerCase();
-
-    // 幂等键冲突：请求体变了但复用了旧 key，重试也是 409，直接提示
-    if (conflictField === 'clientmutationid') {
-      throw new ApiClientError({
-        code: err.code,
-        status: err.status,
-        message: `${err.message}（同一幂等键提交了不同请求体，请重新保存以生成新幂等键）`,
-        details: err.details,
-        requestId: err.requestId,
-        retryAfter: err.retryAfter,
-      });
-    }
-
-    // 只有明确是 baseRevision 冲突才自动恢复，其他未知 409 保守起见直接抛
-    if (conflictField !== 'baserevision') {
-      throw err;
-    }
-
-    // 乐观锁冲突：GET 最新 revision → 用新值再 PUT 一次
-    const latest = await requestJSON<{ revision?: number }>(url, { method: 'GET' });
-    const newRev = typeof latest.revision === 'number' ? latest.revision : baseRevision + 1;
-    saveRevision(newRev);
-    return requestJSON<FlowDefResp>(url, {
-      method: 'PUT',
-      body: { baseRevision: newRev, ...dsl },
-    });
-  }
+function putFlowDef(apiBase: string, id: number, baseRevision: number, dsl: FlowDSL) {
+  return requestJSON<FlowDefResp>(`${apiBase}/api/flow-definitions/${id}`, {
+    method: 'PUT',
+    body: { ...dsl, baseRevision },
+  });
 }
 
 export default function App() {
@@ -120,7 +72,6 @@ export default function App() {
     };
   }, []);
 
-  const formFieldNames = useMemo(() => formFields.map((f) => f.name), [formFields]);
   // 本地草稿（刷新 / 重开浏览器后恢复上次编辑）
   const initialDraft = useMemo(loadDraft, []);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -142,26 +93,68 @@ export default function App() {
   );
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
-  const [restoredAt, setRestoredAt] = useState<string | null>(
-    initialDraft?.savedAt ?? null,
-  );
+  const [restoredAt, setRestoredAt] = useState<string | null>(initialDraft?.savedAt ?? null);
   /**
    * 后端返回的数字主键（数据库 id），与 DSL 里的字符串 id 无关。
    * 首次保存走 POST → 后端创建 → 拿到数字 id → 缓存下来。
    * 后续保存/发布走 PUT /api/flow-definitions/:数字id 做覆盖。
    */
-  const [savedFlowDefId, setSavedFlowDefId] = useState<number | null>(null);
-  /** 后端返回的 revision，乐观锁。每次 PUT 必须带 baseRevision 等于当前值。 */
-  const [savedRevision, setSavedRevision] = useState<number>(0);
+  const [server, setServer] = useState(initialDraft?.server);
+  const user = getUserId();
+  const activeServer = server?.api === apiBase && server.user === user ? server : undefined;
+  const savedFlowDefId = activeServer?.id ?? null;
+  const savedRevision = activeServer?.revision ?? 0;
+  const formInput = useRef<HTMLInputElement>(null);
+  const [boundForm, setBoundForm] = useState(initialDraft?.boundForm);
+  const [publishedFormId, setPublishedFormId] = useState<number | undefined>(
+    initialDraft?.publishedFormId,
+  );
+  const effectiveFields = boundForm?.fields ?? formFields;
+  const formFieldNames = useMemo(() => effectiveFields.map((f) => f.name), [effectiveFields]);
+  const openRemote = async () => {
+    const input = window.prompt('输入服务端草稿 ID');
+    if (!input?.trim()) return;
+
+    setSaving(true);
+    try {
+      const result = await requestJSON<
+        FlowDSL | { id: number; revision: number; dslJson: FlowDSL }
+      >(`${apiBase}/api/flow-definitions/${encodeURIComponent(input.trim())}`);
+      const row = 'dslJson' in result ? result : undefined;
+      const flow = 'dslJson' in result ? result.dslJson : result;
+      if (String(result.id) !== input.trim()) throw new Error('草稿 ID 不匹配');
+      const next = fromFlowDSL(flow);
+      setNodes(autoLayout(next.nodes, next.edges));
+      setEdges(next.edges);
+      setMeta(next.meta);
+      setSelectedNodeId(null);
+      setSelectedEdgeId(null);
+      setDsl(flow);
+      setErrors(validateFlowDSL(flow, formFieldNames));
+      setServer(row ? { api: apiBase, user, id: row.id, revision: row.revision } : undefined);
+      setBoundForm(undefined);
+      setPublishedFormId(undefined);
+      setSaveMsg(`已打开草稿 #${result.id}，版本 ${flow.version}`);
+    } catch (error) {
+      setSaveMsg(`打开失败：${describeError(error)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishErrors, setPublishErrors] = useState<string[]>([]);
   const [debugOpen, setDebugOpen] = useState(false);
 
   // 画布每次变更后节流写入本地草稿，刷新可继续编辑
   useEffect(() => {
-    const timer = window.setTimeout(() => saveDraft({ nodes, edges, meta }), 600);
-    return () => window.clearTimeout(timer);
-  }, [nodes, edges, meta]);
+    const persist = () => saveDraft({ nodes, edges, meta, server, boundForm, publishedFormId });
+    const timer = window.setTimeout(persist, 600);
+    window.addEventListener('pagehide', persist);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('pagehide', persist);
+    };
+  }, [nodes, edges, meta, server, boundForm, publishedFormId]);
 
   const exportDSL = () => {
     const result = toFlowDSL(nodes, edges, meta);
@@ -169,15 +162,7 @@ export default function App() {
     setErrors(validateFlowDSL(result, formFieldNames));
   };
 
-  /**
-   * 保存流程 DSL 到后端。
-   * 首次保存（savedFlowDefId 为 null）走 POST /api/flow-definitions，
-   * 后端返回数字主键 + revision，缓存到本地；
-   * 后续保存走 PUT /api/flow-definitions/:数字id，带 baseRevision 做乐观锁，
-   * 遇到 409 VERSION_CONFLICT 自动 GET 最新 revision 再 PUT 一次。
-   *
-   * 馨悦后端约定：POST 每次新建新记录，PUT 才是覆盖；version 以返回的 revision 为准。
-   */
+  /** 服务端修订冲突时保留本地编辑，由用户决定是否重新打开。 */
   const saveDSL = async () => {
     const dslResult = toFlowDSL(nodes, edges, meta);
     const errs = validateFlowDSL(dslResult, formFieldNames);
@@ -198,22 +183,15 @@ export default function App() {
           body: dslResult,
         });
       } else {
-        // 覆盖保存：PUT + baseRevision 乐观锁 + 409 自动 refresh-retry
-        body = await putFlowDef(
-          apiBase,
-          savedFlowDefId,
-          savedRevision,
-          dslResult,
-          setSavedRevision,
-        );
+        // 提交已打开版本的修订号，服务端拒绝过期写入。
+        body = await putFlowDef(apiBase, savedFlowDefId, savedRevision, dslResult);
       }
       const newId = typeof body.id === 'number' ? body.id : savedFlowDefId;
       const newRev = typeof body.revision === 'number' ? body.revision : savedRevision + 1;
       const newVersion = Number(body.version ?? newRev);
-      if (typeof newId === 'number') setSavedFlowDefId(newId);
-      setSavedRevision(newRev);
+      if (typeof newId === 'number') setServer({ api: apiBase, user, id: newId, revision: newRev });
       setMeta((m) => ({ ...m, version: newVersion }));
-      setSaveMsg(`保存成功 ✓（${dslResult.id} v${newVersion}）`);
+      setSaveMsg(`保存成功 ✓（${newId ?? dslResult.id} v${newVersion}）`);
     } catch (e) {
       setSaveMsg(`保存失败：${describeError(e)}`);
     } finally {
@@ -229,20 +207,16 @@ export default function App() {
     const errs = validateFlowDSL(result, formFieldNames);
     setDsl(result);
     setErrors(errs);
+    if (!boundForm) errs.push('请先绑定表单 JSON');
     setPublishErrors(errs);
     setPublishOpen(true);
   };
 
-  /**
-   * 确认发布：校验通过后版本号 +1。
-   * 首次保存时 POST 新建；已有数字 id 时 PUT 覆盖，带 baseRevision 乐观锁
-   * + 409 自动 refresh-retry。
-   * 馨悦说 /api/publish 仍要显式传 formId，设计器端暂只做 DSL 覆盖保存，
-   * 发布动作由主应用在拿到 formId 后触发。
-   */
+  /** 定义保存成功后，使用绑定表单和流程快照发布应用。 */
   const publish = async () => {
     const next = toFlowDSL(nodes, edges, { ...meta, version: meta.version + 1 });
     const errs = validateFlowDSL(next, formFieldNames);
+    if (!boundForm) errs.push('请先绑定表单 JSON');
     if (errs.length > 0) {
       setPublishErrors(errs);
       return;
@@ -256,24 +230,39 @@ export default function App() {
           body: next,
         });
       } else {
-        resp = await putFlowDef(
-          apiBase,
-          savedFlowDefId,
-          savedRevision,
-          next,
-          setSavedRevision,
-        );
+        resp = await putFlowDef(apiBase, savedFlowDefId, savedRevision, next);
       }
       const newId = typeof resp.id === 'number' ? resp.id : savedFlowDefId;
       const newRev = typeof resp.revision === 'number' ? resp.revision : savedRevision + 1;
       const newVersion = Number(resp.version ?? newRev);
-      if (typeof newId === 'number') setSavedFlowDefId(newId);
-      setSavedRevision(newRev);
+      if (typeof newId === 'number') setServer({ api: apiBase, user, id: newId, revision: newRev });
       setMeta((m) => ({ ...m, version: newVersion }));
-      setSaveMsg(`流程定义 v${newVersion} 已保存，应用待发布`);
+      if (typeof newId !== 'number') {
+        await requestJSON(`${apiBase}/api/published-apps`, {
+          method: 'POST',
+          body: { name: next.name, form: boundForm, flow: { ...next, version: newVersion } },
+        });
+        setSaveMsg(`已发布「${next.name}」`);
+        setPublishOpen(false);
+        return;
+      }
+      const formId =
+        publishedFormId ??
+        (
+          await requestJSON<{ id: number }>(`${apiBase}/api/forms`, {
+            method: 'POST',
+            body: { name: boundForm!.name, dslJson: boundForm },
+          })
+        ).id;
+      setPublishedFormId(formId);
+      await requestJSON(`${apiBase}/api/publish`, {
+        method: 'POST',
+        body: { formId, flowId: newId, appKey: `flow:${newId}` },
+      });
+      setSaveMsg(`已发布「${next.name}」`);
       setPublishOpen(false);
     } catch (e) {
-      setSaveMsg(`发布失败：${describeError(e)}`);
+      setSaveMsg(`应用发布失败：${describeError(e)}`);
     } finally {
       setSaving(false);
     }
@@ -299,8 +288,9 @@ export default function App() {
       setErrors([]);
       setSaveMsg(`已导入 ${parsed.name || parsed.id}（v${parsed.version}）`);
       // 新 DSL 对应后端新记录，清掉上一份的数据库 id / revision，下次保存走 POST 新建
-      setSavedFlowDefId(null);
-      setSavedRevision(0);
+      setServer(undefined);
+      setBoundForm(undefined);
+      setPublishedFormId(undefined);
     } catch (e) {
       setSaveMsg(`导入失败：${e instanceof Error ? e.message : String(e)}`);
     }
@@ -317,8 +307,9 @@ export default function App() {
     setSelectedNodeId(null);
     setSelectedEdgeId(null);
     // 空白画布未绑定任何后端记录，下次保存走 POST 新建
-    setSavedFlowDefId(null);
-    setSavedRevision(0);
+    setServer(undefined);
+    setBoundForm(undefined);
+    setPublishedFormId(undefined);
     setSaveMsg('已清空草稿');
   };
 
@@ -348,17 +339,13 @@ export default function App() {
 
   /** 配置面板修改节点 data（审批人 / 会签 / 驳回 / 字段权限 / 名称） */
   const updateNodeData = (id: string, patch: Partial<FlowCanvasNodeData>) => {
-    setNodes((ns) =>
-      ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)),
-    );
+    setNodes((ns) => ns.map((n) => (n.id === id ? { ...n, data: { ...n.data, ...patch } } : n)));
   };
 
   /** 连线配置修改：条件 / 默认分支 / 规则 */
   const updateEdgeData = (id: string, patch: Partial<FlowCanvasEdgeData>) => {
     setEdges((es) =>
-      es.map((e) =>
-        e.id === id ? { ...e, data: { ...(e.data ?? {}), ...patch } } : e,
-      ),
+      es.map((e) => (e.id === id ? { ...e, data: { ...(e.data ?? {}), ...patch } } : e)),
     );
   };
 
@@ -378,28 +365,22 @@ export default function App() {
   const edgeTarget = selectedEdge
     ? (nodes.find((n) => n.id === selectedEdge.target) ?? null)
     : null;
-  const gatewayOuts = selectedEdge
-    ? edges.filter((e) => e.source === selectedEdge.source)
-    : [];
+  const gatewayOuts = selectedEdge ? edges.filter((e) => e.source === selectedEdge.source) : [];
   const edgePriority =
-    selectedEdge == null
-      ? 0
-      : gatewayOuts.findIndex((e) => e.id === selectedEdge.id) + 1;
+    selectedEdge == null ? 0 : gatewayOuts.findIndex((e) => e.id === selectedEdge.id) + 1;
 
   return (
     <ReactFlowProvider>
       <div className="app">
         <header className="app-header">
-          <span className="app-title">
-            流程设计器
-          </span>
+          <span className="app-title">流程设计器</span>
           <div className="app-actions">
             {saveMsg && (
               <span
                 className="save-msg"
                 style={{
                   color:
-                    saveMsg.startsWith('保存成功') || saveMsg.startsWith('流程定义 v')
+                    saveMsg.startsWith('保存成功') || saveMsg.startsWith('已发布')
                       ? '#389e0d'
                       : '#d4380d',
                   fontSize: 12,
@@ -413,10 +394,16 @@ export default function App() {
               流程信息
             </button>
             <button onClick={() => setProgressOpen(true)}>流程进度</button>
-            <button onClick={() => setDebugOpen(true)} title="调后端真实引擎单步执行，可换身份看令牌与变量">
+            <button
+              onClick={() => setDebugOpen(true)}
+              title="调后端真实引擎单步执行，可换身份看令牌与变量"
+            >
               单步调试
             </button>
-            <button onClick={() => fileInputRef.current?.click()} title="导入之前导出的 FlowDSL 文件">
+            <button
+              onClick={() => fileInputRef.current?.click()}
+              title="导入之前导出的 FlowDSL 文件"
+            >
               导入 DSL
             </button>
             <button
@@ -426,7 +413,17 @@ export default function App() {
             >
               {saving ? '保存中…' : '保存到后端'}
             </button>
-            <button onClick={openPublishCheck} title="发布前检查：阻断项全部通过才允许发布">
+            <button disabled={saving} onClick={openRemote}>
+              打开服务端草稿
+            </button>
+            <button onClick={() => formInput.current?.click()}>
+              {boundForm?.name ?? '绑定表单'}
+            </button>
+            <button
+              disabled={saving}
+              onClick={openPublishCheck}
+              title="发布前检查：阻断项全部通过才允许发布"
+            >
               发布
             </button>
             <button className="primary" onClick={exportDSL}>
@@ -442,6 +439,31 @@ export default function App() {
               const file = e.target.files?.[0];
               if (file) void handleImportFile(file);
               e.target.value = '';
+            }}
+          />
+          <input
+            ref={formInput}
+            type="file"
+            hidden
+            accept=".json"
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (!file) return;
+              try {
+                const form = JSON.parse(await file.text());
+                if (
+                  !form?.name ||
+                  !Array.isArray(form.fields) ||
+                  !form.fields.length ||
+                  !form.fields.every((f: FormField) => f?.name && f.label)
+                )
+                  throw new Error('请选择表单设计器导出的 JSON');
+                setBoundForm(form);
+                setPublishedFormId(undefined);
+              } catch (error) {
+                setSaveMsg(describeError(error));
+              }
             }}
           />
         </header>
@@ -497,11 +519,7 @@ export default function App() {
           />
         )}
         {metaOpen && (
-          <MetaModal
-            meta={meta}
-            onChange={setMeta}
-            onClose={() => setMetaOpen(false)}
-          />
+          <MetaModal meta={meta} onChange={setMeta} onClose={() => setMetaOpen(false)} />
         )}
         {debugOpen && (
           <DebugModal

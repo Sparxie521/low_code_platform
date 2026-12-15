@@ -12,6 +12,16 @@ const TASK_ACTIONS: TaskAction[] = ['approve', 'reject', 'abstain'];
 export class WorkflowController {
   constructor(private readonly workflow: WorkflowService) {}
 
+  @Get('published-apps')
+  listPublications() {
+    return this.workflow.listPublications();
+  }
+
+  @Post('published-apps')
+  publish(@Body() body: unknown) {
+    return this.workflow.publish(body);
+  }
+
   @Post('flow-definitions')
   saveFlow(@Body() body: FlowDSL) {
     if (!body?.id || !Array.isArray(body?.nodes)) {

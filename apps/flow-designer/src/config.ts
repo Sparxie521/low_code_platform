@@ -65,8 +65,7 @@ export function normalizeFormFields(input: unknown): FormField[] {
 
     const field: FormField = {
       name,
-      label:
-        typeof item.label === 'string' && item.label.trim() ? item.label.trim() : name,
+      label: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : name,
     };
     if (typeof item.type === 'string' && item.type.trim()) {
       field.type = item.type.trim();
@@ -182,7 +181,13 @@ const DEFAULT_ALLOWED_ORIGINS = [
 function isOriginAllowed(origin: string | null): boolean {
   if (!origin) return false;
   const env = (import.meta.env.VITE_FLOW_DESIGNER_ORIGINS as string | undefined)?.trim();
-  const allowed = env && env.length > 0 ? env.split(',').map((o) => o.trim()).filter(Boolean) : null;
+  const allowed =
+    env && env.length > 0
+      ? env
+          .split(',')
+          .map((o) => o.trim())
+          .filter(Boolean)
+      : null;
 
   // 星号兜底（开发应急），但仍要拒绝 event.source 不是 Window 的伪造消息
   if (allowed?.some((o) => o === '*')) return true;
@@ -261,7 +266,10 @@ export function initRuntimeConfigBridge(): () => void {
     const source = event.source as Window | null;
     if (source) {
       source.postMessage(
-        { type: 'flow-designer:ready', payload: { api: getApiBase(), fieldCount: getFormFields().length } },
+        {
+          type: 'flow-designer:ready',
+          payload: { api: getApiBase(), fieldCount: getFormFields().length },
+        },
         event.origin && event.origin !== 'null' ? event.origin : '*',
       );
     }
@@ -288,6 +296,9 @@ export interface FlowDraft {
   nodes: FlowCanvasNode[];
   edges: FlowCanvasEdge[];
   meta: FlowMeta;
+  boundForm?: { name: string; fields: FormField[] };
+  publishedFormId?: number;
+  server?: { api: string; id: number; revision: number; user: string };
   savedAt: string;
 }
 
@@ -313,7 +324,10 @@ export function loadDraft(): FlowDraft | null {
 export function saveDraft(draft: Omit<FlowDraft, 'savedAt'>): void {
   if (typeof localStorage === 'undefined') return;
   try {
-    localStorage.setItem(DRAFT_KEY, JSON.stringify({ ...draft, savedAt: new Date().toISOString() }));
+    localStorage.setItem(
+      DRAFT_KEY,
+      JSON.stringify({ ...draft, savedAt: new Date().toISOString() }),
+    );
   } catch {
     // 超出容量或被禁用时静默失败，不影响编辑
   }

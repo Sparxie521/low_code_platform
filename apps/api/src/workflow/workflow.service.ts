@@ -1,4 +1,6 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { readPublication } from './publication';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
 import { Injectable, type OnModuleInit } from '@nestjs/common';
@@ -9,6 +11,7 @@ import { actTask, createInstance, getCurrentFieldPermissions, type TaskAction } 
 import type { FlowDSL, WorkflowInstance } from './flow-types';
 
 export interface CreateInstanceDto {
+  flowId?: string;
   title?: string;
   applicant?: string;
   formData?: Record<string, unknown>;
@@ -31,9 +34,44 @@ function dataFile(): string {
  * 页面上还留着旧实例，点同意就报「任务不存在」。
  * D 的 Prisma 合进来后把读写换成 repository 即可，接口形状不变。
  */
+interface PublishedApp {
+  flow: FlowDSL;
+  form: Record<string, unknown>;
+}
+
 @Injectable()
 export class WorkflowService implements OnModuleInit {
   private readonly instances = new Map<string, WorkflowInstance>();
+
+  private readonly publications = new Map<string, PublishedApp>();
+
+  listPublications() {
+    return [...this.publications.values()].reverse().map(({ flow, form }) => ({
+      id: flow.id,
+      name: flow.name,
+      form,
+      approvers: [
+        ...new Set(
+          flow.nodes.flatMap((node) =>
+            node.assignee?.value ? [node.assignee.value] : (node.assignees ?? []),
+          ),
+        ),
+      ],
+    }));
+  }
+
+  publish(input: unknown) {
+    const { form, name, nodes, edges } = readPublication(input);
+    const id = randomUUID();
+    this.publications.set(id, { form, flow: { id, name, version: 1, nodes, edges } });
+    try {
+      this.persist();
+    } catch (error) {
+      this.publications.delete(id);
+      throw error;
+    }
+    return { id, name };
+  }
 
   onModuleInit(): void {
     this.load();
@@ -91,7 +129,11 @@ export class WorkflowService implements OnModuleInit {
     const formData = dto.formData ?? {};
     // 优先用 dto.flow → 再查注册表 → 兜底 DEMO_FLOW
     let flow: FlowDSL = DEMO_FLOW;
-    if (dto.flow) {
+    if (dto.flowId !== undefined) {
+      const published = this.publications.get(dto.flowId);
+      if (!published) throw new ApiError('FLOW_NOT_FOUND', '已发布应用不存在');
+      flow = published.flow;
+    } else if (dto.flow) {
       flow = dto.flow;
     }
     // 关键：把本次使用的流程按版本存成快照，act 时才找得到节点
@@ -115,9 +157,11 @@ export class WorkflowService implements OnModuleInit {
       if (!existsSync(file)) return;
       const raw = JSON.parse(readFileSync(file, 'utf8')) as {
         instances?: WorkflowInstance[];
+        publications?: PublishedApp[];
         definitions?: FlowDSL[];
         snapshots?: FlowDSL[];
       };
+      for (const app of raw.publications ?? []) this.publications.set(app.flow.id, app);
       for (const flow of raw.definitions ?? []) this.flowRegistry.set(flow.id, flow);
       for (const flow of raw.snapshots ?? []) {
         this.flowSnapshots.set(this.snapshotKey(flow.id, flow.version), flow);
@@ -132,21 +176,23 @@ export class WorkflowService implements OnModuleInit {
   }
 
   private persist(): void {
-    try {
-      const file = dataFile();
-      mkdirSync(dirname(file), { recursive: true });
-      writeFileSync(
-        file,
-        JSON.stringify({
+    const file = dataFile();
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(
+      file + '.tmp',
+      JSON.stringify(
+        {
           instances: [...this.instances.values()],
+          publications: [...this.publications.values()],
           definitions: [...this.flowRegistry.values()],
           snapshots: [...this.flowSnapshots.values()],
-        }, null, 2),
-        'utf8',
-      );
-    } catch {
-      // 落盘失败不影响本次演示，内存里还有
-    }
+        },
+        null,
+        2,
+      ),
+      'utf8',
+    );
+    renameSync(file + '.tmp', file);
   }
 
   list(): WorkflowInstance[] {

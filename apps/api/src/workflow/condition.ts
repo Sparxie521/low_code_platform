@@ -1,3 +1,12 @@
+const FIELD = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
+const COMPARISON =
+  /^([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\s*(>=|<=|===|!==|>|<)\s*(-?\d+(?:\.\d+)?|true|false|'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")$/;
+
+export function conditionField(expression: string): string | undefined {
+  const text = expression.trim();
+  return COMPARISON.exec(text)?.[1] ?? (FIELD.test(text) ? text : undefined);
+}
+
 /**
  * 极简条件求值：只支持 `<字段> <运算符> <值>`，例：days > 7、value >= 50000、category === "expensive"。
  *

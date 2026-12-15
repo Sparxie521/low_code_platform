@@ -495,6 +495,19 @@ export function validateFlowDSL(
     problems.push(`流程存在环：${cycle.map(labelOfId).join(' → ')}`);
   }
 
+  const start = starts.length === 1 ? starts[0] : undefined;
+  if (start) {
+    const reachable = new Set<string>([start.id]);
+    for (const id of reachable) {
+      for (const target of adjacency.get(id) ?? []) reachable.add(target);
+    }
+    for (const node of dsl.nodes) {
+      if (!reachable.has(node.id) && (incoming.get(node.id) ?? 0) > 0) {
+        problems.push(`节点 ${labelOf(node)} 从开始节点不可达`);
+      }
+    }
+  }
+
   const edgePairs = dsl.edges.map((e) => ({ source: e.from, target: e.to }));
   const ancestorCache = new Map<string, Set<string>>();
   const ancestorsOf = (id: string) => {

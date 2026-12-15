@@ -130,3 +130,64 @@ test('画布帧率：50 节点拖动时 ≥ 50 FPS', async ({ page }) => {
   console.info(`[fps] 50 节点拖动：${fps.toFixed(1)} FPS（${stats.count} 帧）`);
   expect(fps, '画布帧率低于 50 FPS').toBeGreaterThanOrEqual(50);
 });
+
+test('重开服务端草稿、绑定表单发布并按发布 ID 发起审批', async ({ page, request }) => {
+  const api = 'http://127.0.0.1:3000/api';
+  const flow = { ...minimalFlow(), id: 'e2e-reopen-publish' };
+  const saved = await request.post(`${api}/flow-definitions`, { data: flow });
+  expect(saved.ok()).toBeTruthy();
+  await page.goto(`${FLOW}?api=${encodeURIComponent('http://127.0.0.1:3000')}`);
+  page.once('dialog', (dialog) => dialog.accept(flow.id));
+  await page.getByRole('button', { name: '打开服务端草稿' }).click();
+  await expect(page.getByText(/已打开草稿/)).toBeVisible();
+  await page.reload();
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  await page
+    .locator('input[type=file]')
+    .nth(1)
+    .setInputFiles({
+      name: 'form.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(
+        JSON.stringify({
+          id: 'e2e-form',
+          name: '申请表',
+          schemaVersion: 'v1-draft',
+          fields: [{ name: 'amount', label: '金额', type: 'number' }],
+        }),
+      ),
+    });
+  await page.getByRole('button', { name: '发布', exact: true }).click();
+  const response = page.waitForResponse(
+    (r) => r.url() === `${api}/published-apps` && r.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: '确认发布' }).click();
+  const publication = await response;
+  expect(publication.ok()).toBeTruthy();
+  const { id } = await publication.json();
+  const created = await request.post(`${api}/instances`, {
+    data: { flowId: id, formData: { amount: 10 } },
+  });
+  expect(created.ok()).toBeTruthy();
+  expect((await created.json()).tasks[0].assignee).toBe('zhang');
+});
+
+test('导入断开的审批链时定位不可达节点并保留原画布', async ({ page }) => {
+  await page.goto(FLOW);
+  await expect(page.locator('.react-flow__pane')).toBeVisible();
+  const originalCount = await page.locator('.react-flow__node').count();
+  const flow = minimalFlow();
+  flow.nodes.push(
+    {
+      id: 'detached-a',
+      type: 'userTask',
+      name: '备用审批',
+      assignee: { source: 'user', value: 'zhang' },
+    },
+    { id: 'detached-b', type: 'end', name: '备用结束' },
+  );
+  flow.edges.push({ from: 'detached-a', to: 'detached-b' });
+  await importFlow(page, flow);
+  await expect(page.getByText(/节点 备用结束.*从开始节点不可达/)).toBeVisible();
+  await expect(page.locator('.react-flow__node')).toHaveCount(originalCount);
+});
