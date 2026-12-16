@@ -11,6 +11,7 @@ import {
   Tabs,
   Tag,
   Typography,
+  Modal,
   message,
 } from 'antd';
 import {
@@ -33,6 +34,7 @@ import { clearDraft, saveDraft } from './model/storage';
 import { FormRenderer } from './renderer/FormRenderer';
 import type { ValidationResult } from './renderer/validate';
 import { RuntimePage } from './runtime/RuntimePage';
+import { TemplatesPage } from './templates/TemplatesPage';
 import EmbeddedFlowDesigner from './flow-designer/App';
 import './flow-designer/styles.css';
 import {
@@ -59,6 +61,8 @@ export function App() {
   const selectedId = useAppSelector((state) => state.designer.selectedId);
   const schema = useMemo(() => toFormSchema(fields, rules), [fields, rules]);
   const [result, setResult] = useState<ValidationResult | null>(null);
+  const [activeTab, setActiveTab] = useState('designer');
+  const [helpOpen, setHelpOpen] = useState(false);
 
   // 每次改动自动存草稿：刷新页面表单还在（D 的接口上线后换成后端保存）
   useEffect(() => {
@@ -242,6 +246,21 @@ export function App() {
 
   const flowDesignerTab = <EmbeddedFlowDesigner />;
 
+  const templatesTab = (
+    <TemplatesPage
+      currentSchema={schema}
+      onUse={(templateSchema) => {
+        dispatch(
+          replaceFields({
+            fields: fromFormSchema(templateSchema),
+            rules: templateSchema.rules ?? [],
+          }),
+        );
+        setActiveTab('designer');
+      }}
+    />
+  );
+
   return (
     <Layout className="app-shell">
       <Header className="app-header">
@@ -249,7 +268,7 @@ export function App() {
           <Title level={4} style={{ margin: 0 }}>
             低代码表单与流程设计器
           </Title>
-          <Tag color="geekblue">v0.5.0 · 第 6 周</Tag>
+          <Tag color="geekblue">v0.6.0 · 第 16 周</Tag>
           <Text type="secondary">{fields.length} 个字段</Text>
         </Space>
         <Space>
@@ -262,6 +281,9 @@ export function App() {
           <Button size="small" onClick={handleLoadExample}>
             加载示例
           </Button>
+          <Button size="small" onClick={() => setHelpOpen(true)}>
+            帮助
+          </Button>
           <Button danger size="small" disabled={fields.length === 0} onClick={handleClear}>
             清空画布
           </Button>
@@ -270,16 +292,54 @@ export function App() {
 
       <Content className="app-content">
         <Tabs
-          defaultActiveKey="designer"
+          activeKey={activeTab}
+          onChange={setActiveTab}
           items={[
             { key: 'designer', label: '设计器', children: designerTab },
             { key: 'flow', label: '流程', children: flowDesignerTab },
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },
+            { key: 'templates', label: '模板', children: templatesTab },
             { key: 'runtime', label: '运行页', children: <RuntimePage /> },
           ]}
         />
       </Content>
+
+      <Modal
+        open={helpOpen}
+        title="新手引导"
+        footer={null}
+        width={640}
+        onCancel={() => setHelpOpen(false)}
+      >
+        <Space direction="vertical" size={10} style={{ width: '100%' }}>
+          <Text strong>1. 选模板（可选）</Text>
+          <Paragraph type="secondary" style={{ margin: 0 }}>
+            「模板」页签里有请假、费用报销、设备借用三个模板；点「使用」会把字段装进画布，
+            点「复制为自定义」后可以改名、改说明，存成自己的模板。
+          </Paragraph>
+          <Text strong>2. 在设计器里调整</Text>
+          <Paragraph type="secondary" style={{ margin: 0 }}>
+            左侧拖组件进画布，选中字段后在右侧改标题、必填、选项、计算表达式；Ctrl+Z / Ctrl+Y
+            撤销重做， 画布自动存本地。
+          </Paragraph>
+          <Text strong>3. 配流程</Text>
+          <Paragraph type="secondary" style={{ margin: 0 }}>
+            「流程」页签里搭审批流：审批节点配审批人，排他网关配分支条件（如 days &gt; 7），
+            会签节点配多人；保存到后端后可在运行页发起。
+          </Paragraph>
+          <Text strong>4. 预览与发起</Text>
+          <Paragraph type="secondary" style={{ margin: 0 }}>
+            「预览」验证联动与计算；「运行页」填表发起，切换真实身份处理待办（同意 / 驳回 / 弃权 /
+            转交）， 实例详情可看节点进度、抄送记录与字段只读。
+          </Paragraph>
+          <Text strong>5. 建议时长</Text>
+          <Paragraph type="secondary" style={{ margin: 0 }}>
+            新同学照这份引导，从模板搭出「请假 + 两天分支」或「报销 + 金额分支」两条分支，一般 20–30
+            分钟能完成。
+          </Paragraph>
+        </Space>
+      </Modal>
 
       <Footer className="app-footer">软件设计与体系结构 · 2026 秋 · 低代码表单与流程设计器</Footer>
     </Layout>
