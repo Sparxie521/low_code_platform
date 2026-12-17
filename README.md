@@ -2,7 +2,7 @@
 
 > 让不会写代码的人，通过拖拽搭出「填表 + 审批」类应用；表单配置能导出成 DSL，最终目标是导出可本地运行的 React 工程。
 
-软件设计与体系结构 · 第九组 · 当前进度：**第 6 周（原型联调）**
+软件设计与体系结构 · 第九组 · 当前进度：**第 16 周 · 交付版本（v0.6.0）**
 
 ---
 
@@ -188,6 +188,7 @@ pnpm --filter @lowcode/flow-designer dev
 - [运行页接入与验收](docs/runtime-acceptance.md)
 - [模板、新手引导与版本更新说明](docs/templates-and-help.md)
 - [通用端到端与量化验收](docs/quantified-acceptance.md)
+- [交付说明（终版）](docs/final-delivery.md)
 - [ADR 0001：工程化选型](docs/adr/0001-monorepo-toolchain.md)
 
 ## 交付状态
