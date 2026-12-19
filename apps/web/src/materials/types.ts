@@ -14,7 +14,7 @@ export interface DateRangeValue {
   end?: string;
 }
 
-/** 每个物料在「运行态」和「设计态」都只接收这几个属性，由 Form.Item 注入 value / onChange */
+/** 预览控件由 Form.Item 注入 value / onChange。 */
 export interface FieldControlProps {
   value?: unknown;
   onChange?: (value: unknown) => void;
@@ -26,15 +26,13 @@ export interface FieldControlProps {
 }
 
 /**
- * 字段物料：在 packages/materials 的通用协议上，补上前端需要的两个渲染函数。
+ * 字段物料：在 packages/materials 的通用协议上，补上表单预览控件和默认属性。
  * 新增一个组件 = 加一个文件 + 在 index.ts 里注册，不需要改画布和渲染器。
  */
 export interface FieldMaterial extends MaterialDefinition {
   kind: 'field';
   /** 运行态：用户在预览里填表时用的真实组件 */
   runtime: ComponentType<FieldControlProps>;
-  /** 设计态：画布上的缩略展示 */
-  designer: ComponentType<FieldControlProps>;
   defaultProps: {
     label: string;
     placeholder?: string;

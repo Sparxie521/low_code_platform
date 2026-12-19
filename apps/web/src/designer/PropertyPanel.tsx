@@ -2,15 +2,17 @@ import { useState } from 'react';
 import { Card, Empty, Input, Space, Switch, Tag, Typography } from 'antd';
 
 import type { DesignerField } from '../model/dsl';
+import { FIELD_MATERIAL_MAP } from '../materials';
 import type { SelectOption } from '../materials/types';
 
 interface PropertyPanelProps {
   field: DesignerField | undefined;
   onChange: (patch: Partial<DesignerField>) => void;
+  validateName?: (name: string) => string | undefined;
 }
 
 /** 属性面板：选中字段后在这里改 label / name / 必填 / 占位符 / 选项 / 范围 / 计算表达式 */
-export function PropertyPanel({ field, onChange }: PropertyPanelProps) {
+export function PropertyPanel({ field, onChange, validateName }: PropertyPanelProps) {
   if (!field) {
     return (
       <Card size="small" title="属性" className="panel">
@@ -23,11 +25,11 @@ export function PropertyPanel({ field, onChange }: PropertyPanelProps) {
     <Card
       size="small"
       title="属性"
-      extra={<Tag>{field.type}</Tag>}
+      extra={<Tag>{FIELD_MATERIAL_MAP[field.type]?.title ?? field.type}</Tag>}
       className="panel property-panel"
     >
       {/* key 换字段时重置本地输入，避免把上一个字段的草稿带过来 */}
-      <FieldEditor key={field.id} field={field} onChange={onChange} />
+      <FieldEditor key={field.id} field={field} onChange={onChange} validateName={validateName} />
     </Card>
   );
 }
@@ -35,24 +37,28 @@ export function PropertyPanel({ field, onChange }: PropertyPanelProps) {
 function FieldEditor({
   field,
   onChange,
+  validateName,
 }: {
   field: DesignerField;
   onChange: (patch: Partial<DesignerField>) => void;
+  validateName?: (name: string) => string | undefined;
 }) {
   return (
     <Space direction="vertical" size={10} style={{ width: '100%' }}>
       <CommitInput
         label="标题"
         value={field.label}
+        validate={(label) => (label ? undefined : '请输入字段标题')}
         onCommit={(label) => {
-          if (label.trim()) onChange({ label: label.trim() });
+          onChange({ label });
         }}
       />
       <CommitInput
         label="字段名（提交时的 key）"
         value={field.name}
+        validate={validateName}
         onCommit={(name) => {
-          if (/^[A-Za-z_$][\w$]*$/.test(name.trim())) onChange({ name: name.trim() });
+          onChange({ name });
         }}
       />
       <CommitInput
@@ -89,6 +95,7 @@ function FieldEditor({
           <CommitInput
             label="最小值"
             value={field.props?.min === undefined ? '' : String(field.props.min)}
+            validate={(text) => validateBound(text, field.props?.max, 'min')}
             onCommit={(text) => {
               onChange({ props: { ...field.props, min: parseNumber(text) } });
             }}
@@ -96,6 +103,7 @@ function FieldEditor({
           <CommitInput
             label="最大值"
             value={field.props?.max === undefined ? '' : String(field.props.max)}
+            validate={(text) => validateBound(text, field.props?.min, 'max')}
             onCommit={(text) => {
               onChange({ props: { ...field.props, max: parseNumber(text) } });
             }}
@@ -135,14 +143,23 @@ function parseOptions(text: string): SelectOption[] {
     .map((line) => line.trim())
     .filter(Boolean)
     .map((line) => {
-      const [label, value] = line.split('=');
-      return { label: (label ?? '').trim(), value: (value ?? label ?? '').trim() };
+      const separator = line.indexOf('=');
+      if (separator === -1) return { label: line, value: line };
+      return { label: line.slice(0, separator).trim(), value: line.slice(separator + 1).trim() };
     });
 }
 
 function parseNumber(text: string): number | undefined {
-  const value = Number(text);
-  return text.trim() === '' || Number.isNaN(value) ? undefined : value;
+  return text === '' ? undefined : Number(text);
+}
+
+function validateBound(text: string, other: unknown, bound: 'min' | 'max'): string | undefined {
+  const value = parseNumber(text);
+  if (value === undefined) return;
+  if (!Number.isFinite(value)) return '请输入有效数字';
+  if (typeof other !== 'number') return;
+  if (bound === 'min' && value > other) return '最小值不能大于最大值';
+  if (bound === 'max' && value < other) return '最大值不能小于最小值';
 }
 
 /** 输入框：本地编辑，失焦或回车才提交（一次编辑 = 一步撤销） */
@@ -150,12 +167,21 @@ function CommitInput({
   label,
   value,
   onCommit,
+  validate,
 }: {
   label: string;
   value: string;
   onCommit: (value: string) => void;
+  validate?: (value: string) => string | undefined;
 }) {
   const [draft, setDraft] = useState(value);
+  const trimmed = draft.trim();
+  const error = trimmed === value ? undefined : validate?.(trimmed);
+  const commit = () => {
+    if (error) return;
+    setDraft(trimmed);
+    if (trimmed !== value) onCommit(trimmed);
+  };
 
   return (
     <label className="property-field">
@@ -163,16 +189,15 @@ function CommitInput({
       <Input
         size="small"
         value={draft}
+        status={error ? 'error' : undefined}
+        aria-invalid={Boolean(error)}
         onChange={(event) => {
           setDraft(event.target.value);
         }}
-        onBlur={() => {
-          if (draft !== value) onCommit(draft);
-        }}
-        onPressEnter={() => {
-          if (draft !== value) onCommit(draft);
-        }}
+        onBlur={commit}
+        onPressEnter={commit}
       />
+      {error && <Typography.Text type="danger">{error}</Typography.Text>}
     </label>
   );
 }

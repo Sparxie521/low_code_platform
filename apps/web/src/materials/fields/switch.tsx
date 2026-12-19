@@ -19,5 +19,4 @@ export const switchMaterial: FieldMaterial = {
       disabled={disabled}
     />
   ),
-  designer: () => <Switch disabled />,
 };
