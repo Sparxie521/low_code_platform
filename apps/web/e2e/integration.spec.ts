@@ -15,11 +15,23 @@ test('新版表单：主平台入口 → 保存到 MySQL → 回读 → 手机�
   const designer = await openDesigner(page);
   await designer.getByText('单行文本', { exact: true }).first().click();
   const name = `整合表单-${randomUUID().slice(0, 8)}`;
-  page.once('dialog', (dialog) => dialog.accept(name));
-  const saved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/platform-api/api/forms') && response.request().method() === 'POST',
-  );
+  // 当前命名入口是「表单设置」弹窗，保存不再弹出原生 prompt
+  await designer.getByTitle('表单名称 / 说明').click();
+  const settings = designer.getByRole('dialog', { name: '表单设置' });
+  await expect(settings).toBeVisible();
+  await settings.getByLabel('表单名称').fill(name);
+  await settings.getByRole('button', { name: '保存设置', exact: true }).click();
+  await expect(settings).toBeHidden();
+  // 只匹配本次保存请求：避开 ensureFormId 静默创建的「未命名表单」
+  const saved = page.waitForResponse((response) => {
+    if (!response.url().endsWith('/platform-api/api/forms')) return false;
+    if (response.request().method() !== 'POST') return false;
+    try {
+      return (response.request().postDataJSON() as { name?: string } | null)?.name === name;
+    } catch {
+      return false;
+    }
+  });
   await designer.getByRole('button', { name: /保存$/ }).click();
   const response = await saved;
   expect(response.status()).toBe(201);
