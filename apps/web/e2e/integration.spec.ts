@@ -243,3 +243,48 @@ test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page 
     'COMPLETED',
   );
 });
+
+test('H06：已处理任务再次审批返回 TASK_ALREADY_COMPLETED；页面动作名 approve 兼容', async ({
+  request,
+}) => {
+  const applicant = { 'x-user-id': 'u-4001' };
+  const approver = { 'x-user-id': 'u-1001' };
+  const startInstance = async (reason: string) => {
+    const res = await request.post('/platform-api/api/instances', {
+      headers: applicant,
+      data: { flowDefId: 1, formData: { days: 1, reason }, clientMutationId: randomUUID() },
+    });
+    expect(res.status()).toBe(201);
+    return (await res.json()) as { id: number };
+  };
+  const findTask = async (instanceId: number) => {
+    const todo = (await (
+      await request.get('/platform-api/api/my-todo?assignee=u-1001')
+    ).json()) as { id: number; instanceId: number }[];
+    const task = todo.find((item) => item.instanceId === instanceId);
+    expect(task).toBeTruthy();
+    return task!;
+  };
+
+  // ① 运行页同款动作名（小写 approve）被接受
+  const inst = await startInstance('H06 复测-小写动作');
+  const task = await findTask(inst.id);
+  const first = await request.post(`/platform-api/api/tasks/${task.id}/act`, {
+    headers: approver,
+    data: { action: 'approve', clientMutationId: randomUUID() },
+  });
+  expect(first.status()).toBe(201);
+  const detail = (await (await request.get(`/platform-api/api/instances/${inst.id}`)).json()) as {
+    instance: { status: string };
+  };
+  expect(detail.instance.status).toBe('COMPLETED');
+
+  // ② 已处理任务再次提交：409 TASK_ALREADY_COMPLETED（不是 INSTANCE_NOT_RUNNING）
+  const again = await request.post(`/platform-api/api/tasks/${task.id}/act`, {
+    headers: approver,
+    data: { action: 'APPROVED', clientMutationId: randomUUID() },
+  });
+  expect(again.status()).toBe(409);
+  const errorBody = (await again.json()) as { error?: { code?: string; message?: string } };
+  expect(errorBody.error?.code).toBe('TASK_ALREADY_COMPLETED');
+});
