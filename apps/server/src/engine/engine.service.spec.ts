@@ -625,7 +625,9 @@ describe('EngineService', () => {
 
     it('已处理的任务返回 TASK_ALREADY_COMPLETED（H06）', async () => {
       tx.task.findUnique.mockResolvedValue(pendingTask({ status: 'APPROVED' }));
-      tx.flowInstance.findUnique.mockResolvedValue(runningInstance());
+      tx.flowInstance.findUnique.mockResolvedValue(
+        runningInstance({ status: 'COMPLETED' }),
+      );
 
       await expect(
         service.approveTask(1, 'APPROVED', { actorId: 'u-1001' }),

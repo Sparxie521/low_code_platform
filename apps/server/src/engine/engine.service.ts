@@ -426,6 +426,8 @@ export class EngineService {
           where: { id: task.instanceId },
         });
         if (!instance) throw new ApiError('INSTANCE_NOT_FOUND');
+        if (['APPROVED', 'REJECTED', 'ABSTAINED'].includes(task.status))
+          throw new ApiError('TASK_ALREADY_COMPLETED');
         if (instance.status !== 'RUNNING')
           throw new ApiError('INSTANCE_NOT_RUNNING');
 

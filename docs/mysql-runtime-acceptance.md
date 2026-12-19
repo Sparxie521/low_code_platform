@@ -80,3 +80,12 @@ cd apps/web
 $env:INTEGRATION_E2E = "1"
 pnpm exec playwright test e2e/integration.spec.ts -g "运行页（MySQL）"
 ```
+
+## 四、复测记录：页面审批 + H06（拉取 codex/mysql-my-done bdc0fa5 后）
+
+拉取 `codex/mysql-my-done` 最新提交 `bdc0fa5`（fix(server): align approval requests and H06 contract），合入 dev 后复测：
+
+1. **页面审批（运行页 · MySQL 后端）**：Playwright 走真实页面，身份 u-4001 发起「请假审批（示例）」→ 返回实例 **#4** → 切 u-1001 待办「处理」→ 同意 → 已办出现「实例 #4 · 主管审批 · 已同意」，`GET /api/instances/4` 为 `COMPLETED`。用例通过（12.6s）。
+2. **动作名兼容**：页面/接口使用小写 `approve` 也能被接受，实例推进到 `COMPLETED`（`bdc0fa5` 支持 approve/approved/reject/rejected/abstain/abstained 大小写与简写）。
+3. **H06（已处理任务再次提交）**：对已完成实例上的已同意任务再次 `POST /api/tasks/:id/act`，返回 **HTTP 409 + `error.code = TASK_ALREADY_COMPLETED`**（不再落到 `INSTANCE_NOT_RUNNING`）。新增 E2E「H06：已处理任务再次审批返回 TASK_ALREADY_COMPLETED；页面动作名 approve 兼容」通过（7.6s）。
+4. 回归：`apps/server` 单测 279 通过（含新增 controller 用例）；`pnpm verify` 全绿。
