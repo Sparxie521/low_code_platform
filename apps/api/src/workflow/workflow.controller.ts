@@ -82,6 +82,17 @@ export class WorkflowController {
     return this.workflow.create(body, requestKey(headers, body));
   }
 
+  /** 单步调试使用独立内存数据，不参与正式实例、待办和归档记录。 */
+  @Post('debug/instances')
+  createDebug(@Body() body: CreateInstanceDto) {
+    return this.workflow.createDebug(body);
+  }
+
+  @Get('debug/instances')
+  listDebug() {
+    return this.workflow.listDebug();
+  }
+
   /** 设计文档写的是 /api/instance/:id，这里两个路径都保留 */
   @Get('instance/:id')
   getInstanceAlias(@Param('id') id: string) {
@@ -169,5 +180,22 @@ export class WorkflowController {
     }
     // 引擎内部抛的都是带错误码的 ApiError，交给全局过滤器统一输出
     return this.workflow.act(id, body.actor, body.action, body.comment, body.formData);
+  }
+
+  @Post('debug/tasks/:id/act')
+  actDebug(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      actor?: string;
+      action?: TaskAction;
+      comment?: string;
+    },
+  ) {
+    if (!body.actor) throw new ApiError('VALIDATION_FAILED', '缺少 actor');
+    if (!body.action || !TASK_ACTIONS.includes(body.action)) {
+      throw new ApiError('VALIDATION_FAILED', 'action 只能是 approve / reject / abstain');
+    }
+    return this.workflow.actDebug(id, body.actor, body.action, body.comment);
   }
 }

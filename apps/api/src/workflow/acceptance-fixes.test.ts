@@ -174,6 +174,30 @@ describe('FT-06 字段权限：隐藏与可编辑、越权拦截', () => {
   });
 });
 
+describe('FT-08 单步调试数据隔离', () => {
+  it('调试审批不进入正式实例、待办、已办和持久化列表', () => {
+    const flow = chainFlow();
+    const productionCount = service.list().length;
+    const debug = service.createDebug({
+      title: 'FT-08 调试',
+      applicant: 'debug-yuhongyue',
+      formData: { X: 11 },
+      flow,
+    });
+    expect(service.list()).toHaveLength(productionCount);
+    expect(service.listDebug()).toContain(debug);
+
+    const task = debug.tasks[0]!;
+    service.actDebug(task.id, task.assignee, 'approve');
+    expect(service.list()).toHaveLength(productionCount);
+    expect(service.myTodo(task.assignee).some((item) => item.instanceId === debug.id)).toBe(false);
+    expect(service.myDone(task.assignee).some((item) => item.instanceId === debug.id)).toBe(false);
+    expect(service.listDebug().find((item) => item.id === debug.id)?.logs.at(-1)?.action).toBe(
+      'approve',
+    );
+  });
+});
+
 describe('ST-01 / ST-02 幂等键', () => {
   it('同一个请求键重复发起只生成一个实例', () => {
     const first = service.create(

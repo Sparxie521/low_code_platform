@@ -44,6 +44,10 @@ interface PublishedApp {
 export class WorkflowService implements OnModuleInit {
   private readonly instances = new Map<string, WorkflowInstance>();
 
+  /** 调试流程数据独立保存在内存，不进入正式实例文件。 */
+  private readonly debugInstances = new Map<string, WorkflowInstance>();
+  private readonly debugFlows = new Map<string, FlowDSL>();
+
   private readonly publications = new Map<string, PublishedApp>();
 
   /** 幂等键缓存：相同的 client-mutation-id / 请求键只生效一次（ST-01 / ST-02） */
@@ -181,6 +185,43 @@ export class WorkflowService implements OnModuleInit {
     this.instances.set(instance.id, instance);
     this.persist();
     return instance;
+  }
+
+  createDebug(dto: CreateInstanceDto): WorkflowInstance {
+    if (!dto.flow) throw new ApiError('VALIDATION_FAILED', '调试必须提供流程定义');
+    const flow = dto.flow;
+    const instance = createInstance(flow, {
+      title: dto.title ?? `调试-${flow.name}`,
+      applicant: dto.applicant ?? 'debug',
+      formData: dto.formData ?? {},
+    });
+    this.debugInstances.set(instance.id, instance);
+    this.debugFlows.set(instance.id, flow);
+    return instance;
+  }
+
+  actDebug(
+    taskId: string,
+    actor: string,
+    action: TaskAction,
+    comment?: string,
+  ) {
+    const instance = [...this.debugInstances.values()].find((item) =>
+      item.tasks.some((task) => task.id === taskId),
+    );
+    if (!instance) throw new ApiError('TASK_NOT_FOUND', `调试任务 ${taskId} 不存在`);
+    return actTask(
+      this.debugFlows.get(instance.id)!,
+      instance,
+      taskId,
+      actor,
+      action,
+      comment,
+    );
+  }
+
+  listDebug() {
+    return [...this.debugInstances.values()];
   }
 
   private load(): void {
