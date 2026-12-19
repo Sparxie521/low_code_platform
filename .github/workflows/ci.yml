@@ -55,7 +55,6 @@ jobs:
 
   e2e:
     name: 端到端用例（Playwright）
-    if: false  # TODO: 表单设计器合并后 e2e spec 需适配新 widget UI，暂时跳过
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

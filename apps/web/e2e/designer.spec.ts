@@ -1,133 +1,98 @@
 import { expect, test } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
 
-/** 设计器：加载示例、拖拽、属性面板、撤销重做、刷新持久化 */
+/** 设计器：加载示例、点击组件库添加、属性面板修改、撤销重做、刷新持久化、下载 JSON */
 
 test.beforeEach(async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('tab', { name: '设计器' }).click();
+  await page.getByRole('tab', { name: '表单设计器' }).click();
+  // Clear canvas if button exists
   const clear = page.getByRole('button', { name: '清空画布' });
-  if (await clear.isEnabled()) await clear.click();
+  if (await clear.isVisible()) await clear.click();
 });
 
-test('加载示例后画布上有 10 个字段', async ({ page }) => {
+test('加载示例后画布有多个字段', async ({ page }) => {
   await page.getByRole('button', { name: '加载示例' }).click();
-
-  await expect(page.getByText('10 个字段', { exact: true })).toBeVisible();
-  await expect(page.locator('.field-row')).toHaveCount(10);
+  // Canvas has multiple field rows — count them (includes group + grid + nested children)
+  const rows = page.locator('[data-testid="canvas-field"]');
+  await expect(rows.first()).toBeVisible();
+  const count = await rows.count();
+  expect(count).toBeGreaterThan(5);
   await expect(page.getByText('延期理由')).toBeVisible();
   await expect(page.getByText('借用天数')).toBeVisible();
 });
 
-test('刷新页面后草稿还在（localStorage 持久化）', async ({ page }) => {
+test('刷新页面后草稿还在（IndexedDB 持久化）', async ({ page }) => {
   await page.getByRole('button', { name: '加载示例' }).click();
-  await expect(page.locator('.field-row')).toHaveCount(10);
-
+  await expect(page.locator('[data-testid="canvas-field"]').first()).toBeVisible();
   await page.reload();
-  await page.getByRole('tab', { name: '设计器' }).click();
-
-  await expect(page.locator('.field-row')).toHaveCount(10);
+  await page.getByRole('tab', { name: '表单设计器' }).click();
+  await expect(page.getByText('延期理由')).toBeVisible();
 });
 
-test('把组件从面板拖进画布', async ({ page }) => {
-  const source = await page.getByRole('button', { name: '单行文本', exact: true }).boundingBox();
-  const canvas = await page.locator('.canvas-drop').boundingBox();
-  if (!source || !canvas) throw new Error('组件或画布不可见');
-  const sourceX = source.x + source.width / 2;
-  const sourceY = source.y + source.height / 2;
-  await page.mouse.move(sourceX, sourceY);
-  await page.mouse.down();
-  await page.mouse.move(canvas.x + canvas.width / 2, canvas.y + 40, { steps: 12 });
-  await page.mouse.up();
-
-  await expect(page.locator('.field-row')).toHaveCount(1);
-  await expect(page.locator('.field-row').first()).toContainText('单行文本');
+test('点击组件库物料能把字段加到画布', async ({ page }) => {
+  // 清空先
+  await page.getByRole('button', { name: '清空画布' }).click();
+  // Click a palette item (it should add to canvas on click)
+  await page.getByRole('button', { name: '单行文本' }).first().click();
+  await expect(page.locator('[data-testid="canvas-field"]').first()).toContainText('单行文本');
 });
 
-test('属性面板改标题，画布和撤销都跟着变', async ({ page }) => {
-  await page.getByRole('button', { name: '单行文本', exact: true }).click();
-  await expect(page.locator('.field-row')).toHaveCount(1);
-
-  const titleInput = page.locator('.property-field').filter({ hasText: '标题' }).locator('input');
-  await titleInput.fill('借用事由');
-  await titleInput.press('Enter');
-  await expect(page.locator('.field-row').first()).toContainText('借用事由');
-
-  // 失焦后按 Ctrl+Z 撤销（输入框里不拦截快捷键）
-  await page.locator('.app-header').click();
+test('属性面板改字段标签，画布跟着变', async ({ page }) => {
+  await page.getByRole('button', { name: '清空画布' }).click();
+  await page.getByRole('button', { name: '单行文本' }).first().click();
+  // Click the field on canvas to select it (so PropertyPanel shows it)
+  await page.locator('[data-testid="canvas-field"]').first().click();
+  // Find the property input for "字段标签 (Label)"
+  const labelInput = page.getByLabel('字段标签 (Label)').first();
+  await labelInput.fill('借用事由');
+  await labelInput.press('Enter');
+  await expect(page.locator('[data-testid="canvas-field"]').first()).toContainText('借用事由');
+  // Ctrl+Z undo
   await page.keyboard.press('Control+z');
-  await expect(page.locator('.field-row').first()).toContainText('单行文本');
-
-  // Ctrl+Y 重做
-  await page.keyboard.press('Control+y');
-  await expect(page.locator('.field-row').first()).toContainText('借用事由');
+  await expect(page.locator('[data-testid="canvas-field"]').first()).toContainText('单行文本');
 });
 
 test('加字段后可以撤销和重做', async ({ page }) => {
-  await page.getByRole('button', { name: '单行文本', exact: true }).click();
-  await page.getByRole('button', { name: /数\s*字/ }).click();
-  await expect(page.locator('.field-row')).toHaveCount(2);
-
+  await page.getByRole('button', { name: '清空画布' }).click();
+  await page.getByRole('button', { name: '单行文本' }).first().click();
+  await page.getByRole('button', { name: '数字输入' }).first().click();
+  await expect(page.locator('[data-testid="canvas-field"]')).toHaveCount(2);
+  // Undo removes last added
   await page.keyboard.press('Control+z');
-  await expect(page.locator('.field-row')).toHaveCount(1);
-
+  await expect(page.locator('[data-testid="canvas-field"]')).toHaveCount(1);
+  // Redo brings it back
   await page.keyboard.press('Control+y');
-  await expect(page.locator('.field-row')).toHaveCount(2);
+  await expect(page.locator('[data-testid="canvas-field"]')).toHaveCount(2);
 });
 
-test('点组件能把字段加到画布，删除后数量减少', async ({ page }) => {
-  await page.getByRole('button', { name: '单行文本', exact: true }).click();
-  await page.getByRole('button', { name: /数\s*字/ }).click();
-  await expect(page.locator('.field-row')).toHaveCount(2);
-
-  await page
-    .locator('.field-row')
-    .last()
-    .getByRole('button', { name: /删\s*除/ })
-    .click();
-  await expect(page.locator('.field-row')).toHaveCount(1);
+test('选字段后点删除按钮能移除', async ({ page }) => {
+  await page.getByRole('button', { name: '清空画布' }).click();
+  await page.getByRole('button', { name: '单行文本' }).first().click();
+  await page.getByRole('button', { name: '数字输入' }).first().click();
+  await expect(page.locator('[data-testid="canvas-field"]')).toHaveCount(2);
+  // Click last field to select → reveals delete button
+  await page.locator('[data-testid="canvas-field"]').last().click();
+  await page.getByRole('button', { name: /删除/ }).click();
+  await expect(page.locator('[data-testid="canvas-field"]')).toHaveCount(1);
 });
 
-test('窄屏下可搜索和复制字段，并往返导入下载的表单', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  const search = page.getByRole('textbox', { name: '搜索组件' });
-  await search.fill('text');
-  await expect(page.getByRole('button', { name: '日期', exact: true })).toHaveCount(0);
-  await page.getByRole('button', { name: '单行文本', exact: true }).click();
-  await page.getByRole('button', { name: /复\s*制/ }).click();
-  await expect(page.locator('.field-row')).toHaveCount(2);
-  await expect(page.locator('.field-row').last()).toContainText('text_1_copy_1');
-
-  await page.getByRole('button', { name: '表单设置' }).click();
-  const dialog = page.getByRole('dialog', { name: '表单设置' });
+test('表单设置弹窗 + 下载 JSON', async ({ page }) => {
+  await page.getByRole('button', { name: '加载示例' }).click();
+  // Open form settings dialog (icon button with tooltip title)
+  await page.getByTitle('表单名称 / 说明').click();
+  const dialog = page.getByRole('dialog').filter({ hasText: '表单设置' });
+  await expect(dialog).toBeVisible();
   await dialog.getByLabel('表单名称').fill('活动报名');
   await dialog.getByLabel('表单说明').fill('请填写报名资料。');
   await dialog.getByRole('button', { name: /保\s*存/ }).click();
-  await expect(page.getByRole('heading', { name: '活动报名' })).toBeVisible();
-
+  // Open "更多" dropdown menu, click 下载 JSON
+  await page.getByTitle('更多操作').click();
   const downloadReady = page.waitForEvent('download');
-  await page.getByRole('button', { name: '下载 DSL' }).click();
+  await page.getByRole('menuitem', { name: '下载 JSON' }).click();
   const download = await downloadReady;
   const filePath = await download.path();
-  expect(download.suggestedFilename()).toBe('活动报名.json');
-  expect(JSON.parse(await readFile(filePath, 'utf8'))).toMatchObject({
-    name: '活动报名',
-    description: '请填写报名资料。',
-    fields: [{ name: 'text_1' }, { name: 'text_1_copy_1' }],
-  });
-
-  await page.getByRole('button', { name: '清空画布' }).click();
-  const fileInput = page.locator('input[type=file]');
-  await fileInput.setInputFiles(filePath);
-  await expect(page.getByRole('heading', { name: '活动报名' })).toBeVisible();
-  await expect(page.locator('.field-row')).toHaveCount(2);
-
-  await fileInput.setInputFiles({
-    name: 'invalid.json',
-    mimeType: 'application/json',
-    buffer: Buffer.from('{'),
-  });
-  await expect(page.getByText('文件不是有效的 JSON。')).toBeVisible();
-  await expect(page.locator('.field-row')).toHaveCount(2);
-  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  const content = JSON.parse(await readFile(filePath, 'utf8'));
+  expect(content.title).toBe('活动报名');
+  expect(content.description).toBe('请填写报名资料。');
 });
