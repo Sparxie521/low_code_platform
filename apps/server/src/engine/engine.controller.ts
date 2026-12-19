@@ -88,6 +88,8 @@ export class EngineController {
       action?: string;
       actorId?: string;
       actor?: string;
+      formData?: Record<string, unknown>;
+      comment?: string;
       clientMutationId?: string;
     },
   ) {
@@ -112,6 +114,8 @@ export class EngineController {
       {
         actorId: headerActor || body.actorId || body.actor,
         clientMutationId: body.clientMutationId,
+        ...(body.formData !== undefined ? { formData: body.formData } : {}),
+        ...(body.comment !== undefined ? { comment: body.comment } : {}),
       },
     );
   }

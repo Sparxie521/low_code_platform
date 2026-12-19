@@ -74,6 +74,7 @@ describe('EngineService', () => {
       auditLog: { create: vi.fn().mockResolvedValue({}) },
     };
     prisma = {
+      auditLog: { findMany: vi.fn().mockResolvedValue([]) },
       task: { findMany: vi.fn(), findUnique: vi.fn() },
       flowInstance: { findUnique: vi.fn() },
       flowDefinition: { findUnique: vi.fn() },
@@ -149,6 +150,27 @@ describe('EngineService', () => {
         },
       });
     });
+  });
+
+  it('拒绝更改只读和隐藏字段，审批及审计均不写入', async () => {
+    const flow = baseFlow();
+    Object.assign(flow.nodes[1], {
+      fieldPermissions: [
+        { field: 'days', readonly: true },
+        { field: 'secret', readonly: false, hidden: true },
+      ],
+    });
+    tx.task.findUnique.mockResolvedValue(pendingTask());
+    tx.flowInstance.findUnique.mockResolvedValue(
+      runningInstance({ flowSnapshot: flow }),
+    );
+    for (const formData of [{ days: 7 }, { secret: 'new' }]) {
+      await expect(
+        service.approveTask(1, 'APPROVED', { formData }),
+      ).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    }
+    expect(tx.task.updateMany).not.toHaveBeenCalled();
+    expect(tx.auditLog.create).not.toHaveBeenCalled();
   });
 
   describe('startProcess', () => {
