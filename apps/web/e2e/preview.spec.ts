@@ -52,33 +52,36 @@ test('借用天数 > 7 时延期理由显示且必填', async ({ page }) => {
   // 且有必填标记（Form.Item 会显示红色星号）
   await expect(delayItem.locator('.ant-form-item-required')).toBeVisible();
   // 点「验证 & 提交」，应该被必填校验拦住
-  await page.getByRole('dialog').filter({ hasText: '表单预览' })
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: '表单预览' })
     .getByRole('button', { name: /验证/ })
     .click();
-  await expect(page.locator('.ant-form-item-explain-error').filter({ hasText: '请输入延期理由' })).toBeVisible();
+  await expect(
+    page.locator('.ant-form-item-explain-error').filter({ hasText: '请输入延期理由' }),
+  ).toBeVisible();
 });
 
 test('借用天数 = 3 时延期理由隐藏，验证通过', async ({ page }) => {
   // 先填必填项：设备名称
   await field(page, '设备名称').locator('input').fill('投影仪');
-  // 选申请人（必填）——click select → wait for option → 选 "尉贺"
+  // 选申请人（必填）——下拉里的 option 有隐藏副本，必须限定在展开中的 dropdown 内
+  const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
   const applicantSelect = field(page, '申请人').locator('.ant-select');
   await applicantSelect.click();
-  const optYuHe = page.getByRole('option', { name: '尉贺' });
-  await optYuHe.waitFor({ state: 'visible', timeout: 8000 });
-  await optYuHe.click();
-  // 选设备类型（必填）——click select → wait for option → 选 "投影仪"
+  await dropdown.locator('.ant-select-item-option').filter({ hasText: '尉贺' }).first().click();
+  // 选设备类型（必填）——同一套下拉：点开 → 在展开的 dropdown 里选 "投影仪"
   const deviceTypeSelect = field(page, '设备类型').locator('.ant-select');
   await deviceTypeSelect.click();
-  const optProjector = page.getByRole('option', { name: '投影仪' });
-  await optProjector.waitFor({ state: 'visible', timeout: 8000 });
-  await optProjector.click();
+  await dropdown.locator('.ant-select-item-option').filter({ hasText: '投影仪' }).first().click();
   // 借用天数 = 3（≤7）——show 规则不匹配，延期理由应该隐藏
   const daysInput = field(page, '借用天数').locator('input');
   await daysInput.fill('3');
   await daysInput.blur();
   // 验证提交通过
-  await page.getByRole('dialog').filter({ hasText: '表单预览' })
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: '表单预览' })
     .getByRole('button', { name: /验证/ })
     .click();
   await expect(page.getByText('校验通过')).toBeVisible();

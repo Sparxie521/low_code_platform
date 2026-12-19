@@ -28,13 +28,18 @@ test('刷新页面后草稿还在（IndexedDB 持久化）', async ({ page }) =>
   // 先确保有草稿 —— 点加载示例，等 Canvas 有东西
   await page.getByRole('button', { name: '加载示例' }).click();
   await page.locator('[data-testid="canvas-field"]').first().waitFor({ state: 'visible' });
+  // 草稿是字段变化后 300ms 防抖才落盘，等写入完成再刷新，否则必然读到空草稿
+  await page.waitForFunction(() => localStorage.getItem('form_designer_draft_v1') !== null);
   // reload —— 等整个应用加载完（不是仅 domcontentloaded）
   await page.reload({ waitUntil: 'load' });
   // 等 Tab 出现再点 —— Widget 异步恢复 IndexedDB 草稿需要时间
   await page.getByRole('tab', { name: '表单设计器' }).waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: '表单设计器' }).click();
   // 等 Canvas 第一个字段出现 —— 这说明草稿已恢复
-  await page.locator('[data-testid="canvas-field"]').first().waitFor({ state: 'visible', timeout: 15000 });
+  await page
+    .locator('[data-testid="canvas-field"]')
+    .first()
+    .waitFor({ state: 'visible', timeout: 15000 });
   await expect(page.getByText('延期理由')).toBeVisible();
 });
 
