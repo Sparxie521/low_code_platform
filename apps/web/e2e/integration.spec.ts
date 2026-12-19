@@ -3,13 +3,12 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.skip(!process.env.INTEGRATION_E2E, '需要迁移并初始化的独立 MySQL 测试库');
 
-async function openDesigner(page: Page) {
+async function openDesigner(page: Page, standalone = false) {
   await page.addInitScript(() => localStorage.setItem('form_designer_username', 'admin'));
-  await page.goto('/');
-  await page.getByRole('tab', { name: '新版表单', exact: true }).click();
-  const designer = page.frameLocator('iframe[title="新版表单设计器"]');
-  await expect(designer.getByRole('heading', { name: '组件库' })).toBeVisible();
-  return designer;
+  await page.goto(standalone ? 'http://127.0.0.1:5175/form-designer/' : '/');
+  if (!standalone) await page.getByRole('tab', { name: '表单设计器', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '组件库' })).toBeVisible();
+  return page;
 }
 
 test('新版表单：主平台入口 → 保存到 MySQL → 回读 → 手机预览', async ({ page }) => {
@@ -39,7 +38,7 @@ test('新版表单：主平台入口 → 保存到 MySQL → 回读 → 手机�
 });
 
 test('新版流程：表单桥接 → 数据库发布 → 从发布快照导出 React ZIP', async ({ page }) => {
-  const designer = await openDesigner(page);
+  const designer = await openDesigner(page, true);
   await designer.getByText('单行文本', { exact: true }).first().click();
   await designer.getByRole('tab', { name: '流程设计器', exact: true }).click();
   const flow = designer.frameLocator('iframe[title="流程设计器"]');
@@ -150,7 +149,7 @@ test('数据库后端：发起幂等 → 待办 → 审批完成 → 持久化�
 
 test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByRole('tab', { name: '申请与审批', exact: true }).click();
   await expect(page.getByText('运行数据源')).toBeVisible();
 
   // 切到申请人 u-4001
@@ -547,7 +546,7 @@ test('撤销申请、代理待办与 my-todo 新字段（4f5fa68）', async ({ r
 
 test('运行页（MySQL）：发起人撤销申请', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByRole('tab', { name: '申请与审批', exact: true }).click();
   const identity = page
     .locator('.ant-card')
     .filter({ hasText: '当前身份' })

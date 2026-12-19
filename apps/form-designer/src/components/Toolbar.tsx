@@ -236,9 +236,10 @@ export const Toolbar: React.FC = () => {
 
   const flushOfflineSync = useCallback(async () => {
     const pending = await getOfflinePending();
-    if (pending.length === 0) return;
+    const last = pending.at(-1);
+    if (!last) return;
 
-    const ensured = await ensureFormId(pending[pending.length - 1].fields);
+    const ensured = await ensureFormId(last.fields);
     if (ensured === null) return;
 
     const syncedIds: number[] = [];
@@ -388,7 +389,10 @@ export const Toolbar: React.FC = () => {
       const obj = JSON.parse(sampleText) as { fields: unknown[] };
       if (Array.isArray(obj.fields)) {
         dispatch(loadFields(obj.fields as never));
-        setFormInfo({ name: '设备借用申请表', description: '用于演示分组容器、栅格布局和联动规则' });
+        setFormInfo({
+          name: '设备借用申请表',
+          description: '用于演示分组容器、栅格布局和联动规则',
+        });
         message.success('已加载设备借用申请示例，可点「预览」查看效果');
       }
     } catch {

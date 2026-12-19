@@ -17,11 +17,7 @@ import type {
 const OPTION_TYPES = new Set(['select', 'radio', 'checkbox']);
 
 /** 根据类型返回默认值控件 */
-function renderDefaultValueControl(
-  type: string,
-  value: unknown,
-  onChange: (v: unknown) => void,
-) {
+function renderDefaultValueControl(type: string, value: unknown, onChange: (v: unknown) => void) {
   switch (type) {
     case 'input':
     case 'textarea':
@@ -74,7 +70,9 @@ function renderDefaultValueControl(
       return (
         <InputNumber
           placeholder="可选"
-          value={typeof value === 'number' || typeof value === 'boolean' ? (value as number) : undefined}
+          value={
+            typeof value === 'number' || typeof value === 'boolean' ? (value as number) : undefined
+          }
           onChange={(v) => onChange(v === undefined ? undefined : v)}
           style={{ width: '100%' }}
         />
@@ -191,7 +189,9 @@ export const PropertyPanel: React.FC = () => {
     value: FieldRule[Key],
   ) => {
     const newRules = [...rules];
-    newRules[index] = { ...newRules[index], [key]: value };
+    const current = newRules[index];
+    if (!current) return;
+    newRules[index] = { ...current, [key]: value };
     update({ rules: newRules });
   };
 
@@ -265,7 +265,13 @@ export const PropertyPanel: React.FC = () => {
                     />
                   </div>
                 ))}
-                <Button type="dashed" block size="small" icon={<PlusOutlined />} onClick={handleAddOption}>
+                <Button
+                  type="dashed"
+                  block
+                  size="small"
+                  icon={<PlusOutlined />}
+                  onClick={handleAddOption}
+                >
                   添加选项
                 </Button>
               </Space>
@@ -329,10 +335,8 @@ export const PropertyPanel: React.FC = () => {
           <>
             <Divider plain>默认值</Divider>
             <Form.Item label="初次加载时的值">
-              {renderDefaultValueControl(
-                field.type,
-                field.defaultValue,
-                (v) => update({ defaultValue: v }),
+              {renderDefaultValueControl(field.type, field.defaultValue, (v) =>
+                update({ defaultValue: v }),
               )}
             </Form.Item>
           </>

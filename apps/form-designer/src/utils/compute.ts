@@ -59,11 +59,11 @@ function tokenize(src: string): Token[] {
   const s = src.replace(/\s+/g, '');
 
   while (i < s.length) {
-    const ch = s[i];
+    const ch = s.charAt(i);
 
     if (/[0-9.]/.test(ch)) {
       let j = i;
-      while (j < s.length && /[0-9.]/.test(s[j])) j++;
+      while (j < s.length && /[0-9.]/.test(s.charAt(j))) j++;
       tokens.push({ type: 'num', value: parseFloat(s.slice(i, j)) });
       i = j;
       continue;
@@ -71,7 +71,7 @@ function tokenize(src: string): Token[] {
 
     if (/[a-zA-Z_]/.test(ch)) {
       let j = i;
-      while (j < s.length && /[a-zA-Z0-9_.]/.test(s[j])) j++;
+      while (j < s.length && /[a-zA-Z0-9_.]/.test(s.charAt(j))) j++;
       tokens.push({ type: 'ident', value: s.slice(i, j) });
       i = j;
       continue;
