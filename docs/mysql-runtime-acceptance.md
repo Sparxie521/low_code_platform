@@ -26,6 +26,8 @@
 
 ## 二、联调时发现的后端差异（需后端对齐）
 
+> 2026-12-19 更新：`codex/mysql-my-done` f676352 已补齐下列第 3、4 项与字段权限（详见文末「五、字段权限与审批意见接入」）。仍待对齐：第 1 项（my-todo 标题/节点名）、第 2 项（act 响应结构统一）、第 5 项（代理审批进入代理人待办）；第 6 项已由前端兼容。
+
 1. `GET /api/my-todo` 返回的是 Task 原表行（`id/instanceId/nodeId/assignee/batch/status/createdAt`），没有标题、节点名、表单摘要。前端目前对每条待办再请求一次 `GET /api/instances/:id` 拼出标题与节点名（N+1 请求，演示规模可以）。建议 my-todo 直接带 `title`、`nodeName`（或 `instanceStub`）。
 2. `POST /api/tasks/:id/act` 的响应结构不固定：整单结束时返回 FlowInstance，会签等待/驳回/迟到时返回 `{ message }`。前端已改为忽略响应体、统一重新 `GET /api/instances/:id`。建议固定返回同一结构。
 3. **审批意见（comment）目前不落库**：`task` 表没有 comment 字段，`approveTask` 也不接收 comment 入参。运行页的文本框目前只作为「转交原因」使用；如果需要审批意见可追溯，请在 Task 或 AuditLog 落库并在详情返回。
@@ -89,3 +91,15 @@ pnpm exec playwright test e2e/integration.spec.ts -g "运行页（MySQL）"
 2. **动作名兼容**：页面/接口使用小写 `approve` 也能被接受，实例推进到 `COMPLETED`（`bdc0fa5` 支持 approve/approved/reject/rejected/abstain/abstained 大小写与简写）。
 3. **H06（已处理任务再次提交）**：对已完成实例上的已同意任务再次 `POST /api/tasks/:id/act`，返回 **HTTP 409 + `error.code = TASK_ALREADY_COMPLETED`**（不再落到 `INSTANCE_NOT_RUNNING`）。新增 E2E「H06：已处理任务再次审批返回 TASK_ALREADY_COMPLETED；页面动作名 approve 兼容」通过（7.6s）。
 4. 回归：`apps/server` 单测 279 通过（含新增 controller 用例）；`pnpm verify` 全绿。
+
+## 五、字段权限与审批意见接入（codex/mysql-my-done f676352）
+
+合并 `f676352 feat(server): honor approval field permissions and record comments` 后，运行页（MySQL）已接入：
+
+- **字段权限**：`GET /platform-api/api/instances/:id` 返回 `fieldPermissions: [{ field, readonly?, hidden? }]`（当前节点）
+  - 运行页详情表单按此渲染：`hidden` 字段不显示；`readonly: true` 或未显式配置 `readonly: false` 的字段置灰；`readonly: false` 且非隐藏的字段可编辑
+  - 页面审批提交时把当前表单值连同 `comment` 一起发给 `POST /platform-api/api/tasks/:id/act`；未改动字段原样回传，服务端只校验发生变化的字段
+  - 服务端规则：有改动的字段必须在该节点显式配置 `readonly: false` 且不是隐藏字段，否则返回 **403 `FORBIDDEN`**（`details: [{field, reason}]`），原数据与任务状态不变
+- **审批意见**：`act` 接收 `comment` 并写入审计日志；`GET /api/instances/:id` 的 `tasks[].comment`、`GET /api/my-done` 的 `comment` 都会返回；运行页任务时间轴与「已办」列表展示意见
+- **详情新增顶层 `logs` 与 `ccRecords`**：运行页「审批记录」按 `action / actorId / createdAt / detail` 展示原始审计记录（TASK_APPROVAL / DELEGATED_APPROVAL / LATE_APPROVAL / TRANSFER_* 等映射为中文，detail 中 action、nodeId、principal、comment、reason 等拼成摘要）；「抄送记录」展示节点、接收人与时间，无则显示“无抄送”
+- **回归**：整合 E2E 新增「字段权限与审批意见」用例（改只读/隐藏字段 403、原样回传+可改字段保存、comment 落库到 tasks[].comment / logs / my-done、详情返回 fieldPermissions/logs/ccRecords）；原「运行页（MySQL）发起→审批→查看已办」用例补充意见输入与已办意见断言。空 MySQL 库下 **integration.spec.ts 6 条全部通过**。
