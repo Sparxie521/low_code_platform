@@ -36,6 +36,8 @@ import {
   type PlatformAction,
   type PlatformDetail,
   type PlatformDoneRow,
+  type PlatformAuditLog,
+  type PlatformCcRecord,
   type PlatformFlow,
   type PlatformForm,
   type PlatformTodoTask,
@@ -67,6 +69,47 @@ const ACTION_TEXT: Record<PlatformAction, string> = {
   REJECTED: '驳回',
   ABSTAINED: '弃权',
 };
+
+const LOG_ACTION_TEXT: Record<string, string> = {
+  TASK_APPROVAL: '审批',
+  DELEGATED_APPROVAL: '代理审批',
+  LATE_APPROVAL: '迟到意见（仅记日志）',
+  TRANSFER_CREATE: '发起转交',
+  TRANSFER_ACCEPT: '接受转交',
+  TRANSFER_REJECT: '拒绝转交',
+  TRANSFER_EXPIRED: '转交到期退回',
+  INSTANCE_START: '发起',
+  TASK_APPROVAL_WITH_FORM: '审批（带字段修改）',
+};
+
+function describeLog(
+  log: PlatformAuditLog,
+  userLabel: (name: string | undefined | null) => string,
+) {
+  const parts: string[] = [];
+  const detail =
+    log.detail && typeof log.detail === 'object' && !Array.isArray(log.detail)
+      ? (log.detail as Record<string, unknown>)
+      : undefined;
+  if (detail?.action) {
+    const act = String(detail.action);
+    parts.push(ACTION_TEXT[act as PlatformAction] ?? act);
+  }
+  if (detail?.nodeId) parts.push(`节点 ${String(detail.nodeId)}`);
+  if (detail?.principal && detail.principal !== log.actorId) {
+    parts.push(`原审批人 ${userLabel(String(detail.principal))}`);
+  }
+  if (detail?.toUser) parts.push(`转给 ${userLabel(String(detail.toUser))}`);
+  if (detail?.comment) parts.push(`意见：${String(detail.comment)}`);
+  if (detail?.reason) parts.push(`原因：${String(detail.reason)}`);
+  for (const [key, value] of Object.entries(detail ?? {})) {
+    if (['action', 'nodeId', 'principal', 'toUser', 'comment', 'reason'].includes(key)) continue;
+    if (value === null || value === undefined || value === '') continue;
+    parts.push(`${key}: ${typeof value === 'object' ? JSON.stringify(value) : String(value)}`);
+  }
+  const title = LOG_ACTION_TEXT[log.action] ?? log.action;
+  return `${title}${parts.length > 0 ? ` · ${parts.join(' · ')}` : ''}`;
+}
 
 function errorText(error: unknown): string {
   return error instanceof ApiClientError ? error.toDisplay() : String(error);
@@ -100,6 +143,7 @@ export function MySQLRuntimePage() {
   const [transfers, setTransfers] = useState<PlatformTransferRequest[]>([]);
   const [detail, setDetail] = useState<PlatformDetail | null>(null);
   const [comment, setComment] = useState('');
+  const [formValues, setFormValues] = useState<Record<string, unknown>>({});
   const [transferTo, setTransferTo] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState<string | null>(null);
@@ -196,6 +240,7 @@ export function MySQLRuntimePage() {
     try {
       const next = await getPlatformDetail(instanceId);
       setDetail(next);
+      setFormValues(next.instance.formSnapshot ?? {});
       setComment('');
       setTransferTo(undefined);
     } catch (error) {
@@ -230,14 +275,30 @@ export function MySQLRuntimePage() {
     }
     setBusy(true);
     try {
-      await actPlatformTask({ taskId: activeTask.id, actor: currentUser, action });
+      // 未改动字段原样回传即可（后端只校验发生变化的字段）；可编辑字段必须显式 readonly:false
+      const payload = { ...(detail.instance.formSnapshot ?? {}), ...formValues };
+      const fresh = await actPlatformTask({
+        taskId: activeTask.id,
+        actor: currentUser,
+        action,
+        formData: payload,
+        comment: comment.trim() || undefined,
+      });
+      void fresh;
       message.success(`已${ACTION_TEXT[action]}`);
       setComment('');
       await refresh(currentUser);
-      setDetail(await getPlatformDetail(detail.instance.id));
+      const nextDetail = await getPlatformDetail(detail.instance.id);
+      setDetail(nextDetail);
+      setFormValues(nextDetail.instance.formSnapshot ?? {});
     } catch (error) {
       message.error(errorText(error));
       await refresh(currentUser);
+      try {
+        setDetail(await getPlatformDetail(detail.instance.id));
+      } catch {
+        // 忽略重查失败
+      }
     } finally {
       setBusy(false);
     }
@@ -427,7 +488,7 @@ export function MySQLRuntimePage() {
                 </Tag>
               </Space>
             }
-            description={`实例 #${item.instanceId} · ${String(item.handledAt).slice(0, 19).replace('T', ' ')}`}
+            description={`实例 #${item.instanceId} · ${String(item.handledAt).slice(0, 19).replace('T', ' ')}${item.comment ? ` · 意见：${item.comment}` : ''}`}
           />
         </List.Item>
       )}
@@ -564,10 +625,13 @@ export function MySQLRuntimePage() {
               <Title level={5}>表单数据</Title>
               {detailSchema ? (
                 <FormRenderer
-                  key={`${detail.instance.id}`}
+                  key={`${detail.instance.id}-${activeTask?.id ?? 'view'}-${detail.fieldPermissions?.length ?? 0}`}
                   schema={detailSchema}
-                  readOnly
+                  readOnly={!activeTask}
+                  hideSubmit
+                  fieldPermissions={detail.fieldPermissions}
                   initialValues={detail.instance.formSnapshot ?? {}}
+                  onValuesChange={(next) => setFormValues((prev) => ({ ...prev, ...next }))}
                 />
               ) : (
                 <pre className="json-block">
@@ -575,6 +639,26 @@ export function MySQLRuntimePage() {
                 </pre>
               )}
             </div>
+
+            {detail.fieldPermissions && detail.fieldPermissions.length > 0 ? (
+              <Text type="secondary">
+                当前节点字段权限 · 只读：
+                {detail.fieldPermissions
+                  .filter((item) => item.readonly === true)
+                  .map((item) => item.field)
+                  .join('、') || '无'}
+                ；隐藏：
+                {detail.fieldPermissions
+                  .filter((item) => item.hidden === true)
+                  .map((item) => item.field)
+                  .join('、') || '无'}
+                ；可编辑：
+                {detail.fieldPermissions
+                  .filter((item) => item.readonly === false && !item.hidden)
+                  .map((item) => item.field)
+                  .join('、') || '无'}
+              </Text>
+            ) : null}
 
             <div>
               <Title level={5}>节点进度与任务记录</Title>
@@ -590,9 +674,59 @@ export function MySQLRuntimePage() {
                           : 'gray',
                   children: `${nodeNameOf(task.nodeId)} · ${userLabel(task.assignee)} · ${
                     TASK_STATUS[task.status]?.text ?? task.status
-                  }${task.originAssignee ? `（原 ${userLabel(task.originAssignee)}）` : ''} · 第 ${task.batch} 批`,
+                  }${task.originAssignee ? `（原 ${userLabel(task.originAssignee)}）` : ''} · 第 ${task.batch} 批${
+                    task.comment ? ` · 意见：${task.comment}` : ''
+                  }`,
                 }))}
               />
+            </div>
+
+            <div>
+              <Title level={5}>审批记录</Title>
+              {detail.logs && detail.logs.length > 0 ? (
+                <Timeline
+                  items={detail.logs.map((log, index) => ({
+                    key: `${log.id ?? index}`,
+                    color:
+                      log.action === 'LATE_APPROVAL'
+                        ? 'gray'
+                        : log.action === 'TASK_APPROVAL' || log.action === 'DELEGATED_APPROVAL'
+                          ? 'green'
+                          : 'blue',
+                    children: `${String(log.createdAt).slice(0, 19).replace('T', ' ')} · ${userLabel(log.actorId)} · ${describeLog(log, userLabel)}`,
+                  }))}
+                />
+              ) : (
+                <Text type="secondary">暂无审批记录</Text>
+              )}
+            </div>
+
+            <div>
+              <Title level={5}>抄送记录</Title>
+              {Array.isArray(detail.ccRecords) && detail.ccRecords.length > 0 ? (
+                <List
+                  size="small"
+                  dataSource={detail.ccRecords as PlatformCcRecord[]}
+                  renderItem={(record) => (
+                    <List.Item>
+                      <Space size={8} wrap>
+                        <Tag>{record.nodeName ?? record.nodeId ?? '抄送'}</Tag>
+                        <Text>
+                          {(record.recipients ?? []).map((name) => userLabel(name)).join('、') ||
+                            '—'}
+                        </Text>
+                        <Text type="secondary">
+                          {String(record.at ?? '')
+                            .slice(0, 19)
+                            .replace('T', ' ')}
+                        </Text>
+                      </Space>
+                    </List.Item>
+                  )}
+                />
+              ) : (
+                <Text type="secondary">无抄送</Text>
+              )}
             </div>
 
             {activeTask ? (
@@ -605,7 +739,7 @@ export function MySQLRuntimePage() {
                   <Input.TextArea
                     rows={2}
                     value={comment}
-                    placeholder="转交原因（可空；MySQL 后端暂不保存审批意见文本）"
+                    placeholder="审批意见 / 转交原因（可空）"
                     onChange={(event) => setComment(event.target.value)}
                   />
                   <Space wrap>

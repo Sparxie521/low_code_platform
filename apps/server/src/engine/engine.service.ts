@@ -9,6 +9,11 @@ import { IdempotencyService } from '../common/idempotency.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 interface DslNode {
+  fieldPermissions?: Array<{
+    field: string;
+    readonly?: boolean;
+    hidden?: boolean;
+  }>;
   id: string;
   type: string;
   name?: string;
@@ -40,6 +45,8 @@ interface StartOptions {
 }
 
 interface ActOptions {
+  formData?: Record<string, unknown>;
+  comment?: string;
   actorId?: string;
   clientMutationId?: string;
 }
@@ -329,6 +336,7 @@ export class EngineService {
                 snapshot?.nodes?.find((node) => node.id === task.nodeId)
                   ?.name || task.nodeId,
               status: task.status,
+              comment: (log?.detail as { comment?: string } | null)?.comment,
               // Older self approvals did not record a separate handling timestamp.
               handledAt: (log?.createdAt ?? task.createdAt).toISOString(),
               instanceStatus: instance.status,
@@ -353,6 +361,24 @@ export class EngineService {
       where: { instanceId: id },
       orderBy: { id: 'asc' },
     });
+    const logs = await this.prisma.auditLog.findMany({
+      where: {
+        OR: [
+          {
+            objectType: 'task',
+            objectId: { in: tasks.map((task) => String(task.id)) },
+          },
+          { objectType: 'flowInstance', objectId: String(id) },
+        ],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    const taskComments = new Map<string, string>();
+    for (const log of logs) {
+      const comment = (log.detail as { comment?: string } | null)?.comment;
+      if (log.objectType === 'task' && typeof comment === 'string')
+        taskComments.set(log.objectId, comment);
+    }
     const published = instance.flowVersionId
       ? await this.prisma.publishedVersion.findUnique({
           where: { id: instance.flowVersionId },
@@ -374,8 +400,17 @@ export class EngineService {
     }
     return {
       instance,
-      tasks,
+      tasks: tasks.map((task) =>
+        taskComments.has(String(task.id))
+          ? { ...task, comment: taskComments.get(String(task.id)) }
+          : task,
+      ),
+      logs,
       flowSnapshot,
+      fieldPermissions:
+        flowSnapshot.nodes.find((node) => node.id === instance.currentNode)
+          ?.fieldPermissions ?? [],
+      ccRecords: instance.ccRecords,
       publishedVersion: published
         ? {
             id: published.id,
@@ -414,10 +449,27 @@ export class EngineService {
     options: ActOptions = {},
   ) {
     const actor = await this.accounts.requireUser(options.actorId);
+    if (options.comment !== undefined && typeof options.comment !== 'string')
+      throw new ApiError('VALIDATION_ERROR', '审批意见必须是字符串');
+    if (
+      options.formData !== undefined &&
+      (!options.formData ||
+        typeof options.formData !== 'object' ||
+        Array.isArray(options.formData))
+    )
+      throw new ApiError('VALIDATION_ERROR', 'formData 必须是对象');
     return this.idempotency.run({
       key: options.clientMutationId,
       scope: 'task.act',
-      body: { taskId, action, actorId: actor.username },
+      body: {
+        taskId,
+        action,
+        actorId: actor.username,
+        ...(options.formData !== undefined
+          ? { formData: options.formData }
+          : {}),
+        ...(options.comment !== undefined ? { comment: options.comment } : {}),
+      },
       execute: async (tx) => {
         const task = await tx.task.findUnique({ where: { id: taskId } });
         if (!task) throw new ApiError('TASK_NOT_FOUND');
@@ -471,12 +523,42 @@ export class EngineService {
           actedBy = actor.username;
         }
 
+        const snapshot = instance.flowSnapshot as unknown as Dsl;
+        const existingData = (instance.formSnapshot ?? {}) as Record<
+          string,
+          unknown
+        >;
+        const formData = { ...existingData };
+        const permissions =
+          snapshot?.nodes?.find((node) => node.id === task.nodeId)
+            ?.fieldPermissions ?? [];
+        for (const [field, value] of Object.entries(options.formData ?? {})) {
+          if (JSON.stringify(value) === JSON.stringify(existingData[field]))
+            continue;
+          const permission = permissions.find((item) => item.field === field);
+          if (
+            permission?.readonly !== false ||
+            permission.hidden ||
+            ['__proto__', 'constructor', 'prototype'].includes(field)
+          ) {
+            throw new ApiError('FORBIDDEN', '字段不可编辑', [
+              { field, reason: '字段在当前节点只读、隐藏或未授权编辑' },
+            ]);
+          }
+          formData[field] = value;
+        }
         const updated = await tx.task.updateMany({
           where: { id: taskId, status: 'PENDING' },
           data: { status: action },
         });
         // 并发竞态：读取后被他人处理 → 视为已结束（H06）
         if (updated.count === 0) throw new ApiError('TASK_ALREADY_COMPLETED');
+        if (options.formData !== undefined) {
+          await tx.flowInstance.update({
+            where: { id: instance.id },
+            data: { formSnapshot: formData as never },
+          });
+        }
 
         await tx.auditLog.create({
           data: {
@@ -487,7 +569,14 @@ export class EngineService {
                 : 'DELEGATED_APPROVAL',
             objectType: 'task',
             objectId: String(taskId),
-            detail: { principal: task.assignee, action, nodeId: task.nodeId },
+            detail: {
+              principal: task.assignee,
+              action,
+              nodeId: task.nodeId,
+              ...(options.comment !== undefined
+                ? { comment: options.comment }
+                : {}),
+            },
           },
         });
 
@@ -559,7 +648,15 @@ export class EngineService {
             edges: [],
           }) as unknown as Dsl;
         }
-        const formData = instance.formSnapshot as Record<string, unknown>;
+        await tx.task.updateMany({
+          where: {
+            instanceId: task.instanceId,
+            nodeId: task.nodeId,
+            batch: task.batch,
+            status: 'PENDING',
+          },
+          data: { status: 'CANCELLED' },
+        });
         return this.moveToNextNode(
           tx,
           task.instanceId,

@@ -56,6 +56,12 @@ export interface PlatformInstance {
   updatedAt?: string;
 }
 
+export interface PlatformFieldPermission {
+  field: string;
+  readonly?: boolean;
+  hidden?: boolean;
+}
+
 export interface PlatformTask {
   id: number;
   instanceId: number;
@@ -64,13 +70,36 @@ export interface PlatformTask {
   originAssignee?: string | null;
   batch: number;
   status: string;
+  comment?: string;
   createdAt?: string;
+}
+
+export interface PlatformAuditLog {
+  id?: number;
+  actorId?: string | null;
+  action: string;
+  objectType?: string;
+  objectId?: string;
+  detail?: Record<string, unknown> | null;
+  createdAt: string;
+}
+
+export interface PlatformCcRecord {
+  at?: string;
+  nodeId?: string;
+  nodeName?: string;
+  recipients?: string[];
 }
 
 export interface PlatformDetail {
   instance: PlatformInstance;
   tasks: PlatformTask[];
   flowSnapshot?: PlatformFlow['dslJson'];
+  /** 当前节点的字段权限：未配置 readonly:false 的字段不可编辑，hidden 不可见 */
+  fieldPermissions?: PlatformFieldPermission[];
+  /** 原始审计记录（按 action / actorId / createdAt / detail 展示） */
+  logs?: PlatformAuditLog[];
+  ccRecords?: PlatformCcRecord[];
   publishedVersion?: {
     id: number;
     version: number;
@@ -91,6 +120,7 @@ export interface PlatformDoneRow {
   title: string;
   nodeName: string;
   status: 'APPROVED' | 'REJECTED' | 'ABSTAINED';
+  comment?: string;
   handledAt: string;
   instanceStatus: string;
 }
@@ -168,11 +198,19 @@ export function actPlatformTask(input: {
   taskId: number;
   actor: string;
   action: PlatformAction;
+  /** 审批表单数据：未改动的字段可原样回传；有改动必须 readonly:false 且非 hidden */
+  formData?: Record<string, unknown>;
+  comment?: string;
 }): Promise<unknown> {
   return requestJSON<unknown>(`${PLATFORM_BASE}/tasks/${input.taskId}/act`, {
     method: 'POST',
     headers: userHeaders(input.actor),
-    body: { action: input.action, clientMutationId: mutationId() },
+    body: {
+      action: input.action,
+      clientMutationId: mutationId(),
+      ...(input.formData !== undefined ? { formData: input.formData } : {}),
+      ...(input.comment !== undefined ? { comment: input.comment } : {}),
+    },
   });
 }
 

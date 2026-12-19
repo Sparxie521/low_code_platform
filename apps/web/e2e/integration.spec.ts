@@ -217,6 +217,8 @@ test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page 
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: /处\s*理/ }).click();
   await expect(drawer).toBeVisible();
+  await expect(drawer.getByText('审批记录').first()).toBeVisible();
+  await drawer.getByPlaceholder('审批意见 / 转交原因（可空）').fill('页面审批通过');
   const acted = page.waitForResponse(
     (response) =>
       response.url().includes('/platform-api/api/tasks/') &&
@@ -236,6 +238,7 @@ test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page 
     .first();
   await expect(doneRow).toBeVisible();
   await expect(doneRow).toContainText('已同意');
+  await expect(doneRow).toContainText('页面审批通过');
 
   // 详情实例已完成
   const detail = await page.request.get(`/platform-api/api/instances/${instance.id}`);
@@ -287,4 +290,138 @@ test('H06：已处理任务再次审批返回 TASK_ALREADY_COMPLETED；页面动
   expect(again.status()).toBe(409);
   const errorBody = (await again.json()) as { error?: { code?: string; message?: string } };
   expect(errorBody.error?.code).toBe('TASK_ALREADY_COMPLETED');
+});
+
+test('字段权限与审批意见：只读/隐藏拒改 403、可编辑字段保存、comment/logs/ccRecords 返回', async ({
+  request,
+}) => {
+  const admin = { 'x-user-id': 'admin' };
+  const stamp = `${Date.now()}`;
+  const formRes = await request.post('/platform-api/api/forms', {
+    headers: admin,
+    data: {
+      name: `权限表单-${stamp}`,
+      dslJson: {
+        schemaVersion: 'v1-draft',
+        id: `perm-form-${stamp}`,
+        name: '权限表单',
+        fields: [
+          { type: 'text', name: 'f1', label: 'F1' },
+          { type: 'text', name: 'f2', label: 'F2' },
+          { type: 'text', name: 'f3', label: 'F3' },
+        ],
+      },
+    },
+  });
+  expect(formRes.status()).toBe(201);
+  const form = (await formRes.json()) as { id: number };
+  const flowDsl = {
+    id: `perm-flow-${stamp}`,
+    name: `权限流程-${stamp}`,
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始' },
+      {
+        id: 't1',
+        type: 'userTask',
+        name: '审批A',
+        assignee: { source: 'user', value: 'u-1001' },
+        assignees: ['u-1001'],
+        fieldPermissions: [
+          { field: 'f1', readonly: true },
+          { field: 'f2', hidden: true },
+          { field: 'f3', readonly: false },
+        ],
+      },
+      { id: 'end', type: 'end', name: '结束' },
+    ],
+    edges: [
+      { from: 'start', to: 't1' },
+      { from: 't1', to: 'end' },
+    ],
+  };
+  const flowRes = await request.post('/platform-api/api/flows', {
+    headers: admin,
+    data: { name: `权限流程-${stamp}`, formRef: form.id, dslJson: flowDsl },
+  });
+  expect(flowRes.status()).toBe(201);
+  const flow = (await flowRes.json()) as { id: number };
+  const pubRes = await request.post('/platform-api/api/publish', {
+    headers: admin,
+    data: { formId: form.id, flowId: flow.id },
+  });
+  expect(pubRes.status()).toBe(201);
+
+  const startRes = await request.post('/platform-api/api/instances', {
+    headers: { 'x-user-id': 'u-4001' },
+    data: {
+      flowDefId: flow.id,
+      formData: { f1: '甲', f2: '乙', f3: '丙' },
+      clientMutationId: randomUUID(),
+    },
+  });
+  expect(startRes.status()).toBe(201);
+  const inst = (await startRes.json()) as { id: number };
+
+  const todo = (await (await request.get('/platform-api/api/my-todo?assignee=u-1001')).json()) as {
+    id: number;
+    instanceId: number;
+  }[];
+  const task = todo.find((item) => item.instanceId === inst.id);
+  expect(task).toBeTruthy();
+
+  // 详情返回当前节点字段权限、顶层 logs 与 ccRecords
+  const before = (await (await request.get(`/platform-api/api/instances/${inst.id}`)).json()) as {
+    fieldPermissions?: { field: string }[];
+    logs?: unknown[];
+    ccRecords?: unknown[];
+  };
+  expect(before.fieldPermissions?.map((item) => item.field)).toEqual(['f1', 'f2', 'f3']);
+  expect(Array.isArray(before.logs)).toBe(true);
+  expect(Array.isArray(before.ccRecords)).toBe(true);
+
+  const approver = { 'x-user-id': 'u-1001' };
+  // 改只读 / 隐藏字段都被 403 拒绝
+  for (const forbidden of [{ f1: '改甲' }, { f2: '改乙' }]) {
+    const res = await request.post(`/platform-api/api/tasks/${task!.id}/act`, {
+      headers: approver,
+      data: {
+        action: 'APPROVED',
+        formData: { f1: '甲', f2: '乙', f3: '丙', ...forbidden },
+        comment: '越权尝试',
+        clientMutationId: randomUUID(),
+      },
+    });
+    expect(res.status()).toBe(403);
+    expect(((await res.json()) as { error?: { code?: string } }).error?.code).toBe('FORBIDDEN');
+  }
+
+  // 未改动字段原样回传 + 修改可编辑字段 f3 + 审批意见
+  const okRes = await request.post(`/platform-api/api/tasks/${task!.id}/act`, {
+    headers: approver,
+    data: {
+      action: 'APPROVED',
+      formData: { f1: '甲', f2: '乙', f3: '丁' },
+      comment: '已核对，同意',
+      clientMutationId: randomUUID(),
+    },
+  });
+  expect(okRes.status()).toBe(201);
+
+  const after = (await (await request.get(`/platform-api/api/instances/${inst.id}`)).json()) as {
+    instance: { status: string; formSnapshot: Record<string, unknown> };
+    tasks: { id: number; comment?: string }[];
+    logs: { action?: string; detail?: { comment?: string } }[];
+  };
+  expect(after.instance.status).toBe('COMPLETED');
+  expect(after.instance.formSnapshot).toMatchObject({ f1: '甲', f2: '乙', f3: '丁' });
+  expect(after.tasks.find((item) => item.id === task!.id)?.comment).toBe('已核对，同意');
+  expect(after.logs.some((log) => log.detail?.comment === '已核对，同意')).toBe(true);
+
+  const done = (await (await request.get('/platform-api/api/my-done?assignee=u-1001')).json()) as {
+    instanceId: string;
+    comment?: string;
+  }[];
+  const doneRow = done.find((item) => String(item.instanceId) === String(inst.id));
+  expect(doneRow?.comment).toBe('已核对，同意');
 });
