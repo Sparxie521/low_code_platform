@@ -3,10 +3,10 @@ chcp 65001 >nul
 setlocal enabledelayedexpansion
 cd /d "%~dp0"
 
-echo 正在停止服务（3000 / 5173 / 5174）……
+echo 正在停止服务（3000 / 3001 / 5173 / 5174 / 5175）……
 set /a killed=0
 
-for %%P in (3000 5173 5174) do (
+for %%P in (3000 3001 5173 5174 5175) do (
   for /f "tokens=5" %%A in ('netstat -ano ^| findstr /R /C:":%%P .*LISTENING"') do (
     taskkill /PID %%A /F >nul 2>nul
     if not errorlevel 1 (

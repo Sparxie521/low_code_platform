@@ -2,6 +2,7 @@ import { BadRequestException } from '@nestjs/common';
 
 import type { FlowEdge, FlowNode } from './flow-types';
 import { conditionField } from './condition';
+import { validateCondition, validateExpression } from './expression-check';
 
 const materials = new Set([
   'text',
@@ -61,6 +62,10 @@ export function readPublication(input: unknown) {
       '表单包含无效字段或重复字段名',
     );
     fields.add(field.name);
+    if (typeof field.computed === 'string') {
+      const reason = validateExpression(field.computed);
+      requireValid(!reason, `字段「${String(field.label)}」的计算表达式无效：${reason ?? ''}`);
+    }
   }
   requireValid(
     form.rules === undefined ||
@@ -71,8 +76,10 @@ export function readPublication(input: unknown) {
             typeof rule.target === 'string' &&
             fields.has(rule.target) &&
             nonempty(rule.when) &&
+            validateCondition(String(rule.when)) === undefined &&
             typeof rule.effect === 'string' &&
-            effects.has(rule.effect),
+            effects.has(rule.effect) &&
+            conditionField(String(rule.when)) !== undefined,
         )),
     '表单联动规则无效',
   );
@@ -117,10 +124,16 @@ export function readPublication(input: unknown) {
           isRecord(item) &&
             nonempty(item.field) &&
             fields.has(item.field) &&
-            typeof item.readonly === 'boolean',
+            (item.readonly === undefined || typeof item.readonly === 'boolean') &&
+            (item.hidden === undefined || typeof item.hidden === 'boolean') &&
+            (typeof item.readonly === 'boolean' || typeof item.hidden === 'boolean'),
           '字段权限无效',
         );
-        return { field: item.field, readonly: item.readonly };
+        return {
+          field: item.field,
+          readonly: item.readonly === true,
+          hidden: item.hidden === true,
+        };
       });
     }
     if (type === 'cc') {

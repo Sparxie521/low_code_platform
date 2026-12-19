@@ -1,3 +1,5 @@
+import type { FormSchema } from '@lowcode/dsl-schema';
+
 import { requestJSON } from './errors';
 
 /** 后端运行服务接口（apps/api，dev 分支 C 提供的契约） */
@@ -15,7 +17,16 @@ export interface UserDto {
 
 export interface FieldPermission {
   field: string;
-  readonly: boolean;
+  readonly?: boolean;
+  hidden?: boolean;
+}
+
+/** 已发布应用（发布后可在运行页选择并发起） */
+export interface PublishedAppDto {
+  id: string;
+  name: string;
+  form: FormSchema;
+  approvers: string[];
 }
 
 export interface CcRecord {
@@ -114,9 +125,15 @@ export function fetchInstance(id: string): Promise<InstanceDto> {
   return requestJSON<InstanceDto>(`${BASE}/instance/${encodeURIComponent(id)}`);
 }
 
+export function fetchPublishedApps(): Promise<PublishedAppDto[]> {
+  return requestJSON<PublishedAppDto[]>(`${BASE}/published-apps`);
+}
+
 export function createInstance(input: {
   title?: string;
   applicant?: string;
+  /** 已发布应用 ID；传了就按该应用的流程快照发起 */
+  flowId?: string;
   formData: Record<string, unknown>;
 }): Promise<InstanceDto> {
   return requestJSON<InstanceDto>(`${BASE}/instances`, { method: 'POST', body: input });
@@ -127,10 +144,17 @@ export function actTask(input: {
   actor: string;
   action: TaskAction;
   comment?: string;
+  /** 审批人修改后的表单数据（只允许当前节点可编辑字段，服务端会校验越权） */
+  formData?: Record<string, unknown>;
 }): Promise<InstanceDto> {
   return requestJSON<InstanceDto>(`${BASE}/tasks/${encodeURIComponent(input.taskId)}/act`, {
     method: 'POST',
-    body: { actor: input.actor, action: input.action, comment: input.comment },
+    body: {
+      actor: input.actor,
+      action: input.action,
+      comment: input.comment,
+      formData: input.formData,
+    },
   });
 }
 

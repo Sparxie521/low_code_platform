@@ -47,7 +47,7 @@ export interface FlowNode {
   /** 抄送节点：抄送对象来源列表 */
   ccTo?: AssigneeRef[];
   reject?: { enabled: boolean; target: RejectTarget; nodeId?: string };
-  fieldPermissions?: { field: string; readonly: boolean }[];
+  fieldPermissions?: { field: string; readonly?: boolean; hidden?: boolean }[];
 }
 
 export interface FlowEdge {

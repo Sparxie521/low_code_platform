@@ -82,7 +82,7 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
       }
       const flow = toFlowDSL(nodes, edges, meta);
       const created = await requestJSON<DebugInstance>(
-        `${baseUrl.replace(/\/+$/, '')}/api/instances`,
+        `${baseUrl.replace(/\/+$/, '')}/api/debug/instances`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -112,7 +112,7 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
     setError('');
     try {
       const next = await requestJSON<DebugInstance>(
-        `${baseUrl.replace(/\/+$/, '')}/api/tasks/${encodeURIComponent(tokenId)}/act`,
+        `${baseUrl.replace(/\/+$/, '')}/api/debug/tasks/${encodeURIComponent(tokenId)}/act`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },

@@ -147,3 +147,470 @@ test('数据库后端：发起幂等 → 待办 → 审批完成 → 持久化�
   expect(detail.ok()).toBeTruthy();
   expect((await detail.json()).instance.status).toBe('COMPLETED');
 });
+
+test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: '运行页' }).click();
+  await expect(page.getByText('运行数据源')).toBeVisible();
+
+  // 切到申请人 u-4001
+  const identity = page
+    .locator('.ant-card')
+    .filter({ hasText: '当前身份' })
+    .locator('.ant-select')
+    .first();
+  const pickUser = async (username: string) => {
+    await identity.click();
+    const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    await expect(dropdown).toBeVisible();
+    await dropdown.locator('.ant-select-item-option').filter({ hasText: username }).first().click();
+    await expect(dropdown).toBeHidden();
+  };
+  await pickUser('u-4001');
+
+  await page.getByRole('tab', { name: '发起申请' }).click();
+  const applyCard = page.locator('.ant-card').filter({ hasText: '填表发起' }).last();
+  // 库里可能已有别的流程（其他用例创建的），显式选「请假审批（示例）」
+  await applyCard.locator('.ant-select').first().click();
+  const flowDropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  await expect(flowDropdown).toBeVisible();
+  await page.keyboard.type('请假审批');
+  await flowDropdown
+    .locator('.ant-select-item-option')
+    .filter({ hasText: '请假审批（示例）' })
+    .first()
+    .click();
+  await expect(flowDropdown).toBeHidden();
+  await applyCard
+    .locator('.ant-form-item')
+    .filter({ hasText: '请假天数' })
+    .locator('input')
+    .fill('2');
+  await applyCard
+    .locator('.ant-form-item')
+    .filter({ hasText: '请假原因' })
+    .locator('textarea')
+    .fill('整合验收');
+  const started = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/platform-api/api/instances') &&
+      response.request().method() === 'POST',
+  );
+  await applyCard.getByRole('button', { name: '发起申请' }).click();
+  const startedResponse = await started;
+  expect(startedResponse.status()).toBe(201);
+  const instance = (await startedResponse.json()) as { id: number };
+  console.info(`[mysql-acceptance] instanceId=${instance.id}`);
+
+  const drawer = page.locator('.ant-drawer');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText(`实例 #${instance.id}`).first()).toBeVisible();
+  await drawer.getByRole('button', { name: 'Close' }).click();
+  await page.waitForTimeout(400);
+
+  // 切到审批人 u-1001：待办 → 处理 → 同意
+  await pickUser('u-1001');
+  await page.getByRole('tab', { name: /待办/ }).click();
+  const row = page
+    .locator('.ant-list-item')
+    .filter({ hasText: `实例 #${instance.id}` })
+    .first();
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: /处\s*理/ }).click();
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText('审批记录').first()).toBeVisible();
+  await drawer.getByPlaceholder('审批意见 / 转交原因（可空）').fill('页面审批通过');
+  const acted = page.waitForResponse(
+    (response) =>
+      response.url().includes('/platform-api/api/tasks/') &&
+      response.url().endsWith('/act') &&
+      response.request().method() === 'POST',
+  );
+  await drawer.getByRole('button', { name: /同\s*意/ }).click();
+  expect((await acted).status()).toBe(201);
+
+  // 已办：本人审批出现在 u-1001 的列表里
+  await drawer.getByRole('button', { name: 'Close' }).click();
+  await page.waitForTimeout(400);
+  await page.getByRole('tab', { name: /已办/ }).click();
+  const doneRow = page
+    .locator('.ant-list-item')
+    .filter({ hasText: `实例 #${instance.id}` })
+    .first();
+  await expect(doneRow).toBeVisible();
+  await expect(doneRow).toContainText('已同意');
+  await expect(doneRow).toContainText('页面审批通过');
+
+  // 详情实例已完成
+  const detail = await page.request.get(`/platform-api/api/instances/${instance.id}`);
+  expect(((await detail.json()) as { instance: { status: string } }).instance.status).toBe(
+    'COMPLETED',
+  );
+});
+
+test('H06：已处理任务再次审批返回 TASK_ALREADY_COMPLETED；页面动作名 approve 兼容', async ({
+  request,
+}) => {
+  const applicant = { 'x-user-id': 'u-4001' };
+  const approver = { 'x-user-id': 'u-1001' };
+  const startInstance = async (reason: string) => {
+    const res = await request.post('/platform-api/api/instances', {
+      headers: applicant,
+      data: { flowDefId: 1, formData: { days: 1, reason }, clientMutationId: randomUUID() },
+    });
+    expect(res.status()).toBe(201);
+    return (await res.json()) as { id: number };
+  };
+  const findTask = async (instanceId: number) => {
+    const todo = (await (
+      await request.get('/platform-api/api/my-todo?assignee=u-1001')
+    ).json()) as { id: number; instanceId: number }[];
+    const task = todo.find((item) => item.instanceId === instanceId);
+    expect(task).toBeTruthy();
+    return task!;
+  };
+
+  // ① 运行页同款动作名（小写 approve）被接受
+  const inst = await startInstance('H06 复测-小写动作');
+  const task = await findTask(inst.id);
+  const first = await request.post(`/platform-api/api/tasks/${task.id}/act`, {
+    headers: approver,
+    data: { action: 'approve', clientMutationId: randomUUID() },
+  });
+  expect(first.status()).toBe(201);
+  const detail = (await (await request.get(`/platform-api/api/instances/${inst.id}`)).json()) as {
+    instance: { status: string };
+  };
+  expect(detail.instance.status).toBe('COMPLETED');
+
+  // ② 已处理任务再次提交：409 TASK_ALREADY_COMPLETED（不是 INSTANCE_NOT_RUNNING）
+  const again = await request.post(`/platform-api/api/tasks/${task.id}/act`, {
+    headers: approver,
+    data: { action: 'APPROVED', clientMutationId: randomUUID() },
+  });
+  expect(again.status()).toBe(409);
+  const errorBody = (await again.json()) as { error?: { code?: string; message?: string } };
+  expect(errorBody.error?.code).toBe('TASK_ALREADY_COMPLETED');
+});
+
+test('字段权限与审批意见：只读/隐藏拒改 403、可编辑字段保存、comment/logs/ccRecords 返回', async ({
+  request,
+}) => {
+  const admin = { 'x-user-id': 'admin' };
+  const stamp = `${Date.now()}`;
+  const formRes = await request.post('/platform-api/api/forms', {
+    headers: admin,
+    data: {
+      name: `权限表单-${stamp}`,
+      dslJson: {
+        schemaVersion: 'v1-draft',
+        id: `perm-form-${stamp}`,
+        name: '权限表单',
+        fields: [
+          { type: 'text', name: 'f1', label: 'F1' },
+          { type: 'text', name: 'f2', label: 'F2' },
+          { type: 'text', name: 'f3', label: 'F3' },
+        ],
+      },
+    },
+  });
+  expect(formRes.status()).toBe(201);
+  const form = (await formRes.json()) as { id: number };
+  const flowDsl = {
+    id: `perm-flow-${stamp}`,
+    name: `权限流程-${stamp}`,
+    version: 1,
+    nodes: [
+      { id: 'start', type: 'start', name: '开始' },
+      {
+        id: 't1',
+        type: 'userTask',
+        name: '审批A',
+        assignee: { source: 'user', value: 'u-1001' },
+        assignees: ['u-1001'],
+        fieldPermissions: [
+          { field: 'f1', readonly: true },
+          { field: 'f2', hidden: true },
+          { field: 'f3', readonly: false },
+        ],
+      },
+      { id: 'end', type: 'end', name: '结束' },
+    ],
+    edges: [
+      { from: 'start', to: 't1' },
+      { from: 't1', to: 'end' },
+    ],
+  };
+  const flowRes = await request.post('/platform-api/api/flows', {
+    headers: admin,
+    data: { name: `权限流程-${stamp}`, formRef: form.id, dslJson: flowDsl },
+  });
+  expect(flowRes.status()).toBe(201);
+  const flow = (await flowRes.json()) as { id: number };
+  const pubRes = await request.post('/platform-api/api/publish', {
+    headers: admin,
+    data: { formId: form.id, flowId: flow.id },
+  });
+  expect(pubRes.status()).toBe(201);
+
+  const startRes = await request.post('/platform-api/api/instances', {
+    headers: { 'x-user-id': 'u-4001' },
+    data: {
+      flowDefId: flow.id,
+      formData: { f1: '甲', f2: '乙', f3: '丙' },
+      clientMutationId: randomUUID(),
+    },
+  });
+  expect(startRes.status()).toBe(201);
+  const inst = (await startRes.json()) as { id: number };
+
+  const todo = (await (await request.get('/platform-api/api/my-todo?assignee=u-1001')).json()) as {
+    id: number;
+    instanceId: number;
+  }[];
+  const task = todo.find((item) => item.instanceId === inst.id);
+  expect(task).toBeTruthy();
+
+  // 详情返回当前节点字段权限、顶层 logs 与 ccRecords
+  const before = (await (await request.get(`/platform-api/api/instances/${inst.id}`)).json()) as {
+    fieldPermissions?: { field: string }[];
+    logs?: unknown[];
+    ccRecords?: unknown[];
+  };
+  expect(before.fieldPermissions?.map((item) => item.field)).toEqual(['f1', 'f2', 'f3']);
+  expect(Array.isArray(before.logs)).toBe(true);
+  expect(Array.isArray(before.ccRecords)).toBe(true);
+
+  const approver = { 'x-user-id': 'u-1001' };
+  // 改只读 / 隐藏字段都被 403 拒绝
+  for (const forbidden of [{ f1: '改甲' }, { f2: '改乙' }]) {
+    const res = await request.post(`/platform-api/api/tasks/${task!.id}/act`, {
+      headers: approver,
+      data: {
+        action: 'APPROVED',
+        formData: { f1: '甲', f2: '乙', f3: '丙', ...forbidden },
+        comment: '越权尝试',
+        clientMutationId: randomUUID(),
+      },
+    });
+    expect(res.status()).toBe(403);
+    expect(((await res.json()) as { error?: { code?: string } }).error?.code).toBe('FORBIDDEN');
+  }
+
+  // 未改动字段原样回传 + 修改可编辑字段 f3 + 审批意见
+  const okRes = await request.post(`/platform-api/api/tasks/${task!.id}/act`, {
+    headers: approver,
+    data: {
+      action: 'APPROVED',
+      formData: { f1: '甲', f2: '乙', f3: '丁' },
+      comment: '已核对，同意',
+      clientMutationId: randomUUID(),
+    },
+  });
+  expect(okRes.status()).toBe(201);
+
+  const after = (await (await request.get(`/platform-api/api/instances/${inst.id}`)).json()) as {
+    instance: { status: string; formSnapshot: Record<string, unknown> };
+    tasks: { id: number; comment?: string }[];
+    logs: { action?: string; detail?: { comment?: string } }[];
+  };
+  expect(after.instance.status).toBe('COMPLETED');
+  expect(after.instance.formSnapshot).toMatchObject({ f1: '甲', f2: '乙', f3: '丁' });
+  expect(after.tasks.find((item) => item.id === task!.id)?.comment).toBe('已核对，同意');
+  expect(after.logs.some((log) => log.detail?.comment === '已核对，同意')).toBe(true);
+
+  const done = (await (await request.get('/platform-api/api/my-done?assignee=u-1001')).json()) as {
+    instanceId: string;
+    comment?: string;
+  }[];
+  const doneRow = done.find((item) => String(item.instanceId) === String(inst.id));
+  expect(doneRow?.comment).toBe('已核对，同意');
+});
+
+test('撤销申请、代理待办与 my-todo 新字段（4f5fa68）', async ({ request }) => {
+  const applicant = { 'x-user-id': 'u-4001' };
+  const approver = { 'x-user-id': 'u-1001' };
+  const startInstance = async (reason: string) => {
+    const res = await request.post('/platform-api/api/instances', {
+      headers: applicant,
+      data: { flowDefId: 1, formData: { days: 2, reason }, clientMutationId: randomUUID() },
+    });
+    expect(res.status()).toBe(201);
+    return (await res.json()) as { id: number };
+  };
+  const findTodo = async (user: string, instanceId: number) => {
+    const list = (await (
+      await request.get(`/platform-api/api/my-todo?assignee=${user}`)
+    ).json()) as {
+      id: number;
+      taskId?: string;
+      instanceId: number;
+      assignee: string;
+      title?: string;
+      nodeName?: string;
+      applicant?: string;
+      formData?: Record<string, unknown>;
+      delegated?: boolean;
+      status: string;
+    }[];
+    return list.find((item) => item.instanceId === instanceId && item.status === 'PENDING');
+  };
+
+  // my-todo 新字段
+  const inst1 = await startInstance('my-todo 新字段');
+  const todo = await findTodo('u-1001', inst1.id);
+  expect(todo).toBeTruthy();
+  expect(todo!.taskId).toBe(String(todo!.id));
+  expect(todo!.title).toBeTruthy();
+  expect(todo!.nodeName).toBe('主管审批');
+  expect(todo!.applicant).toBe('u-4001');
+  expect(todo!.formData?.reason).toBe('my-todo 新字段');
+  expect(todo!.delegated).toBe(false);
+
+  // 代理授权：代理人的 my-todo 出现 delegated 任务，审批后归属实际操作人
+  const now = Date.now();
+  const dgRes = await request.post('/platform-api/api/delegations', {
+    headers: approver,
+    data: {
+      principalId: 'u-1001',
+      agentId: 'u-1002',
+      scope: 'ALL',
+      startAt: new Date(now - 3600_000).toISOString(),
+      endAt: new Date(now + 7200_000).toISOString(),
+    },
+  });
+  expect(dgRes.status()).toBe(201);
+  const delegation = (await dgRes.json()) as { id: number };
+  const delegatedTask = await findTodo('u-1002', inst1.id);
+  expect(delegatedTask).toBeTruthy();
+  expect(delegatedTask!.delegated).toBe(true);
+  expect(delegatedTask!.assignee).toBe('u-1001');
+  const actRes = await request.post(`/platform-api/api/tasks/${delegatedTask!.taskId}/act`, {
+    headers: { 'x-user-id': 'u-1002' },
+    data: { action: 'APPROVED', comment: '代理通过', clientMutationId: randomUUID() },
+  });
+  expect(actRes.status()).toBe(201);
+  const detail1 = (await (await request.get(`/platform-api/api/instances/${inst1.id}`)).json()) as {
+    instance: { status: string };
+    logs: { action?: string; actorId?: string }[];
+  };
+  expect(detail1.instance.status).toBe('COMPLETED');
+  expect(
+    detail1.logs.some((log) => log.action === 'DELEGATED_APPROVAL' && log.actorId === 'u-1002'),
+  ).toBe(true);
+  const done2 = (await (await request.get('/platform-api/api/my-done?assignee=u-1002')).json()) as {
+    instanceId: string;
+    comment?: string;
+  }[];
+  const done1 = (await (await request.get('/platform-api/api/my-done?assignee=u-1001')).json()) as {
+    instanceId: string;
+  }[];
+  expect(done2.find((row) => String(row.instanceId) === String(inst1.id))?.comment).toBe(
+    '代理通过',
+  );
+  expect(done1.find((row) => String(row.instanceId) === String(inst1.id))).toBeUndefined();
+  const revoke = await request.post(`/platform-api/api/delegations/${delegation.id}/revoke`, {
+    headers: approver,
+    data: {},
+  });
+  expect(revoke.status()).toBe(201);
+
+  // 撤销：仅发起人；WITHDRAWN；旧任务 409 TASK_ALREADY_COMPLETED
+  const inst2 = await startInstance('页面撤销联调');
+  const task2 = await findTodo('u-1001', inst2.id);
+  expect(task2).toBeTruthy();
+  const forbidden = await request.post(`/platform-api/api/instances/${inst2.id}/withdraw`, {
+    headers: approver,
+    data: {},
+  });
+  expect(forbidden.status()).toBe(403);
+  const withdrawn = await request.post(`/platform-api/api/instances/${inst2.id}/withdraw`, {
+    headers: applicant,
+    data: {},
+  });
+  expect(withdrawn.status()).toBe(201);
+  expect(((await withdrawn.json()) as { status: string }).status).toBe('WITHDRAWN');
+  const oldAct = await request.post(`/platform-api/api/tasks/${task2!.taskId}/act`, {
+    headers: approver,
+    data: { action: 'APPROVED', clientMutationId: randomUUID() },
+  });
+  expect(oldAct.status()).toBe(409);
+  expect(((await oldAct.json()) as { error?: { code?: string } }).error?.code).toBe(
+    'TASK_ALREADY_COMPLETED',
+  );
+  const withdrawnDetail = (await (
+    await request.get(`/platform-api/api/instances/${inst2.id}`)
+  ).json()) as { instance: { status: string; currentNode: string | null } };
+  expect(withdrawnDetail.instance.status).toBe('WITHDRAWN');
+  expect(withdrawnDetail.instance.currentNode).toBeNull();
+});
+
+test('运行页（MySQL）：发起人撤销申请', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: '运行页' }).click();
+  const identity = page
+    .locator('.ant-card')
+    .filter({ hasText: '当前身份' })
+    .locator('.ant-select')
+    .first();
+  const pickUser = async (username: string) => {
+    await identity.click();
+    const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    await expect(dropdown).toBeVisible();
+    await dropdown.locator('.ant-select-item-option').filter({ hasText: username }).first().click();
+    await expect(dropdown).toBeHidden();
+  };
+  await pickUser('u-4001');
+  await page.getByRole('tab', { name: '发起申请' }).click();
+  const applyCard = page.locator('.ant-card').filter({ hasText: '填表发起' }).last();
+  await applyCard.locator('.ant-select').first().click();
+  const flowDropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  await expect(flowDropdown).toBeVisible();
+  await page.keyboard.type('请假审批');
+  await flowDropdown
+    .locator('.ant-select-item-option')
+    .filter({ hasText: '请假审批（示例）' })
+    .first()
+    .click();
+  await expect(flowDropdown).toBeHidden();
+  await applyCard
+    .locator('.ant-form-item')
+    .filter({ hasText: '请假天数' })
+    .locator('input')
+    .fill('1');
+  await applyCard
+    .locator('.ant-form-item')
+    .filter({ hasText: '请假原因' })
+    .locator('textarea')
+    .fill('页面撤销联调');
+  const started = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/platform-api/api/instances') &&
+      response.request().method() === 'POST',
+  );
+  await applyCard.getByRole('button', { name: '发起申请' }).click();
+  const startedResponse = await started;
+  expect(startedResponse.status()).toBe(201);
+  const instance = (await startedResponse.json()) as { id: number };
+
+  const drawer = page.locator('.ant-drawer');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText(`实例 #${instance.id}`).first()).toBeVisible();
+  await expect(drawer.getByRole('button', { name: '撤销申请' })).toBeVisible();
+  const withdrawn = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/platform-api/api/instances/${instance.id}/withdraw`) &&
+      response.request().method() === 'POST',
+  );
+  await drawer.getByRole('button', { name: '撤销申请' }).click();
+  expect((await withdrawn).status()).toBe(201);
+  await expect(drawer.getByText('已撤销').first()).toBeVisible();
+  await drawer.getByRole('button', { name: 'Close' }).click();
+  await page.waitForTimeout(400);
+
+  await pickUser('u-1001');
+  await page.getByRole('tab', { name: /待办/ }).click();
+  await expect(
+    page.locator('.ant-list-item').filter({ hasText: `实例 #${instance.id}` }),
+  ).toHaveCount(0);
+});

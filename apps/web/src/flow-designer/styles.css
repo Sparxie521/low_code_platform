@@ -26,6 +26,11 @@ body,
   background: #fff;
 }
 
+/* The host workspace also styles `.app-header`; keep this embedded toolbar readable. */
+.app .app-header {
+  color: #1f1f1f;
+}
+
 .app-title {
   font-size: 15px;
   font-weight: 600;
@@ -364,6 +369,25 @@ button.link {
   color: #cf1322;
   font-size: 12px;
   line-height: 1.8;
+}
+
+.error-list .validation-error-link {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.error-list .validation-error-link:hover {
+  color: #a8071a;
+  text-decoration: underline;
 }
 
 .json-view {
