@@ -18,7 +18,8 @@
     "test": "pnpm -r --workspace-concurrency=2 --if-present test",
     "test:watch": "pnpm -r --parallel --if-present test:watch",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
-    "prepare": "husky"
+    "prepare": "husky",
+    "postinstall": "pnpm --filter @lowcode/server db:generate"
   },
   "devDependencies": {
     "@commitlint/cli": "^19.5.0",

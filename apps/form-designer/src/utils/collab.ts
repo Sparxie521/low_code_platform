@@ -5,7 +5,7 @@
  * 被占 423，版本过期 409；解锁时锁不存在返回 404（退出清理直接忽略）
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
 const USERNAME_KEY = 'form_designer_username';
 
 /** 后端用户（GET /api/users 返回） */

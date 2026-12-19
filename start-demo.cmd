@@ -5,9 +5,11 @@ cd /d "%~dp0"
 
 echo ==========================================
 echo  低代码表单与流程设计器 - 一键启动
-echo  web 5173 / api 3000 / flow-designer 5174
+echo  web 5173 / demo-api 3000 / server 3001 / flow 5174 / form 5175
 echo ==========================================
 echo.
+echo 数据库版请先配置 apps/server/.env，并执行 db:migrate 和 db:seed。
+echo 具体步骤见 docs/integration.md。
 
 where pnpm >nul 2>nul
 if errorlevel 1 (
@@ -52,6 +54,8 @@ echo.
 echo 演示页：
 echo   设计器 / 预览 / DSL / 待办 / 审批演示  ->  http://127.0.0.1:5173
 echo   流程设计器                              ->  http://127.0.0.1:5174
+echo   新版表单（数据库版）                    ->  主平台的「新版表单」页签
+echo   数据库 API 文档                         ->  http://127.0.0.1:3001/api-docs
 echo.
 echo 停止服务：双击 stop-demo.cmd，或关掉 "lowcode-dev" 窗口。
 ping -n 6 127.0.0.1 >nul

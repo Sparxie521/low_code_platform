@@ -32,11 +32,15 @@ desktop.ini
 playwright-report/
 test-results/
 blob-report/
+.test-tmp/
+a02-results/
+a02-isolated-evidence.json
 
-# 本地数据库 / 上传文件
+# 本地数据库 / 上传文件 / 备份
 *.sqlite
 *.sqlite3
 apps/api/uploads/
-
 # 演示用的流程实例落盘（本地生成，别提交）
 apps/api/data/
+uploads/
+backups/

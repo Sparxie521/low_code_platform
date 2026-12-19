@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches: [main, dev, codex/integrate-form-backend]
   pull_request:
     branches: [main, dev]
 
@@ -78,6 +78,45 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 7
+
+  integration:
+    name: 表单与数据库后端整合
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: mysql://root:123456@127.0.0.1:3306/lowcode_integration
+      INTEGRATION_E2E: '1'
+      CI: 'true'
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: '123456'
+          MYSQL_DATABASE: lowcode_integration
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -p123456"
+          --health-interval=5s --health-timeout=5s --health-retries=20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter @lowcode/server db:migrate
+      - run: pnpm --filter @lowcode/server db:seed
+      - run: pnpm --filter @lowcode/server build
+      - run: pnpm --filter @lowcode/web exec playwright install --with-deps chromium
+      - run: pnpm --filter @lowcode/web exec playwright test e2e/integration.spec.ts
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: integration-playwright-report
           path: apps/web/playwright-report
           retention-days: 7
 

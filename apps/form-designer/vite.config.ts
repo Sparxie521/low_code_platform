@@ -3,6 +3,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  base: '/form-designer/',
   plugins: [react()],
   resolve: {
     alias: {
@@ -18,10 +19,10 @@ export default defineConfig({
       allow: ['..', '../..'],
     },
     proxy: {
-      // 张馨悦的后端（内网 IP），改地址时这里和 VITE_API_BASE_URL 一起改
-      '/api': {
-        target: 'http://10.101.219.119:3000',
+      '/platform-api': {
+        target: process.env.PLATFORM_API_TARGET ?? 'http://127.0.0.1:3001',
         changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/platform-api/, ''),
       },
     },
   },

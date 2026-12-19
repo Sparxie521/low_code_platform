@@ -9,4 +9,7 @@ packages:
 # 以后要加新的，先跑 pnpm approve-builds 确认，再把名字写到这里。
 allowBuilds:
   '@nestjs/core': true
+  '@prisma/engines': true
+  '@scarf/scarf': true
   esbuild: true
+  prisma: true

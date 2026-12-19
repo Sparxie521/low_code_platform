@@ -9,9 +9,9 @@
 import { FORM_FIELDS as DEFAULT_FORM_FIELDS, type FormField } from './data/orgMock';
 import type { FlowCanvasEdge, FlowCanvasNode, FlowMeta } from './dsl';
 
-const API_BASE_KEY = 'flow-designer-api-base';
-const FIELDS_KEY = 'flow-designer-fields';
-const USER_ID_KEY = 'flow-designer-user-id';
+const API_BASE_KEY = 'platform-flow-api-base';
+const FIELDS_KEY = 'platform-flow-fields';
+const USER_ID_KEY = 'platform-flow-user-id';
 const DEFAULT_API_BASE = 'http://localhost:3000';
 /** 与后端默认值一致，馨悦那边不带头默认成这个 */
 const DEFAULT_USER_ID = 'u-1001';
@@ -180,6 +180,7 @@ const DEFAULT_ALLOWED_ORIGINS = [
 
 function isOriginAllowed(origin: string | null): boolean {
   if (!origin) return false;
+  if (typeof window !== 'undefined' && origin === window.location.origin) return true;
   const env = (import.meta.env.VITE_FLOW_DESIGNER_ORIGINS as string | undefined)?.trim();
   const allowed =
     env && env.length > 0
@@ -276,6 +277,9 @@ export function initRuntimeConfigBridge(): () => void {
   };
 
   window.addEventListener('message', onMessage);
+  if (window.parent !== window && document.referrer) {
+    window.parent.postMessage({ type: 'flow-designer:ready' }, new URL(document.referrer).origin);
+  }
   return () => window.removeEventListener('message', onMessage);
 }
 
@@ -302,7 +306,7 @@ export interface FlowDraft {
   savedAt: string;
 }
 
-const DRAFT_KEY = 'flow-designer-draft';
+const DRAFT_KEY = 'platform-flow-draft';
 
 /** 读取本地草稿，损坏或不存在时返回 null */
 export function loadDraft(): FlowDraft | null {

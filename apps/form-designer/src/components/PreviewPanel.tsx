@@ -37,11 +37,15 @@ function buildComputedValues(
   return values;
 }
 
-export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> = ({
-  visible,
-  onClose,
-}) => {
-  const { fields } = useSelector((s: RootState) => s.designer);
+export const PreviewPanel: React.FC<{
+  visible: boolean;
+  onClose: () => void;
+  fields?: MaterialNode[];
+  onSubmit?: (values: Record<string, unknown>) => Promise<void>;
+  submitting?: boolean;
+}> = ({ visible, onClose, fields: publishedFields, onSubmit, submitting }) => {
+  const designerFields = useSelector((s: RootState) => s.designer.fields);
+  const fields = publishedFields ?? designerFields;
   const [device, setDevice] = useState<'pc' | 'mobile'>('pc');
   const [form] = Form.useForm();
 
@@ -208,7 +212,11 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
           transition: 'width 0.3s',
         }}
       >
-        <Form form={form} layout="vertical">
+        <Form
+          form={form}
+          layout="vertical"
+          onFinish={(values) => void onSubmit?.({ ...values, ...computedResults })}
+        >
           {fields.map((field) => {
             // 容器类型：递归渲染子字段
             if (field.type === 'group' || field.type === 'grid') {
@@ -241,6 +249,11 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
             }
             return renderField(field);
           })}
+          {onSubmit && (
+            <Button type="primary" htmlType="submit" loading={submitting}>
+              发起申请
+            </Button>
+          )}
         </Form>
       </div>
     </Modal>

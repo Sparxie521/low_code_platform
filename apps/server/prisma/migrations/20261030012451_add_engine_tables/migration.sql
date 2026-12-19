@@ -1,0 +1,23 @@
+-- CreateTable
+CREATE TABLE `FlowInstance` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `flowDefId` INTEGER NOT NULL,
+    `formData` JSON NOT NULL,
+    `status` VARCHAR(191) NOT NULL DEFAULT 'RUNNING',
+    `currentNode` VARCHAR(191) NULL,
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+
+-- CreateTable
+CREATE TABLE `Task` (
+    `id` INTEGER NOT NULL AUTO_INCREMENT,
+    `instanceId` INTEGER NOT NULL,
+    `nodeId` VARCHAR(191) NOT NULL,
+    `assignee` VARCHAR(191) NOT NULL,
+    `status` VARCHAR(191) NOT NULL DEFAULT 'PENDING',
+    `createdAt` DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+
+    PRIMARY KEY (`id`)
+) DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;

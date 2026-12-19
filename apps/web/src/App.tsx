@@ -296,6 +296,22 @@ export function App() {
           onChange={setActiveTab}
           items={[
             { key: 'designer', label: '设计器', children: designerTab },
+            {
+              key: 'advanced-designer',
+              label: '新版表单',
+              children: (
+                <iframe
+                  title="新版表单设计器"
+                  src="/form-designer/"
+                  style={{
+                    width: '100%',
+                    height: 'calc(100vh - 220px)',
+                    minHeight: 680,
+                    border: 0,
+                  }}
+                />
+              ),
+            },
             { key: 'flow', label: '流程', children: flowDesignerTab },
             { key: 'preview', label: '预览', children: previewTab },
             { key: 'dsl', label: 'DSL', children: dslTab },

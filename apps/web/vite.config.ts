@@ -30,6 +30,13 @@ export default defineConfig({
     },
     // 开发时把 /api 转给本机后端，避免前端写死地址、也避免跨域
     proxy: {
+      '/form-designer': { target: 'http://127.0.0.1:5175', changeOrigin: true, ws: true },
+      '/flow-designer': { target: 'http://127.0.0.1:5174', changeOrigin: true, ws: true },
+      '/platform-api': {
+        target: process.env.PLATFORM_API_TARGET ?? 'http://127.0.0.1:3001',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/platform-api/, ''),
+      },
       '/api': {
         target: 'http://localhost:3000',
         changeOrigin: true,

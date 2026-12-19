@@ -20,6 +20,25 @@ export default defineConfig({
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
+    ...(process.env.INTEGRATION_E2E
+      ? [
+          {
+            command:
+              'pnpm --filter @lowcode/form-designer dev --host 127.0.0.1 --port 5175 --strictPort',
+            cwd: '../..',
+            url: 'http://127.0.0.1:5175/form-designer/',
+            reuseExistingServer: !process.env.CI,
+            timeout: 180_000,
+          },
+          {
+            command: 'pnpm --filter @lowcode/server start:prod',
+            cwd: '../..',
+            url: 'http://127.0.0.1:3001/health',
+            reuseExistingServer: !process.env.CI,
+            timeout: 180_000,
+          },
+        ]
+      : []),
     {
       // 显式绑 127.0.0.1：CI 上 localhost 可能先解析到 ::1，导致 Playwright 探活失败
       command: 'pnpm exec vite --host 127.0.0.1 --port 5173 --strictPort',

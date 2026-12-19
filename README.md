@@ -6,6 +6,25 @@
 
 ---
 
+## 2026-12-19 分支整合
+
+`feature/form-new` 和 `feature/backend` 已合入。主应用新增「新版表单」入口，包含 14 种物料、源码编辑、移动端预览、数据库保存、流程设计与「应用运行」。在「应用运行」中选择已发布应用填报、处理待办、查看实例并导出 React 工程。
+
+原设计器、模板和设备借用运行页继续保留；原演示接口使用 3000，新数据库后端使用 3001，两个入口的数据独立。
+
+首次使用数据库版：在 `apps/server/.env` 设置自己的 `DATABASE_URL`，再在仓库根目录执行：
+
+```powershell
+pnpm install --frozen-lockfile
+pnpm --filter @lowcode/server db:migrate
+pnpm --filter @lowcode/server db:seed
+pnpm dev
+```
+
+迁移命令适用于空库或已按迁移管理的库。已有通过 `db push` 建立的数据库，请先备份并核对迁移记录，见 [整合说明](docs/integration.md)。种子数据仅用于开发演示。
+
+打开 http://localhost:5173，选择「新版表单」。独立表单入口为 http://localhost:5175/form-designer/，数据库 API 文档为 http://localhost:3001/api-docs。
+
 ## 现在能跑的是什么
 
 `pnpm dev` 一条命令起三个应用，都是能点、能填、能提交的真页面：

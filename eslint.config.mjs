@@ -51,6 +51,10 @@ export default tseslint.config(
     },
   },
   {
+    files: ['**/*.cjs'],
+    rules: { '@typescript-eslint/no-require-imports': 'off' },
+  },
+  {
     files: ['**/*.config.{ts,mts,js,mjs}', 'scripts/**/*.{ts,mjs,js}'],
     rules: { 'no-console': 'off' },
   },

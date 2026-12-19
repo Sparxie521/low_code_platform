@@ -1,0 +1,230 @@
+import { Injectable } from '@nestjs/common';
+
+import { ApiError } from '../common/api-error';
+import { PrismaService } from '../prisma/prisma.service';
+
+const ROLES = new Set(['user', 'approver', 'admin']);
+const STATUSES = new Set(['ACTIVE', 'DISABLED']);
+
+export interface UserInput {
+  username?: string;
+  realName?: string;
+  role?: string;
+  status?: string;
+  departmentId?: number | null;
+}
+
+@Injectable()
+export class AccountsService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  /** 解析身份：支持用户名或数字 id；未提供时按演示账号 u-1001 处理。 */
+  async resolveActor(actorRef?: string) {
+    const ref = (actorRef || 'u-1001').trim();
+    const numeric = /^\d+$/.test(ref) ? Number(ref) : undefined;
+    const user = await this.prisma.user.findFirst({
+      where: { OR: [{ username: ref }, ...(numeric ? [{ id: numeric }] : [])] },
+      include: { department: true },
+    });
+    return user;
+  }
+
+  async requireUser(actorRef?: string) {
+    const user = await this.resolveActor(actorRef);
+    if (!user) throw new ApiError('UNAUTHENTICATED', '当前用户不存在或未登录');
+    if (user.status !== 'ACTIVE')
+      throw new ApiError('UNAUTHENTICATED', '当前账号已停用');
+    return user;
+  }
+
+  async requireAdmin(actorRef?: string) {
+    const user = await this.requireUser(actorRef);
+    if (user.role !== 'admin')
+      throw new ApiError('FORBIDDEN', '只有管理员可以执行该操作');
+    return user;
+  }
+
+  async getMe(actorRef?: string) {
+    const user = await this.requireUser(actorRef);
+    return this.toPublicUser(user);
+  }
+
+  async listUsers() {
+    const users = await this.prisma.user.findMany({
+      orderBy: { id: 'asc' },
+      include: { department: true },
+    });
+    return users.map((user) => this.toPublicUser(user));
+  }
+
+  async createUser(actorRef: string | undefined, input: UserInput) {
+    await this.requireAdmin(actorRef);
+    this.validateUserInput(input, true);
+    await this.assertDepartment(input.departmentId ?? null);
+    const exists = await this.prisma.user.findUnique({
+      where: { username: input.username! },
+    });
+    if (exists) {
+      throw new ApiError('VALIDATION_ERROR', '用户名已存在', [
+        { field: 'username', reason: `"${input.username}" 已被占用` },
+      ]);
+    }
+    const user = await this.prisma.user.create({
+      data: {
+        username: input.username!,
+        realName: input.realName ?? null,
+        role: input.role ?? 'user',
+        status: input.status ?? 'ACTIVE',
+        departmentId: input.departmentId ?? null,
+      },
+      include: { department: true },
+    });
+    return this.toPublicUser(user);
+  }
+
+  async updateUser(actorRef: string | undefined, id: number, input: UserInput) {
+    await this.requireAdmin(actorRef);
+    this.validateUserInput(input, false);
+    await this.assertDepartment(input.departmentId ?? null);
+    const existing = await this.prisma.user.findUnique({ where: { id } });
+    if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '用户不存在');
+    if (input.username && input.username !== existing.username) {
+      const conflict = await this.prisma.user.findUnique({
+        where: { username: input.username },
+      });
+      if (conflict) {
+        throw new ApiError('VALIDATION_ERROR', '用户名已存在', [
+          { field: 'username', reason: '用户名必须唯一' },
+        ]);
+      }
+    }
+    const user = await this.prisma.user.update({
+      where: { id },
+      data: {
+        ...(input.username !== undefined ? { username: input.username } : {}),
+        ...(input.realName !== undefined ? { realName: input.realName } : {}),
+        ...(input.role !== undefined ? { role: input.role } : {}),
+        ...(input.status !== undefined ? { status: input.status } : {}),
+        ...(input.departmentId !== undefined
+          ? { departmentId: input.departmentId }
+          : {}),
+      },
+      include: { department: true },
+    });
+    return this.toPublicUser(user);
+  }
+
+  /** 用户有历史任务时不物理删除，改为停用，保证审批记录可追溯。 */
+  async disableUser(actorRef: string | undefined, id: number) {
+    await this.requireAdmin(actorRef);
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new ApiError('RESOURCE_NOT_FOUND', '用户不存在');
+    const updated = await this.prisma.user.update({
+      where: { id },
+      data: { status: 'DISABLED' },
+      include: { department: true },
+    });
+    return {
+      ...this.toPublicUser(updated),
+      message: '已停用（保留历史审批记录）',
+    };
+  }
+
+  async listDepartments() {
+    return this.prisma.department.findMany({ orderBy: { id: 'asc' } });
+  }
+
+  async createDepartment(
+    actorRef: string | undefined,
+    body: { name?: string; code?: string },
+  ) {
+    await this.requireAdmin(actorRef);
+    if (!body.name || !body.name.trim()) {
+      throw new ApiError('VALIDATION_ERROR', '部门名称不能为空', [
+        { field: 'name', reason: '必填' },
+      ]);
+    }
+    return this.prisma.department.create({
+      data: { name: body.name.trim(), code: body.code?.trim() || null },
+    });
+  }
+
+  async updateDepartment(
+    actorRef: string | undefined,
+    id: number,
+    body: { name?: string; code?: string },
+  ) {
+    await this.requireAdmin(actorRef);
+    const existing = await this.prisma.department.findUnique({ where: { id } });
+    if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '部门不存在');
+    return this.prisma.department.update({
+      where: { id },
+      data: {
+        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+        ...(body.code !== undefined ? { code: body.code.trim() || null } : {}),
+      },
+    });
+  }
+
+  async deleteDepartment(actorRef: string | undefined, id: number) {
+    await this.requireAdmin(actorRef);
+    const count = await this.prisma.user.count({ where: { departmentId: id } });
+    if (count > 0) {
+      throw new ApiError('VERSION_CONFLICT', '部门下仍有用户，不能删除', [
+        { field: 'departmentId', reason: `仍有 ${count} 名用户属于该部门` },
+      ]);
+    }
+    await this.prisma.department.delete({ where: { id } });
+    return { message: '删除成功' };
+  }
+
+  private validateUserInput(input: UserInput, requireUsername: boolean) {
+    if (requireUsername && (!input.username || !input.username.trim())) {
+      throw new ApiError('VALIDATION_ERROR', '用户名不能为空', [
+        { field: 'username', reason: '必填' },
+      ]);
+    }
+    if (input.role && !ROLES.has(input.role)) {
+      throw new ApiError('VALIDATION_ERROR', '角色取值不合法', [
+        { field: 'role', reason: '只支持 user / approver / admin' },
+      ]);
+    }
+    if (input.status && !STATUSES.has(input.status)) {
+      throw new ApiError('VALIDATION_ERROR', '状态取值不合法', [
+        { field: 'status', reason: '只支持 ACTIVE / DISABLED' },
+      ]);
+    }
+  }
+
+  private async assertDepartment(departmentId: number | null) {
+    if (departmentId === null || departmentId === undefined) return;
+    const dept = await this.prisma.department.findUnique({
+      where: { id: departmentId },
+    });
+    if (!dept) {
+      throw new ApiError('VALIDATION_ERROR', '部门不存在', [
+        { field: 'departmentId', reason: `未找到 id=${departmentId}` },
+      ]);
+    }
+  }
+
+  private toPublicUser(user: {
+    id: number;
+    username: string;
+    realName: string | null;
+    role: string;
+    status: string;
+    departmentId: number | null;
+    department?: { id: number; name: string } | null;
+  }) {
+    return {
+      id: user.id,
+      username: user.username,
+      realName: user.realName,
+      role: user.role,
+      status: user.status,
+      departmentId: user.departmentId,
+      departmentName: user.department?.name ?? null,
+    };
+  }
+}

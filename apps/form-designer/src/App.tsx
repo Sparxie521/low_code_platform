@@ -10,6 +10,7 @@ import type { MaterialNode } from './types/designer';
 import { Toolbar } from './components/Toolbar';
 import { ComponentPanel } from './components/ComponentPanel';
 import { Canvas } from './components/Canvas';
+import { ApplicationsPage } from './components/ApplicationsPage';
 import { PropertyPanel } from './components/PropertyPanel';
 import {
   acquireLock,
@@ -22,9 +23,9 @@ import {
 
 const { Sider, Content } = Layout;
 /** 流程设计器地址：环境变量优先，默认本地 5174 */
-const FLOW_DESIGNER_URL = import.meta.env.VITE_FLOW_DESIGNER_URL ?? 'http://localhost:5174';
+const FLOW_DESIGNER_URL = import.meta.env.VITE_FLOW_DESIGNER_URL ?? '/flow-designer/';
 /** 传给流程设计器的后端地址（iframe 是跨 origin 的，必须完整 URL） */
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://10.101.219.119:3000';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
 
 /** 从 MaterialNode 树中递归提取表单字段 {name, label}，跳过容器类型 */
 function extractFormFields(nodes: MaterialNode[]): { name: string; label: string }[] {
@@ -52,14 +53,25 @@ function FlowDesignerTab() {
   const [flowReady, setFlowReady] = useState(false);
 
   /** 流程设计器的合法 origin（与 iframe src 同源），用于双向 origin 校验 */
-  const flowOrigin = useMemo(() => new URL(FLOW_DESIGNER_URL).origin, []);
+  const flowOrigin = useMemo(() => new URL(FLOW_DESIGNER_URL, window.location.href).origin, []);
+  const flowUrl = useMemo(() => {
+    const url = new URL(FLOW_DESIGNER_URL, window.location.href);
+    url.searchParams.set('api', API_BASE_URL);
+    url.searchParams.set('user', getUsername() ?? 'u-1001');
+    return url.href;
+  }, []);
 
   const sendFields = useCallback(() => {
     // targetOrigin 限定流程设计器 origin，避免消息泄露给其他嵌入方
     iframeRef.current?.contentWindow?.postMessage(
       {
         type: 'flow-designer:init',
-        payload: { api: API_BASE_URL, fields: extractFormFields(fields) },
+        payload: {
+          api: API_BASE_URL,
+          user: getUsername() ?? 'u-1001',
+          fields: extractFormFields(fields),
+          form: { name: '设计器表单', fields },
+        },
       },
       flowOrigin,
     );
@@ -71,12 +83,11 @@ function FlowDesignerTab() {
       if (event.origin !== flowOrigin) return;
       if (event.data?.type === 'flow-designer:ready') {
         setFlowReady(true);
-        sendFields();
       }
     };
     window.addEventListener('message', handler);
     return () => window.removeEventListener('message', handler);
-  }, [sendFields, flowOrigin]);
+  }, [flowOrigin]);
 
   // 表单字段变化时增量推送
   useEffect(() => {
@@ -86,7 +97,7 @@ function FlowDesignerTab() {
   return (
     <iframe
       ref={iframeRef}
-      src={FLOW_DESIGNER_URL}
+      src={flowUrl}
       title="流程设计器"
       style={{ width: '100%', height: '100%', border: 'none' }}
       allow="clipboard-read; clipboard-write"
@@ -228,6 +239,7 @@ export default function App() {
       label: '流程设计器',
       children: <FlowDesignerTab />,
     },
+    { key: 'applications', label: '应用运行', children: <ApplicationsPage /> },
   ];
 
   return (
@@ -243,8 +255,8 @@ export default function App() {
               style={{ marginBottom: -1 }}
             />
           </div>
-          <Content style={{ overflow: 'hidden' }}>
-            {activeTab === 'form' ? items[0].children : items[1].children}
+          <Content style={{ overflow: 'auto' }}>
+            {items.find((item) => item.key === activeTab)?.children}
           </Content>
         </Layout>
       </DndProvider>

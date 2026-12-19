@@ -18,6 +18,7 @@ import { UploadOutlined } from '@ant-design/icons';
 import type { MaterialNode } from '../types/designer';
 
 interface Props {
+  id?: string;
   node: MaterialNode;
   value?: unknown;
   onChange?: (value: unknown) => void;
@@ -26,6 +27,7 @@ interface Props {
 }
 
 export const FormRenderer: React.FC<Props> = ({
+  id,
   node,
   value,
   onChange,
@@ -34,7 +36,7 @@ export const FormRenderer: React.FC<Props> = ({
 }) => {
   // DSL 载入的节点可能没有 props，统一兜底避免运行时报错
   const props = node.props ?? {};
-  const common = { onChange, disabled, ...props };
+  const common = { ...props, id, onChange, disabled: disabled || props.disabled === true };
 
   switch (node.type) {
     case 'input':
@@ -98,6 +100,7 @@ export const FormRenderer: React.FC<Props> = ({
     case 'switch':
       return (
         <Switch
+          id={id}
           checked={value as ComponentProps<typeof Switch>['checked']}
           onChange={onChange}
           disabled={disabled}

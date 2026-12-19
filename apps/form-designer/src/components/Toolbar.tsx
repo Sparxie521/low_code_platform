@@ -44,7 +44,7 @@ import { DslEditorPanel } from './DslEditorPanel';
 
 const { Header } = Layout;
 /** 后端地址：默认空串走 Vite 代理（同源 /api，无跨域），生产配 VITE_API_BASE_URL */
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
 const AUTO_SAVE_INTERVAL = 20000; // 20 秒
 
 export const Toolbar: React.FC = () => {

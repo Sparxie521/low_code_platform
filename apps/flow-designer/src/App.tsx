@@ -106,6 +106,19 @@ export default function App() {
   const savedRevision = activeServer?.revision ?? 0;
   const formInput = useRef<HTMLInputElement>(null);
   const [boundForm, setBoundForm] = useState(initialDraft?.boundForm);
+  useEffect(() => {
+    const receiveForm = (event: MessageEvent) => {
+      if (event.source !== window.parent || event.origin !== window.location.origin) return;
+      if (event.data?.type !== 'flow-designer:init') return;
+      const form = event.data.payload?.form;
+      if (form && typeof form.name === 'string' && Array.isArray(form.fields)) {
+        setBoundForm(form);
+        setPublishedFormId(undefined);
+      }
+    };
+    window.addEventListener('message', receiveForm);
+    return () => window.removeEventListener('message', receiveForm);
+  }, []);
   const [publishedFormId, setPublishedFormId] = useState<number | undefined>(
     initialDraft?.publishedFormId,
   );
