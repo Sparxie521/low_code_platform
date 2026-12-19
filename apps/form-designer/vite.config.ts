@@ -18,6 +18,7 @@ export default defineConfig({
       allow: ['..', '../..'],
     },
     proxy: {
+      '/flow-designer': { target: 'http://127.0.0.1:5174', changeOrigin: true, ws: true },
       '/platform-api': {
         target: process.env.PLATFORM_API_TARGET ?? 'http://127.0.0.1:3001',
         changeOrigin: true,

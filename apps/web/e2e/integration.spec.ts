@@ -209,7 +209,7 @@ test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page 
 
   // 切到审批人 u-1001：待办 → 处理 → 同意
   await pickUser('u-1001');
-  await page.getByRole('tab', { name: /待办/ }).click();
+  await page.getByRole('tab', { name: /^待办[（(]/ }).click();
   const row = page
     .locator('.ant-list-item')
     .filter({ hasText: `实例 #${instance.id}` })
@@ -231,7 +231,7 @@ test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page 
   // 已办：本人审批出现在 u-1001 的列表里
   await drawer.getByRole('button', { name: 'Close' }).click();
   await page.waitForTimeout(400);
-  await page.getByRole('tab', { name: /已办/ }).click();
+  await page.getByRole('tab', { name: /^已办[（(]/ }).click();
   const doneRow = page
     .locator('.ant-list-item')
     .filter({ hasText: `实例 #${instance.id}` })
@@ -608,7 +608,7 @@ test('运行页（MySQL）：发起人撤销申请', async ({ page }) => {
   await page.waitForTimeout(400);
 
   await pickUser('u-1001');
-  await page.getByRole('tab', { name: /待办/ }).click();
+  await page.getByRole('tab', { name: /^待办[（(]/ }).click();
   await expect(
     page.locator('.ant-list-item').filter({ hasText: `实例 #${instance.id}` }),
   ).toHaveCount(0);
