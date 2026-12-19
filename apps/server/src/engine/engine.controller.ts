@@ -54,14 +54,24 @@ export class EngineController {
     return this.engineService.getInstanceDetail(id);
   }
 
+  @Post(['instance/:id/withdraw', 'instances/:id/withdraw'])
+  withdraw(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+  ) {
+    return this.engineService.withdrawInstance(id, actor);
+  }
+
   @Get('my-todo')
   @ApiQuery({
     name: 'assignee',
     required: false,
     description: '用户ID，不传查全量',
   })
-  getTodo(@Query('assignee') assignee?: string) {
-    return this.engineService.getMyTodo(assignee || 'all');
+  getTodo(@Query('assignee') assignee?: string, @Query('user') user?: string) {
+    return this.engineService.getMyTodo(
+      assignee?.trim() || user?.trim() || 'all',
+    );
   }
 
   @Get('my-done')
@@ -80,7 +90,7 @@ export class EngineController {
       },
     },
   })
-  act(
+  async act(
     @Headers('x-user-id') headerActor: string | undefined,
     @Param('id', IdPipe) id: number,
     @Body()
@@ -108,7 +118,7 @@ export class EngineController {
         { field: 'action', reason: '只支持同意、驳回或弃权' },
       ]);
     }
-    return this.engineService.approveTask(
+    const result = await this.engineService.approveTask(
       id,
       actions[key as keyof typeof actions],
       {
@@ -118,6 +128,7 @@ export class EngineController {
         ...(body.comment !== undefined ? { comment: body.comment } : {}),
       },
     );
+    return { ...result, taskId: id, result };
   }
 
   @Post(['task/:id/transfer', 'tasks/:id/transfer'])
@@ -135,11 +146,21 @@ export class EngineController {
   transfer(
     @Headers('x-user-id') headerActor: string | undefined,
     @Param('id', IdPipe) id: number,
-    @Body() body: { targetUser: string; fromUser?: string; reason?: string },
+    @Body()
+    body: {
+      targetUser?: string;
+      toUser?: string;
+      fromUser?: string;
+      actor?: string;
+      reason?: string;
+      comment?: string;
+    },
   ) {
-    return this.engineService.transferTask(id, body.targetUser, {
-      fromUser: headerActor || body.fromUser,
-      reason: body.reason,
+    const target = body?.targetUser || body?.toUser;
+    if (!target) throw new ApiError('VALIDATION_ERROR', '缺少转交接收人');
+    return this.engineService.transferTask(id, target, {
+      fromUser: headerActor || body.fromUser || body.actor,
+      reason: body.reason ?? body.comment,
     });
   }
 }

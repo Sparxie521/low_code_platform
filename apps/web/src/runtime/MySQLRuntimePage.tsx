@@ -33,6 +33,7 @@ import {
   rejectPlatformTransfer,
   startPlatformInstance,
   transferPlatformTask,
+  withdrawPlatformInstance,
   type PlatformAction,
   type PlatformDetail,
   type PlatformDoneRow,
@@ -40,6 +41,7 @@ import {
   type PlatformCcRecord,
   type PlatformFlow,
   type PlatformForm,
+  type PlatformTask,
   type PlatformTodoTask,
   type PlatformTransferRequest,
   type PlatformUser,
@@ -53,6 +55,7 @@ const INSTANCE_STATUS: Record<string, { color: string; text: string }> = {
   RUNNING: { color: 'gold', text: '审批中' },
   COMPLETED: { color: 'green', text: '已完成' },
   REJECTED: { color: 'red', text: '已驳回' },
+  WITHDRAWN: { color: 'default', text: '已撤销' },
 };
 
 const TASK_STATUS: Record<string, { color: string; text: string }> = {
@@ -79,6 +82,7 @@ const LOG_ACTION_TEXT: Record<string, string> = {
   TRANSFER_REJECT: '拒绝转交',
   TRANSFER_EXPIRED: '转交到期退回',
   INSTANCE_START: '发起',
+  INSTANCE_WITHDRAWN: '撤销申请',
   TASK_APPROVAL_WITH_FORM: '审批（带字段修改）',
 };
 
@@ -160,26 +164,15 @@ export function MySQLRuntimePage() {
         getPlatformDone(user),
         listPlatformTransfers(user),
       ]);
-      // 待办只返回任务行，这里顺带聚合实例标题和节点名，便于列表展示
-      const enriched = await Promise.all(
-        todoRows.map(async (task) => {
-          try {
-            const detailRow = await getPlatformDetail(task.instanceId);
-            const snapshot = detailRow.flowSnapshot ?? detailRow.instance.flowSnapshot;
-            const node = snapshot?.nodes?.find((item) => item.id === task.nodeId);
-            const data = detailRow.instance.formSnapshot ?? {};
-            const title =
-              typeof data.title === 'string' && data.title
-                ? data.title
-                : (snapshot?.name ?? `申请 #${task.instanceId}`);
-            return { ...task, title, nodeName: node?.name ?? task.nodeId };
-          } catch {
-            return { ...task, title: `申请 #${task.instanceId}`, nodeName: task.nodeId };
-          }
-        }),
-      );
       if (seq !== seqRef.current) return;
-      setTodos(enriched);
+      // my-todo 已直接带 taskId/title/nodeName/applicant/formData/delegated，不再逐条查详情
+      setTodos(
+        todoRows.map((task) => ({
+          ...task,
+          title: task.title ?? `申请 #${task.instanceId}`,
+          nodeName: task.nodeName ?? task.nodeId,
+        })),
+      );
       setDone(doneRows);
       setTransfers(inbox);
       setOffline(null);
@@ -254,11 +247,25 @@ export function MySQLRuntimePage() {
     return snapshot?.nodes?.find((node) => node.id === nodeId)?.name ?? nodeId;
   };
 
+  // 本人待办，或 my-todo 里标记为 delegated 的代理待办（assignee 是委托人）
+  const canActOnTask = useCallback(
+    (task: PlatformTask) => {
+      if (task.status !== 'PENDING') return false;
+      if (task.assignee === currentUser) return true;
+      return todos.some(
+        (item) =>
+          item.delegated === true &&
+          item.instanceId === task.instanceId &&
+          item.nodeId === task.nodeId &&
+          item.assignee === task.assignee,
+      );
+    },
+    [currentUser, todos],
+  );
+
   const activeTask = useMemo(
-    () =>
-      detail?.tasks.find((task) => task.assignee === currentUser && task.status === 'PENDING') ??
-      undefined,
-    [detail, currentUser],
+    () => detail?.tasks.find(canActOnTask) ?? undefined,
+    [detail, canActOnTask],
   );
 
   const detailSchema = useMemo(() => {
@@ -277,8 +284,9 @@ export function MySQLRuntimePage() {
     try {
       // 未改动字段原样回传即可（后端只校验发生变化的字段）；可编辑字段必须显式 readonly:false
       const payload = { ...(detail.instance.formSnapshot ?? {}), ...formValues };
+      // 4f5fa68：act 响应统一带 taskId 和 result，并保留原顶层字段；此处仍按原 instanceId 刷新详情
       const fresh = await actPlatformTask({
-        taskId: activeTask.id,
+        taskId: activeTask.taskId ?? activeTask.id,
         actor: currentUser,
         action,
         formData: payload,
@@ -294,6 +302,28 @@ export function MySQLRuntimePage() {
     } catch (error) {
       message.error(errorText(error));
       await refresh(currentUser);
+      try {
+        setDetail(await getPlatformDetail(detail.instance.id));
+      } catch {
+        // 忽略重查失败
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const withdraw = async () => {
+    if (!detail) return;
+    setBusy(true);
+    try {
+      await withdrawPlatformInstance(currentUser, detail.instance.id);
+      message.success('已撤销申请');
+      await refresh(currentUser);
+      const next = await getPlatformDetail(detail.instance.id);
+      setDetail(next);
+      setFormValues(next.instance.formSnapshot ?? {});
+    } catch (error) {
+      message.error(errorText(error));
       try {
         setDetail(await getPlatformDetail(detail.instance.id));
       } catch {
@@ -453,7 +483,7 @@ export function MySQLRuntimePage() {
                     <Tag>实例 #{task.instanceId}</Tag>
                   </Space>
                 }
-                description={`任务 #${task.id} · 第 ${task.batch} 批 · 处理人 ${userLabel(task.assignee)}`}
+                description={`任务 #${task.taskId ?? task.id} · 第 ${task.batch} 批 · 处理人 ${userLabel(task.assignee)}${task.delegated ? ' · 代理待办' : ''}${task.applicant ? ` · 发起人 ${userLabel(task.applicant)}` : ''}`}
               />
             </List.Item>
           )}
@@ -506,7 +536,9 @@ export function MySQLRuntimePage() {
             size="small"
             style={{ width: 260 }}
             value={flowId}
-            placeholder="选择已保存的流程"
+            showSearch
+            optionFilterProp="label"
+            placeholder="选择已保存的流程（可输入搜索）"
             onChange={setFlowId}
             options={flows.map((flow) => ({
               value: flow.id,
@@ -588,6 +620,17 @@ export function MySQLRuntimePage() {
       >
         {detail ? (
           <Space direction="vertical" size={16} style={{ width: '100%' }}>
+            {detail.instance.status === 'RUNNING' && detail.instance.startedBy === currentUser ? (
+              <Space wrap>
+                <Button danger size="small" loading={busy} onClick={() => void withdraw()}>
+                  撤销申请
+                </Button>
+                <Text type="secondary">
+                  仅发起人可撤销运行中的实例；撤销后状态为「已撤销」，所有待办取消。
+                </Text>
+              </Space>
+            ) : null}
+
             <Descriptions
               size="small"
               column={2}
@@ -734,7 +777,9 @@ export function MySQLRuntimePage() {
                 <Divider />
                 <Space direction="vertical" size={8} style={{ width: '100%' }}>
                   <Text strong>
-                    以 {userLabel(currentUser)} 的身份处理「{nodeNameOf(activeTask.nodeId)}」
+                    {activeTask.assignee !== currentUser
+                      ? `以 ${userLabel(currentUser)} 的身份代理 ${userLabel(activeTask.assignee)} 处理「${nodeNameOf(activeTask.nodeId)}」`
+                      : `以 ${userLabel(currentUser)} 的身份处理「${nodeNameOf(activeTask.nodeId)}」`}
                   </Text>
                   <Input.TextArea
                     rows={2}

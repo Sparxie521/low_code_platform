@@ -199,7 +199,7 @@ pnpm --filter @lowcode/form-designer dev
 ## 当前限制
 
 - 两套后端并存且数据独立：数据库版 `apps/server:3001`（MySQL/Prisma）与演示版 `apps/api:3000`（JSON 文件）；运行页默认 MySQL，可切换演示数据源
-- 运行页（MySQL）待后端对齐项：`my-todo` 无标题/节点名（前端逐条查详情补齐）、`act` 响应结构不统一、审批意见文本不落库、详情暂无审计日志与抄送展示、代理审批出现在已办但不在代理人待办（详见 [docs/mysql-runtime-acceptance.md](docs/mysql-runtime-acceptance.md) 第二节）
+- 运行页（MySQL）已接入字段权限、审批意见、审计日志/抄送、代理待办与撤销申请（4f5fa68）；仍待补：代理授权的页面入口（目前用接口创建）、真实限流与离线补传（本轮暂缓，见 [docs/mysql-runtime-acceptance.md](docs/mysql-runtime-acceptance.md) 第六节）
 - 身份选择仍为演示方式（`x-user-id`），没有正式登录鉴权 / 密码
 - 旧演示后端 `apps/api` 不含编辑锁 / 代理 / 归档 / 代码生成（这些能力在数据库版 `apps/server`）
 - 完整性能压测（NFT-04 50 用户 5 分钟、NFT-05 200 组件 / 30 节点 3 轮）与 3 名真人 ≤30 分钟易用性实测未完成
