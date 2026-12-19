@@ -87,6 +87,51 @@ test('流程设计器：导入最小流程 → 渲染 → 保存到后端', asyn
   await expect(page.getByText(/保存成功/)).toBeVisible({ timeout: 15_000 });
 });
 
+test('FT-07：点击发布错误可定位到对应流程节点', async ({ page }) => {
+  await page.goto(FLOW);
+  await page.getByRole('button', { name: '发布', exact: true }).click();
+
+  const issue = '定位错误：开始节点 开始(start) 没有出线';
+  await expect(page.getByRole('button', { name: issue })).toBeVisible();
+  await page.getByRole('button', { name: issue }).click();
+
+  await expect(page.locator('.config-panel')).toBeVisible();
+  await expect(page.locator('.config-panel')).toContainText('开始');
+  await expect(page.locator('.modal-mask')).toHaveCount(0);
+});
+
+test('流程设计器：从空白流程拖入审批节点并连通主链路', async ({ page }) => {
+  await page.goto(FLOW);
+  await expect(page.locator('.react-flow__node')).toHaveCount(2);
+
+  const approvalMaterial = page.locator('.node-panel-item').filter({ hasText: '审批' });
+  const canvas = page.locator('.react-flow__pane');
+  const sourceBox = await approvalMaterial.boundingBox();
+  const canvasBox = await canvas.boundingBox();
+  expect(sourceBox).toBeTruthy();
+  expect(canvasBox).toBeTruthy();
+
+  await page.mouse.move(sourceBox!.x + sourceBox!.width / 2, sourceBox!.y + sourceBox!.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(canvasBox!.x + canvasBox!.width / 2, canvasBox!.y + canvasBox!.height / 2);
+  await page.mouse.up();
+
+  const approvalNode = page.locator('.react-flow__node').filter({ hasText: '未配置审批人' });
+  await expect(approvalNode).toHaveCount(1);
+  await expect(page.locator('.react-flow__node')).toHaveCount(3);
+  const approvalId = await approvalNode.getAttribute('data-id');
+  expect(approvalId).toBeTruthy();
+
+  await page
+    .locator('.react-flow__node[data-id="start"] .react-flow__handle.source')
+    .dragTo(page.locator(`.react-flow__node[data-id="${approvalId}"] .react-flow__handle.target`));
+  await page
+    .locator(`.react-flow__node[data-id="${approvalId}"] .react-flow__handle.source`)
+    .dragTo(page.locator('.react-flow__node[data-id="end"] .react-flow__handle.target'));
+
+  await expect(page.locator('.react-flow__edge')).toHaveCount(2);
+});
+
 test('画布帧率：50 节点拖动时 ≥ 50 FPS', async ({ page }) => {
   await page.goto(FLOW);
   await importFlow(page, bigFlow(50));
