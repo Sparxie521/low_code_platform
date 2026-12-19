@@ -63,6 +63,11 @@ export class EngineController {
     return this.engineService.getMyTodo(assignee || 'all');
   }
 
+  @Get('my-done')
+  getDone(@Query('assignee') assignee?: string, @Query('user') user?: string) {
+    return this.engineService.getMyDone(assignee?.trim() || user?.trim());
+  }
+
   @Post(['task/:id/act', 'tasks/:id/act'])
   @ApiBody({
     schema: {
