@@ -26,6 +26,11 @@ body,
   background: #fff;
 }
 
+/* The host workspace also styles `.app-header`; keep this embedded toolbar readable. */
+.app .app-header {
+  color: #1f1f1f;
+}
+
 .app-title {
   font-size: 15px;
   font-weight: 600;
