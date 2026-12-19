@@ -191,7 +191,7 @@ export const PropertyPanel: React.FC = () => {
     value: FieldRule[Key],
   ) => {
     const newRules = [...rules];
-    newRules[index] = { ...newRules[index], [key]: value };
+    newRules[index] = { ...newRules[index]!, [key]: value };
     update({ rules: newRules });
   };
 

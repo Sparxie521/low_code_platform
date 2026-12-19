@@ -17,10 +17,10 @@ export function validateDsl(text: string): { fields: MaterialNode[] } | { error:
     let line: number | undefined;
     let column: number | undefined;
     if (match) {
-      const pos = parseInt(match[1], 10);
+      const pos = parseInt(match[1]!, 10);
       const lines = text.substring(0, pos).split('\n');
       line = lines.length;
-      column = lines[lines.length - 1].length + 1;
+      column = lines[lines.length - 1]!.length + 1;
     }
     return {
       error: {

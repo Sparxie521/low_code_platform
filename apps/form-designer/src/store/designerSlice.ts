@@ -214,7 +214,7 @@ const designerSlice = createSlice({
     moveField: (state, action: PayloadAction<{ oldIndex: number; newIndex: number }>) => {
       const { oldIndex, newIndex } = action.payload;
       const [moved] = state.fields.splice(oldIndex, 1);
-      state.fields.splice(newIndex, 0, moved);
+      state.fields.splice(newIndex, 0, moved!);
       pushHistory(state);
       updateLastValid(state);
     },

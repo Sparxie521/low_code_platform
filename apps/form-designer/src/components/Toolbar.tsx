@@ -238,7 +238,7 @@ export const Toolbar: React.FC = () => {
     const pending = await getOfflinePending();
     if (pending.length === 0) return;
 
-    const ensured = await ensureFormId(pending[pending.length - 1].fields);
+    const ensured = await ensureFormId(pending[pending.length - 1]!.fields);
     if (ensured === null) return;
 
     const syncedIds: number[] = [];
