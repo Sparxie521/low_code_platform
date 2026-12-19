@@ -28,12 +28,13 @@ test('刷新页面后草稿还在（IndexedDB 持久化）', async ({ page }) =>
   // 先确保有草稿 —— 点加载示例，等 Canvas 有东西
   await page.getByRole('button', { name: '加载示例' }).click();
   await page.locator('[data-testid="canvas-field"]').first().waitFor({ state: 'visible' });
-  // reload —— Widget 会再次从 IndexedDB 恢复草稿
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  // 等 tab 重新渲染 + 点击
-  await page.getByRole('tab', { name: '表单设计器' }).waitFor({ state: 'visible' });
+  // reload —— 等整个应用加载完（不是仅 domcontentloaded）
+  await page.reload({ waitUntil: 'load' });
+  // 等 Tab 出现再点 —— Widget 异步恢复 IndexedDB 草稿需要时间
+  await page.getByRole('tab', { name: '表单设计器' }).waitFor({ state: 'visible', timeout: 10000 });
   await page.getByRole('tab', { name: '表单设计器' }).click();
-  // 等"延期理由"字段出现（草稿恢复后应该还在）
+  // 等 Canvas 第一个字段出现 —— 这说明草稿已恢复
+  await page.locator('[data-testid="canvas-field"]').first().waitFor({ state: 'visible', timeout: 15000 });
   await expect(page.getByText('延期理由')).toBeVisible();
 });
 

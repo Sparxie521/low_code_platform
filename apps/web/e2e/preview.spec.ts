@@ -61,12 +61,18 @@ test('借用天数 > 7 时延期理由显示且必填', async ({ page }) => {
 test('借用天数 = 3 时延期理由隐藏，验证通过', async ({ page }) => {
   // 先填必填项：设备名称
   await field(page, '设备名称').locator('input').fill('投影仪');
-  // 选申请人（必填）——click select → 选 "尉贺"
-  await field(page, '申请人').locator('.ant-select').click();
-  await page.getByRole('option', { name: '尉贺' }).click();
-  // 选设备类型（必填）
-  await field(page, '设备类型').locator('.ant-select').click();
-  await page.getByRole('option', { name: '投影仪' }).click();
+  // 选申请人（必填）——click select → wait for option → 选 "尉贺"
+  const applicantSelect = field(page, '申请人').locator('.ant-select');
+  await applicantSelect.click();
+  const optYuHe = page.getByRole('option', { name: '尉贺' });
+  await optYuHe.waitFor({ state: 'visible', timeout: 8000 });
+  await optYuHe.click();
+  // 选设备类型（必填）——click select → wait for option → 选 "投影仪"
+  const deviceTypeSelect = field(page, '设备类型').locator('.ant-select');
+  await deviceTypeSelect.click();
+  const optProjector = page.getByRole('option', { name: '投影仪' });
+  await optProjector.waitFor({ state: 'visible', timeout: 8000 });
+  await optProjector.click();
   // 借用天数 = 3（≤7）——show 规则不匹配，延期理由应该隐藏
   const daysInput = field(page, '借用天数').locator('input');
   await daysInput.fill('3');
