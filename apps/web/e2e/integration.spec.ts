@@ -3,24 +3,35 @@ import { expect, test, type Page } from '@playwright/test';
 
 test.skip(!process.env.INTEGRATION_E2E, '需要迁移并初始化的独立 MySQL 测试库');
 
-async function openDesigner(page: Page) {
+async function openDesigner(page: Page, standalone = false) {
   await page.addInitScript(() => localStorage.setItem('form_designer_username', 'admin'));
-  await page.goto('/');
-  await page.getByRole('tab', { name: '新版表单', exact: true }).click();
-  const designer = page.frameLocator('iframe[title="新版表单设计器"]');
-  await expect(designer.getByRole('heading', { name: '组件库' })).toBeVisible();
-  return designer;
+  await page.goto(standalone ? 'http://127.0.0.1:5175/form-designer/' : '/');
+  if (!standalone) await page.getByRole('tab', { name: '表单设计器', exact: true }).click();
+  await expect(page.getByRole('heading', { name: '组件库' })).toBeVisible();
+  return page;
 }
 
 test('新版表单：主平台入口 → 保存到 MySQL → 回读 → 手机预览', async ({ page }) => {
   const designer = await openDesigner(page);
   await designer.getByText('单行文本', { exact: true }).first().click();
   const name = `整合表单-${randomUUID().slice(0, 8)}`;
-  page.once('dialog', (dialog) => dialog.accept(name));
-  const saved = page.waitForResponse(
-    (response) =>
-      response.url().endsWith('/platform-api/api/forms') && response.request().method() === 'POST',
-  );
+  // 当前命名入口是「表单设置」弹窗，保存不再弹出原生 prompt
+  await designer.getByTitle('表单名称 / 说明').click();
+  const settings = designer.getByRole('dialog', { name: '表单设置' });
+  await expect(settings).toBeVisible();
+  await settings.getByLabel('表单名称').fill(name);
+  await settings.getByRole('button', { name: '保存设置', exact: true }).click();
+  await expect(settings).toBeHidden();
+  // 只匹配本次保存请求：避开 ensureFormId 静默创建的「未命名表单」
+  const saved = page.waitForResponse((response) => {
+    if (!response.url().endsWith('/platform-api/api/forms')) return false;
+    if (response.request().method() !== 'POST') return false;
+    try {
+      return (response.request().postDataJSON() as { name?: string } | null)?.name === name;
+    } catch {
+      return false;
+    }
+  });
   await designer.getByRole('button', { name: /保存$/ }).click();
   const response = await saved;
   expect(response.status()).toBe(201);
@@ -39,7 +50,7 @@ test('新版表单：主平台入口 → 保存到 MySQL → 回读 → 手机�
 });
 
 test('新版流程：表单桥接 → 数据库发布 → 从发布快照导出 React ZIP', async ({ page }) => {
-  const designer = await openDesigner(page);
+  const designer = await openDesigner(page, true);
   await designer.getByText('单行文本', { exact: true }).first().click();
   await designer.getByRole('tab', { name: '流程设计器', exact: true }).click();
   const flow = designer.frameLocator('iframe[title="流程设计器"]');
@@ -150,7 +161,7 @@ test('数据库后端：发起幂等 → 待办 → 审批完成 → 持久化�
 
 test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByRole('tab', { name: '申请与审批', exact: true }).click();
   await expect(page.getByText('运行数据源')).toBeVisible();
 
   // 切到申请人 u-4001
@@ -210,7 +221,7 @@ test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page 
 
   // 切到审批人 u-1001：待办 → 处理 → 同意
   await pickUser('u-1001');
-  await page.getByRole('tab', { name: /待办/ }).click();
+  await page.getByRole('tab', { name: /^待办[（(]/ }).click();
   const row = page
     .locator('.ant-list-item')
     .filter({ hasText: `实例 #${instance.id}` })
@@ -232,7 +243,7 @@ test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page 
   // 已办：本人审批出现在 u-1001 的列表里
   await drawer.getByRole('button', { name: 'Close' }).click();
   await page.waitForTimeout(400);
-  await page.getByRole('tab', { name: /已办/ }).click();
+  await page.getByRole('tab', { name: /^已办[（(]/ }).click();
   const doneRow = page
     .locator('.ant-list-item')
     .filter({ hasText: `实例 #${instance.id}` })
@@ -547,7 +558,7 @@ test('撤销申请、代理待办与 my-todo 新字段（4f5fa68）', async ({ r
 
 test('运行页（MySQL）：发起人撤销申请', async ({ page }) => {
   await page.goto('/');
-  await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByRole('tab', { name: '申请与审批', exact: true }).click();
   const identity = page
     .locator('.ant-card')
     .filter({ hasText: '当前身份' })
@@ -609,7 +620,7 @@ test('运行页（MySQL）：发起人撤销申请', async ({ page }) => {
   await page.waitForTimeout(400);
 
   await pickUser('u-1001');
-  await page.getByRole('tab', { name: /待办/ }).click();
+  await page.getByRole('tab', { name: /^待办[（(]/ }).click();
   await expect(
     page.locator('.ant-list-item').filter({ hasText: `实例 #${instance.id}` }),
   ).toHaveCount(0);

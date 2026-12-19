@@ -18,6 +18,12 @@ export default defineConfig({
       allow: ['..', '../..'],
     },
     proxy: {
+      '/flow-designer': { target: 'http://127.0.0.1:5174', changeOrigin: true, ws: true },
+      '/platform-api': {
+        target: process.env.PLATFORM_API_TARGET ?? 'http://127.0.0.1:3001',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/platform-api/, ''),
+      },
       // 后端 API —— 默认走本机开发服务器；部署后改为实际地址或配置 VITE_API_BASE_URL
       '/api': {
         target: 'http://localhost:3000',

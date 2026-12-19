@@ -41,14 +41,17 @@ import {
 import { PreviewPanel } from './PreviewPanel';
 import { DslEditorPanel } from './DslEditorPanel';
 import { generateSampleDsl } from '../utils/dsl';
+import { getUsername } from '../utils/collab';
 
 const { Header } = Layout;
 /** 后端地址：默认空串走 Vite 代理（同源 /api，无跨域），生产配 VITE_API_BASE_URL */
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
 const AUTO_SAVE_INTERVAL = 20000; // 20 秒
 
-/** 本平台不做登录，身份用固定占位值。后端认这个值就够了 */
-const X_USER_ID = 'anonymous';
+function formWriteHeaders(): Record<string, string> {
+  const username = getUsername();
+  return { 'Content-Type': 'application/json', ...(username ? { 'x-user-id': username } : {}) };
+}
 
 export const Toolbar: React.FC = () => {
   const dispatch = useDispatch();
@@ -144,7 +147,7 @@ export const Toolbar: React.FC = () => {
       try {
         const response = await fetch(`${API_BASE_URL}/api/forms`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-user-id': X_USER_ID },
+          headers: formWriteHeaders(),
           body: JSON.stringify({
             name: '未命名表单',
             dslJson: { fields: fieldsToCreate },
@@ -200,7 +203,7 @@ export const Toolbar: React.FC = () => {
         }
         const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-user-id': X_USER_ID },
+          headers: formWriteHeaders(),
           body: JSON.stringify({
             formId: formIdRef.current,
             fields: fieldsToSync,
@@ -236,9 +239,10 @@ export const Toolbar: React.FC = () => {
 
   const flushOfflineSync = useCallback(async () => {
     const pending = await getOfflinePending();
-    if (pending.length === 0) return;
+    const last = pending.at(-1);
+    if (!last) return;
 
-    const ensured = await ensureFormId(pending[pending.length - 1].fields);
+    const ensured = await ensureFormId(last.fields);
     if (ensured === null) return;
 
     const syncedIds: number[] = [];
@@ -246,7 +250,7 @@ export const Toolbar: React.FC = () => {
       try {
         const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-user-id': X_USER_ID },
+          headers: formWriteHeaders(),
           body: JSON.stringify({
             formId: formIdRef.current,
             fields: record.fields,
@@ -300,7 +304,7 @@ export const Toolbar: React.FC = () => {
     try {
       const response = await fetch(`${API_BASE_URL}/api/forms`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-user-id': X_USER_ID },
+        headers: formWriteHeaders(),
         body: JSON.stringify(payload),
       });
 

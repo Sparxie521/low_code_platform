@@ -16,11 +16,11 @@ export function validateDsl(text: string): { fields: MaterialNode[] } | { error:
     const match = msg.match(/at position (\d+)/);
     let line: number | undefined;
     let column: number | undefined;
-    if (match) {
+    if (match?.[1]) {
       const pos = parseInt(match[1], 10);
       const lines = text.substring(0, pos).split('\n');
       line = lines.length;
-      column = lines[lines.length - 1].length + 1;
+      column = (lines.at(-1)?.length ?? 0) + 1;
     }
     return {
       error: {
