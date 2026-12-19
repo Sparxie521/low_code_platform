@@ -5,7 +5,7 @@ import {
 } from 'antd';
 
 import { TodoPage } from './runtime/TodoPage';
-import { ApprovalDemo } from './runtime/ApprovalDemo';
+import { RuntimePage } from './runtime/RuntimePage';
 import { FormDesignerWidget } from '@lowcode/form-designer/widget';
 
 const theme = {
@@ -86,7 +86,7 @@ function Workspace() {
             {
               key: 'approval',
               label: '申请与审批',
-              children: <ApprovalDemo />,
+              children: <RuntimePage />,
             },
           ]}
         />
