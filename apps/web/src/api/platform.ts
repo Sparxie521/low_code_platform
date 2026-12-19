@@ -64,6 +64,7 @@ export interface PlatformFieldPermission {
 
 export interface PlatformTask {
   id: number;
+  taskId?: string;
   instanceId: number;
   nodeId: string;
   assignee: string;
@@ -109,9 +110,14 @@ export interface PlatformDetail {
 }
 
 export interface PlatformTodoTask extends PlatformTask {
-  /** 以下字段由前端聚合时补上，便于展示 */
+  /** 后端 my-todo 直接返回的展示字段（4f5fa68） */
+  taskId?: string;
   title?: string;
   nodeName?: string;
+  applicant?: string;
+  formData?: Record<string, unknown>;
+  /** 是否来自有效代理授权（assignee 是委托人，不是当前用户） */
+  delegated?: boolean;
 }
 
 export interface PlatformDoneRow {
@@ -195,14 +201,18 @@ export function getPlatformDetail(id: number): Promise<PlatformDetail> {
 }
 
 export function actPlatformTask(input: {
-  taskId: number;
+  taskId: number | string;
   actor: string;
   action: PlatformAction;
   /** 审批表单数据：未改动的字段可原样回传；有改动必须 readonly:false 且非 hidden */
   formData?: Record<string, unknown>;
   comment?: string;
-}): Promise<unknown> {
-  return requestJSON<unknown>(`${PLATFORM_BASE}/tasks/${input.taskId}/act`, {
+}): Promise<
+  Record<string, unknown> & { taskId?: number | string; result?: unknown; message?: string }
+> {
+  return requestJSON<
+    Record<string, unknown> & { taskId?: number | string; result?: unknown; message?: string }
+  >(`${PLATFORM_BASE}/tasks/${input.taskId}/act`, {
     method: 'POST',
     headers: userHeaders(input.actor),
     body: {
@@ -211,6 +221,18 @@ export function actPlatformTask(input: {
       ...(input.formData !== undefined ? { formData: input.formData } : {}),
       ...(input.comment !== undefined ? { comment: input.comment } : {}),
     },
+  });
+}
+
+/** 撤销申请：仅发起人可撤销 RUNNING 实例；成功后实例状态 WITHDRAWN、所有待办取消 */
+export function withdrawPlatformInstance(
+  actor: string,
+  instanceId: number | string,
+): Promise<PlatformInstance> {
+  return requestJSON<PlatformInstance>(`${PLATFORM_BASE}/instances/${instanceId}/withdraw`, {
+    method: 'POST',
+    headers: userHeaders(actor),
+    body: {},
   });
 }
 

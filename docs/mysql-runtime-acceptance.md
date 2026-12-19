@@ -103,3 +103,49 @@ pnpm exec playwright test e2e/integration.spec.ts -g "运行页（MySQL）"
 - **审批意见**：`act` 接收 `comment` 并写入审计日志；`GET /api/instances/:id` 的 `tasks[].comment`、`GET /api/my-done` 的 `comment` 都会返回；运行页任务时间轴与「已办」列表展示意见
 - **详情新增顶层 `logs` 与 `ccRecords`**：运行页「审批记录」按 `action / actorId / createdAt / detail` 展示原始审计记录（TASK_APPROVAL / DELEGATED_APPROVAL / LATE_APPROVAL / TRANSFER_* 等映射为中文，detail 中 action、nodeId、principal、comment、reason 等拼成摘要）；「抄送记录」展示节点、接收人与时间，无则显示“无抄送”
 - **回归**：整合 E2E 新增「字段权限与审批意见」用例（改只读/隐藏字段 403、原样回传+可改字段保存、comment 落库到 tasks[].comment / logs / my-done、详情返回 fieldPermissions/logs/ccRecords）；原「运行页（MySQL）发起→审批→查看已办」用例补充意见输入与已办意见断言。空 MySQL 库下 **integration.spec.ts 6 条全部通过**。
+
+## 六、4f5fa68 复测与运行页接入（2026-12-19 17:xx）
+
+拉取 `codex/mysql-my-done` 最新提交 `4f5fa68`（含 `90f91ab fix(server): align approval batches and safe workflow conditions`、`f676352`），`pnpm install` 更新工作区依赖（`apps/server` 新增 `@lowcode/expression` 依赖，`dev/build/test` 先构建该包），合并后启动 MySQL 后端（3307 空库 migrate+seed，`apps/server:3001`）复测。
+
+### 运行页改动
+
+- **my-todo 新字段**：直接使用后端返回的 `taskId / title / nodeName / applicant / formData / delegated`，不再逐条查实例详情（去掉 N+1）；待办列表显示发起人、代理待办标记
+- **代理待办**：`my-todo?assignee=` 返回有效代理范围内的任务；`delegated=true` 的任务可点开处理，`activeTask` 支持“当前用户 ≠ assignee”的代理场景，页面显示“以 u-1002 的身份代理 u-1001 处理…”；已办归实际操作人
+- **撤销申请**：发起人打开自己 `RUNNING` 的实例，详情顶部显示「撤销申请」按钮；成功后状态显示「已撤销」、当前节点「—」、所有待办取消；重复撤销/非发起人报错按 A02 展示
+- **act 响应**：后端返回 `{ ...原顶层字段, taskId, result }`；前端不依赖响应体，仍按原 `instanceId` 重查详情后刷新（字段权限、意见、日志同步）
+- **流程下拉可搜索**：`showSearch + optionFilterProp=label`，流程多时输入“请假审批”即可筛出
+- 失败时回显 `ApiClientError.toDisplay()`，并重查详情对齐服务端状态
+
+### 复测结果（接口级 53 项断言全过 + 整合 E2E 8 条全过）
+
+| 场景                               | 结果                                                                                                                                                                                                                                  |
+| ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| my-todo 新字段                     | `taskId`、`title`、`nodeName`、`applicant`、`formData`、`delegated=false` 均返回                                                                                                                                                      |
+| 代理待办/已办                      | 授权 u-1001→u-1002 后，u-1002 的 my-todo 出现 `delegated=true` 任务；代理审批 201、审计 `DELEGATED_APPROVAL@u-1002`；已办 u-1002 有（含 comment）、u-1001 无；撤销授权后代理待办消失                                                  |
+| 撤销                               | 非发起人 403 `FORBIDDEN`；发起人 201 `WITHDRAWN`、`currentNode=null`、任务 `CANCELLED`、审计 `INSTANCE_WITHDRAWN`；旧任务再审批 409 `TASK_ALREADY_COMPLETED`；重复撤销 409 `INSTANCE_NOT_RUNNING`；待办消失                           |
+| 驳回 target=previous               | C 驳回 → 退回 B(t2) 新批次（batch 2）唯一 PENDING；C 原任务 `REJECTED`；C 再投 409 `TASK_ALREADY_COMPLETED`；重新走 t2→t3 后 `COMPLETED`                                                                                              |
+| 驳回 target=node                   | nodeId=t1 → 退回 A(t1) 新批次 batch 2，唯一 PENDING                                                                                                                                                                                   |
+| 驳回 target=initiator + 发起人重提 | 退回发起人：`nodeId=start`、assignee u-4001 新待办；发起人改未授权字段 `days` → 403 `FORBIDDEN`，只改 `readonly:false` 的 `reason` → 201 且 `formSnapshot.reason=修改后的原因`；随后重新进入 t1 batch 2                               |
+| 会签 any（任一模式等待全员）       | 第 1 票、第 2 票同意后仍 `RUNNING` 并提示等待其他会签人员；第 3 票后 `COMPLETED`                                                                                                                                                      |
+| 会签 all + 驳回                    | 1/3 同意仍等待；一人驳回 → 其余 PENDING 置 `CANCELLED`、实例 `REJECTED`；未投票人再投只写 `LATE_APPROVAL`，不翻转结果                                                                                                                 |
+| 比例 66.66% / 66.67% 边界          | 3 人、2 同意 + 1 弃权：66.66% → `COMPLETED`；66.67% → `REJECTED`；2 票同意后均仍等待最后 1 票（未提前结束）                                                                                                                           |
+| 会签整批退回 + 迟到票              | 会签节点 reject target=previous：一人驳回 → 同批另一人待办 `CANCELLED`、退回上一会签节点新批次；旧批次票再投只写 `LATE_APPROVAL`，t3 无新 PENDING                                                                                     |
+| 条件合法分支                       | `amount > 100` 发布成功；amount=150 → `tHigh`（u-2001），amount=50 → 默认出口 `tLow`（u-3001），各自审批后 `COMPLETED`                                                                                                                |
+| 非法条件拦截                       | `amount >`、`process.exit(1)`、`unknownVar > 1` 在 `/api/publish` 均 400 `VALIDATION_ERROR`：`details[].field=edges[2].condition`、带 `reason`、`line:16`、`column:20`（`process.exit` 另报未知字段 `process`/`exit` 及候选字段建议） |
+| 转交 toUser 别名                   | `POST /api/tasks/:id/transfer {toUser:'u-1002'}` 成功 → u-1002 收件箱有待接受申请 → 接受后任务 assignee 变 u-1002、其待办出现 → u-1002 审批后 `COMPLETED`                                                                             |
+
+### 同一构建页面验收 + 重启查回（空库）
+
+1. 重置 `lowcode_demo`（0 实例）→ 用同一构建重启 `apps/server:3001`（listener **PID 36300**，health ok）
+2. Playwright 页面流程（`运行页（MySQL）：发起 → 审批 → 查看已办`）：u-4001 发起「请假审批（示例）」→ **实例 #1** → 切 u-1001 待办处理，填写意见「页面审批通过」→ 同意 → 已办出现「实例 #1 · 主管审批 · 已同意 · 意见：页面审批通过」
+3. 重启前查 `GET /api/instances/1`：`status=COMPLETED`、`currentNode=end`、`startedBy=u-4001`、`createdAt=2026-12-19T09:17:59.472Z`、`formSnapshot={"days":2,"reason":"整合验收"}`、`tasks=#1 t1 u-1001 APPROVED comment=页面审批通过`、`logs=TASK_APPROVAL@u-1001`；`my-done?assignee=u-1001`：`inst#1 主管审批 APPROVED comment=页面审批通过`
+4. 杀掉前端与后端进程 → 端口 3001 释放 → 同构建重启（listener **PID 51336**，health ok）→ 再查：以上字段逐项一致；DB `FlowInstance` 总数 = 1
+
+结论：同一构建页面「发起 → 审批 → 已办」产物实例 #1，重启后端后仍能查回同一实例且状态、表单快照、任务、审批意见、日志、已办全部一致。
+
+### 自动化
+
+- `pnpm verify` 全绿：**api 34 + server 288 + web 65 + expression 13 + 其余包 8 = 408**
+- 默认 Playwright：**31 passed**（8 条整合用例按环境跳过）
+- 整合 Playwright（空 MySQL + 3001）：**8 passed** —— 新增「撤销申请、代理待办与 my-todo 新字段（4f5fa68）」「运行页（MySQL）：发起人撤销申请」，旧 6 条全部保持通过
