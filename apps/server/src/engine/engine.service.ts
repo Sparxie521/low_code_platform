@@ -1,3 +1,4 @@
+import { safeEvaluate } from '@lowcode/expression';
 import { Injectable } from '@nestjs/common';
 
 import { AccountsService } from '../accounts/accounts.service';
@@ -9,6 +10,11 @@ import { IdempotencyService } from '../common/idempotency.service';
 import { PrismaService } from '../prisma/prisma.service';
 
 interface DslNode {
+  reject?: {
+    enabled: boolean;
+    target: 'initiator' | 'previous' | 'node';
+    nodeId?: string;
+  };
   fieldPermissions?: Array<{
     field: string;
     readonly?: boolean;
@@ -20,7 +26,12 @@ interface DslNode {
   assignees?: string[];
   assignee?: { value?: string };
   countersign?: {
-    policy?: { mode?: string; percent?: number; rejectPolicy?: string };
+    policy?: {
+      mode?: string;
+      percent?: number;
+      threshold?: number;
+      rejectPolicy?: string;
+    };
   };
 }
 
@@ -82,22 +93,16 @@ export class EngineService {
       (e) => this.edgeFrom(e) === currentNodeId,
     );
 
-    let nextEdge = outEdges.find((e) => {
-      if (!e.condition) return false;
-      try {
-        const keys = Object.keys(formData);
-        const values = Object.values(formData);
-        const func = new Function(...keys, `return ${e.condition};`) as (
-          ...args: unknown[]
-        ) => unknown;
-        return func(...values) === true;
-      } catch {
-        return false;
-      }
-    });
+    let nextEdge = outEdges.find(
+      (edge) =>
+        Boolean(edge.condition) &&
+        safeEvaluate(edge.condition!, formData) === true,
+    );
 
     if (!nextEdge) {
-      nextEdge = outEdges.find((e) => e.default === true) || outEdges[0];
+      nextEdge =
+        outEdges.find((e) => e.default === true) ||
+        outEdges.find((e) => !e.condition);
     }
 
     const nextNodeId = nextEdge ? this.edgeTo(nextEdge) : undefined;
@@ -151,11 +156,19 @@ export class EngineService {
       );
     }
 
-    const rawAssignees = nextNode.assignees ||
-      nextNode.assignee?.value || ['admin'];
-    const assignees = Array.isArray(rawAssignees)
-      ? rawAssignees
-      : [rawAssignees];
+    return this.openApprovalNode(tx, instanceId, nextNode);
+  }
+
+  private async openApprovalNode(
+    tx: Pick<PrismaService, 'flowInstance' | 'task'>,
+    instanceId: number,
+    node: DslNode,
+  ) {
+    const nextNodeId = node.id;
+    const rawAssignees = node.assignees || node.assignee?.value || ['admin'];
+    const assignees = [
+      ...new Set(Array.isArray(rawAssignees) ? rawAssignees : [rawAssignees]),
+    ];
 
     const instance = await tx.flowInstance.findUnique({
       where: { id: instanceId },
@@ -471,6 +484,8 @@ export class EngineService {
         ...(options.comment !== undefined ? { comment: options.comment } : {}),
       },
       execute: async (tx) => {
+        // Serialize votes on the same instance before reading its batch state.
+        await tx.$queryRaw`SELECT id FROM FlowInstance WHERE id = (SELECT instanceId FROM Task WHERE id = ${taskId}) FOR UPDATE`;
         const task = await tx.task.findUnique({ where: { id: taskId } });
         if (!task) throw new ApiError('TASK_NOT_FOUND');
 
@@ -478,13 +493,18 @@ export class EngineService {
           where: { id: task.instanceId },
         });
         if (!instance) throw new ApiError('INSTANCE_NOT_FOUND');
-        if (['APPROVED', 'REJECTED', 'ABSTAINED'].includes(task.status))
-          throw new ApiError('TASK_ALREADY_COMPLETED');
-        if (instance.status !== 'RUNNING')
-          throw new ApiError('INSTANCE_NOT_RUNNING');
+        const closedBatches =
+          (instance.closedBatches as Record<string, number[]>) || {};
+        const batchClosed = (closedBatches[task.nodeId] || []).includes(
+          task.batch,
+        );
 
         // 迟到意见：批次已结束，仅记录日志，不改变结果
-        if (task.status === 'CANCELLED') {
+        if (
+          (task.status === 'CANCELLED' &&
+            (instance.status === 'RUNNING' || batchClosed)) ||
+          (batchClosed && task.status === 'PENDING')
+        ) {
           await tx.auditLog.create({
             data: {
               actorId: actor.username,
@@ -495,9 +515,17 @@ export class EngineService {
             },
           });
           return {
-            message: '本会签批次已结束，意见仅记录为历史日志，不触发二次流转',
+            message:
+              task.status === 'PENDING'
+                ? '本批次已结束，意见仅记录为历史日志'
+                : '本会签批次已结束，意见仅记录为历史日志，不触发二次流转',
           };
         }
+
+        if (['APPROVED', 'REJECTED', 'ABSTAINED'].includes(task.status))
+          throw new ApiError('TASK_ALREADY_COMPLETED');
+        if (instance.status !== 'RUNNING')
+          throw new ApiError('INSTANCE_NOT_RUNNING');
 
         // 转交中的任务不能直接审批（H07）；其余非待办状态视为已结束（H06）
         if (task.status === 'PENDING_TRANSFER')
@@ -580,28 +608,6 @@ export class EngineService {
           },
         });
 
-        const closedBatches =
-          (instance.closedBatches as Record<string, number[]>) || {};
-        const batchClosed = (closedBatches[task.nodeId] || []).includes(
-          task.batch,
-        );
-
-        // 驳回：一票否决（已关闭批次不再影响结果）
-        if (action === 'REJECTED' && !batchClosed) {
-          await tx.task.updateMany({
-            where: { instanceId: task.instanceId, status: 'PENDING' },
-            data: { status: 'CANCELLED' },
-          });
-          closedBatches[task.nodeId] = [
-            ...(closedBatches[task.nodeId] || []),
-            task.batch,
-          ];
-          return tx.flowInstance.update({
-            where: { id: task.instanceId },
-            data: { status: 'REJECTED', closedBatches: closedBatches as never },
-          });
-        }
-
         const batchTasks = await tx.task.findMany({
           where: {
             instanceId: task.instanceId,
@@ -609,34 +615,90 @@ export class EngineService {
             batch: task.batch,
           },
         });
-
-        if (batchClosed) {
-          return { message: '本批次已结束，意见仅记录为历史日志' };
-        }
-
-        const stillPending = batchTasks.some((t) => t.status === 'PENDING');
-        if (stillPending) {
+        const node = snapshot?.nodes?.find((item) => item.id === task.nodeId);
+        const pending = batchTasks.filter((item) =>
+          ['PENDING', 'PENDING_TRANSFER'].includes(item.status),
+        ).length;
+        const explicitReject =
+          action === 'REJECTED' &&
+          (node?.reject?.enabled ||
+            !node?.countersign?.policy?.mode ||
+            node.countersign.policy.mode === 'all');
+        const possible = this.isBatchPassed(batchTasks, node, pending);
+        if (!explicitReject && !batchClosed && pending && possible) {
           return { message: '当前人员已提交，等待其他会签人员' };
         }
-
-        const node = (
-          (instance.flowSnapshot as unknown as Dsl)?.nodes || []
-        ).find((n) => n.id === task.nodeId);
-        const passed = this.isBatchPassed(batchTasks, node);
+        if (batchClosed)
+          return { message: '本批次已结束，意见仅记录为历史日志' };
+        const passed =
+          !explicitReject && !pending && this.isBatchPassed(batchTasks, node);
+        await tx.task.updateMany({
+          where: {
+            instanceId: task.instanceId,
+            nodeId: task.nodeId,
+            batch: task.batch,
+            status: { in: ['PENDING', 'PENDING_TRANSFER'] },
+          },
+          data: { status: 'CANCELLED' },
+        });
+        closedBatches[task.nodeId] = [
+          ...(closedBatches[task.nodeId] || []),
+          task.batch,
+        ];
         if (!passed) {
-          await tx.task.updateMany({
-            where: { instanceId: task.instanceId, status: 'PENDING' },
-            data: { status: 'CANCELLED' },
+          const config = node?.reject;
+          let target: DslNode | undefined;
+          if (
+            config?.enabled &&
+            config.target === 'initiator' &&
+            instance.startedBy
+          ) {
+            target = {
+              id: 'start',
+              type: 'start',
+              assignees: [instance.startedBy],
+            };
+          } else if (config?.enabled && config.target === 'node') {
+            target = snapshot?.nodes?.find(
+              (item) => item.id === config.nodeId && item.type === 'userTask',
+            );
+          } else if (config?.enabled && config.target === 'previous') {
+            const firstTaskId = Math.min(
+              task.id,
+              ...batchTasks.map((item) => item.id),
+            );
+            const previous = await tx.task.findFirst({
+              where: {
+                instanceId: instance.id,
+                id: { lt: firstTaskId },
+                nodeId: { notIn: [task.nodeId, 'start'] },
+              },
+              orderBy: { id: 'desc' },
+            });
+            target = snapshot?.nodes?.find(
+              (item) =>
+                item.id === previous?.nodeId && item.type === 'userTask',
+            );
+          }
+          if (!target || target.id === task.nodeId) {
+            return tx.flowInstance.update({
+              where: { id: instance.id },
+              data: {
+                status: 'REJECTED',
+                closedBatches: closedBatches as never,
+              },
+            });
+          }
+          await tx.flowInstance.update({
+            where: { id: instance.id },
+            data: { closedBatches: closedBatches as never },
           });
-          closedBatches[task.nodeId] = [
-            ...(closedBatches[task.nodeId] || []),
-            task.batch,
-          ];
-          return tx.flowInstance.update({
-            where: { id: task.instanceId },
-            data: { status: 'REJECTED', closedBatches: closedBatches as never },
-          });
+          return this.openApprovalNode(tx, instance.id, target);
         }
+        await tx.flowInstance.update({
+          where: { id: instance.id },
+          data: { closedBatches: closedBatches as never },
+        });
 
         let dsl = instance.flowSnapshot as unknown as Dsl;
         if (!dsl || !Array.isArray(dsl.nodes) || dsl.nodes.length === 0) {
@@ -648,15 +710,6 @@ export class EngineService {
             edges: [],
           }) as unknown as Dsl;
         }
-        await tx.task.updateMany({
-          where: {
-            instanceId: task.instanceId,
-            nodeId: task.nodeId,
-            batch: task.batch,
-            status: 'PENDING',
-          },
-          data: { status: 'CANCELLED' },
-        });
         return this.moveToNextNode(
           tx,
           task.instanceId,
@@ -675,14 +728,20 @@ export class EngineService {
   private isBatchPassed(
     tasks: Array<{ status: string }>,
     node?: DslNode,
+    remaining = 0,
   ): boolean {
     const total = tasks.length;
-    const approved = tasks.filter((t) => t.status === 'APPROVED').length;
+    const approved =
+      tasks.filter((t) => t.status === 'APPROVED').length + remaining;
     const mode = node?.countersign?.policy?.mode || 'all';
     if (mode === 'any') return approved >= 1;
-    if (mode === 'ratio') {
-      const percent = Number(node?.countersign?.policy?.percent ?? 100);
-      return total > 0 && (approved / total) * 100 >= percent;
+    if (mode === 'ratio' || mode === 'percentage') {
+      const percent = Number(
+        node?.countersign?.policy?.threshold ??
+          node?.countersign?.policy?.percent ??
+          100,
+      );
+      return total > 0 && approved * 100 >= percent * total;
     }
     return total > 0 && approved === total;
   }

@@ -54,6 +54,7 @@ describe('EngineService', () => {
 
   beforeEach(() => {
     tx = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       task: {
         findUnique: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
@@ -707,6 +708,91 @@ describe('EngineService', () => {
       await expect(
         service.approveTask(1, 'APPROVED', { actorId: 'u-1001' }),
       ).rejects.toMatchObject({ code: 'TASK_ALREADY_COMPLETED' });
+    });
+
+    it.each(['initiator', 'previous', 'node'] as const)(
+      '按 %s 驳回并开启目标新批次',
+      async (target) => {
+        const flow = baseFlow();
+        flow.nodes.push({
+          id: 'earlier',
+          type: 'userTask',
+          assignees: ['u-1002'],
+        });
+        Object.assign(flow.nodes[1], {
+          reject: { enabled: true, target, nodeId: 'earlier' },
+        });
+        const task = pendingTask({ id: 8, batch: 2 });
+        tx.task.findUnique.mockResolvedValue(task);
+        tx.task.findMany.mockResolvedValue([{ ...task, status: 'REJECTED' }]);
+        tx.task.findFirst = vi.fn().mockResolvedValue({ nodeId: 'earlier' });
+        tx.flowInstance.findUnique.mockResolvedValue(
+          runningInstance({
+            flowSnapshot: flow,
+            startedBy: 'u-3001',
+            nodeBatches: { earlier: 3, start: 1, t1: 2 },
+          }),
+        );
+        const result = await service.approveTask(8, 'REJECTED', {
+          actorId: 'u-1001',
+        });
+        const nextNodeId = target === 'initiator' ? 'start' : 'earlier';
+        expect(result).toMatchObject({ nextNodeId });
+        expect(tx.task.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            nodeId: nextNodeId,
+            assignee: target === 'initiator' ? 'u-3001' : 'u-1002',
+            batch: target === 'initiator' ? 2 : 4,
+          }),
+        });
+        expect(tx.flowInstance.update).toHaveBeenCalledWith({
+          where: { id: 100 },
+          data: { closedBatches: { t1: [2] } },
+        });
+      },
+    );
+
+    it('任一模式有同意票仍须等待未处理成员', async () => {
+      const flow = baseFlow();
+      Object.assign(flow.nodes[1], {
+        countersign: { policy: { mode: 'any' } },
+      });
+      tx.task.findUnique.mockResolvedValue(pendingTask());
+      tx.flowInstance.findUnique.mockResolvedValue(
+        runningInstance({ flowSnapshot: flow }),
+      );
+      tx.task.findMany.mockResolvedValue([
+        pendingTask({ status: 'APPROVED' }),
+        pendingTask({ id: 2 }),
+      ]);
+      expect(await service.approveTask(1, 'APPROVED')).toEqual({
+        message: '当前人员已提交，等待其他会签人员',
+      });
+      expect(tx.flowInstance.update).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      [66.66, 'COMPLETED'],
+      [66.67, 'REJECTED'],
+    ] as const)('比例 %s 保留固定分母', async (threshold, expected) => {
+      const flow = baseFlow();
+      Object.assign(flow.nodes[1], {
+        countersign: { policy: { mode: 'percentage', threshold } },
+      });
+      tx.task.findUnique.mockResolvedValue(pendingTask());
+      tx.flowInstance.findUnique.mockResolvedValue(
+        runningInstance({ flowSnapshot: flow }),
+      );
+      tx.task.findMany.mockResolvedValue([
+        pendingTask({ status: 'APPROVED' }),
+        pendingTask({ id: 2, status: 'APPROVED' }),
+        pendingTask({ id: 3, status: 'ABSTAINED' }),
+      ]);
+      await service.approveTask(1, 'APPROVED');
+      expect(tx.flowInstance.update).toHaveBeenLastCalledWith({
+        where: { id: 100 },
+        data: expect.objectContaining({ status: expected }),
+      });
     });
 
     it('驳回时取消同实例其他待办并将实例置为 REJECTED', async () => {
