@@ -10,6 +10,7 @@ import {
 import { EngineService } from './engine.service';
 import { ApiBody, ApiQuery, ApiParam } from '@nestjs/swagger';
 import { IdPipe } from '../common/id.pipe';
+import { ApiError } from '../common/api-error';
 
 @Controller('api')
 export class EngineController {
@@ -84,15 +85,35 @@ export class EngineController {
     @Param('id', IdPipe) id: number,
     @Body()
     body: {
-      action: 'APPROVED' | 'REJECTED' | 'ABSTAINED';
+      action?: string;
       actorId?: string;
+      actor?: string;
       clientMutationId?: string;
     },
   ) {
-    return this.engineService.approveTask(id, body.action, {
-      actorId: headerActor || body.actorId,
-      clientMutationId: body.clientMutationId,
-    });
+    const actions = {
+      approve: 'APPROVED',
+      approved: 'APPROVED',
+      reject: 'REJECTED',
+      rejected: 'REJECTED',
+      abstain: 'ABSTAINED',
+      abstained: 'ABSTAINED',
+    } as const;
+    const key =
+      typeof body?.action === 'string' ? body.action.toLowerCase() : '';
+    if (!Object.prototype.hasOwnProperty.call(actions, key)) {
+      throw new ApiError('VALIDATION_ERROR', '审批操作不合法', [
+        { field: 'action', reason: '只支持同意、驳回或弃权' },
+      ]);
+    }
+    return this.engineService.approveTask(
+      id,
+      actions[key as keyof typeof actions],
+      {
+        actorId: headerActor || body.actorId || body.actor,
+        clientMutationId: body.clientMutationId,
+      },
+    );
   }
 
   @Post(['task/:id/transfer', 'tasks/:id/transfer'])
