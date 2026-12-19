@@ -2,9 +2,15 @@ name: CI
 
 on:
   push:
-    branches: [main, dev]
+    branches:
+      - main
+      - dev
+      - 'feature/**'
   pull_request:
-    branches: [main, dev]
+    branches:
+      - main
+      - dev
+      - 'feature/**'
 
 # 同一个分支连续推送时，取消掉旧的运行，省额度也省等待
 concurrency:
