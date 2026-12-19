@@ -10,6 +10,7 @@ import type { MaterialNode } from './types/designer';
 import { Toolbar } from './components/Toolbar';
 import { ComponentPanel } from './components/ComponentPanel';
 import { Canvas } from './components/Canvas';
+import { ApplicationsPage } from './components/ApplicationsPage';
 import { PropertyPanel } from './components/PropertyPanel';
 import {
   acquireLock,
@@ -238,6 +239,7 @@ export default function App() {
       label: '流程设计器',
       children: <FlowDesignerTab />,
     },
+    { key: 'applications', label: '应用运行', children: <ApplicationsPage /> },
   ];
 
   return (
