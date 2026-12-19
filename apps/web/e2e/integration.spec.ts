@@ -147,3 +147,99 @@ test('数据库后端：发起幂等 → 待办 → 审批完成 → 持久化�
   expect(detail.ok()).toBeTruthy();
   expect((await detail.json()).instance.status).toBe('COMPLETED');
 });
+
+test('运行页（MySQL）：发起 → 审批 → 查看已办', async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('tab', { name: '运行页' }).click();
+  await expect(page.getByText('运行数据源')).toBeVisible();
+
+  // 切到申请人 u-4001
+  const identity = page
+    .locator('.ant-card')
+    .filter({ hasText: '当前身份' })
+    .locator('.ant-select')
+    .first();
+  const pickUser = async (username: string) => {
+    await identity.click();
+    const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+    await expect(dropdown).toBeVisible();
+    await dropdown.locator('.ant-select-item-option').filter({ hasText: username }).first().click();
+    await expect(dropdown).toBeHidden();
+  };
+  await pickUser('u-4001');
+
+  await page.getByRole('tab', { name: '发起申请' }).click();
+  const applyCard = page.locator('.ant-card').filter({ hasText: '填表发起' }).last();
+  // 库里可能已有别的流程（其他用例创建的），显式选「请假审批（示例）」
+  await applyCard.locator('.ant-select').first().click();
+  const flowDropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  await expect(flowDropdown).toBeVisible();
+  await flowDropdown
+    .locator('.ant-select-item-option')
+    .filter({ hasText: '请假审批（示例）' })
+    .first()
+    .click();
+  await expect(flowDropdown).toBeHidden();
+  await applyCard
+    .locator('.ant-form-item')
+    .filter({ hasText: '请假天数' })
+    .locator('input')
+    .fill('2');
+  await applyCard
+    .locator('.ant-form-item')
+    .filter({ hasText: '请假原因' })
+    .locator('textarea')
+    .fill('整合验收');
+  const started = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/platform-api/api/instances') &&
+      response.request().method() === 'POST',
+  );
+  await applyCard.getByRole('button', { name: '发起申请' }).click();
+  const startedResponse = await started;
+  expect(startedResponse.status()).toBe(201);
+  const instance = (await startedResponse.json()) as { id: number };
+  console.info(`[mysql-acceptance] instanceId=${instance.id}`);
+
+  const drawer = page.locator('.ant-drawer');
+  await expect(drawer).toBeVisible();
+  await expect(drawer.getByText(`实例 #${instance.id}`).first()).toBeVisible();
+  await drawer.getByRole('button', { name: 'Close' }).click();
+  await page.waitForTimeout(400);
+
+  // 切到审批人 u-1001：待办 → 处理 → 同意
+  await pickUser('u-1001');
+  await page.getByRole('tab', { name: /待办/ }).click();
+  const row = page
+    .locator('.ant-list-item')
+    .filter({ hasText: `实例 #${instance.id}` })
+    .first();
+  await expect(row).toBeVisible();
+  await row.getByRole('button', { name: /处\s*理/ }).click();
+  await expect(drawer).toBeVisible();
+  const acted = page.waitForResponse(
+    (response) =>
+      response.url().includes('/platform-api/api/tasks/') &&
+      response.url().endsWith('/act') &&
+      response.request().method() === 'POST',
+  );
+  await drawer.getByRole('button', { name: /同\s*意/ }).click();
+  expect((await acted).status()).toBe(201);
+
+  // 已办：本人审批出现在 u-1001 的列表里
+  await drawer.getByRole('button', { name: 'Close' }).click();
+  await page.waitForTimeout(400);
+  await page.getByRole('tab', { name: /已办/ }).click();
+  const doneRow = page
+    .locator('.ant-list-item')
+    .filter({ hasText: `实例 #${instance.id}` })
+    .first();
+  await expect(doneRow).toBeVisible();
+  await expect(doneRow).toContainText('已同意');
+
+  // 详情实例已完成
+  const detail = await page.request.get(`/platform-api/api/instances/${instance.id}`);
+  expect(((await detail.json()) as { instance: { status: string } }).instance.status).toBe(
+    'COMPLETED',
+  );
+});

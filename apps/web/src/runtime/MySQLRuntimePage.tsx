@@ -1,0 +1,650 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Alert,
+  Button,
+  Card,
+  Descriptions,
+  Divider,
+  Drawer,
+  Empty,
+  Input,
+  List,
+  Select,
+  Space,
+  Tabs,
+  Tag,
+  Timeline,
+  Typography,
+  message,
+} from 'antd';
+import type { FormSchema } from '@lowcode/dsl-schema';
+
+import { ApiClientError } from '../api/errors';
+import {
+  acceptPlatformTransfer,
+  actPlatformTask,
+  getPlatformDetail,
+  getPlatformDone,
+  getPlatformForm,
+  getPlatformTodo,
+  listPlatformFlows,
+  listPlatformTransfers,
+  listPlatformUsers,
+  rejectPlatformTransfer,
+  startPlatformInstance,
+  transferPlatformTask,
+  type PlatformAction,
+  type PlatformDetail,
+  type PlatformDoneRow,
+  type PlatformFlow,
+  type PlatformForm,
+  type PlatformTodoTask,
+  type PlatformTransferRequest,
+  type PlatformUser,
+} from '../api/platform';
+import { FormRenderer } from '../renderer/FormRenderer';
+import type { ValidationResult } from '../renderer/validate';
+
+const { Text, Title } = Typography;
+
+const INSTANCE_STATUS: Record<string, { color: string; text: string }> = {
+  RUNNING: { color: 'gold', text: '审批中' },
+  COMPLETED: { color: 'green', text: '已完成' },
+  REJECTED: { color: 'red', text: '已驳回' },
+};
+
+const TASK_STATUS: Record<string, { color: string; text: string }> = {
+  PENDING: { color: 'gold', text: '待处理' },
+  PENDING_TRANSFER: { color: 'purple', text: '转交中' },
+  APPROVED: { color: 'green', text: '已同意' },
+  REJECTED: { color: 'red', text: '已驳回' },
+  ABSTAINED: { color: 'blue', text: '已弃权' },
+  CANCELLED: { color: 'default', text: '已取消' },
+};
+
+const ACTION_TEXT: Record<PlatformAction, string> = {
+  APPROVED: '同意',
+  REJECTED: '驳回',
+  ABSTAINED: '弃权',
+};
+
+function errorText(error: unknown): string {
+  return error instanceof ApiClientError ? error.toDisplay() : String(error);
+}
+
+/** MySQL 返回的表单 DSL 只有 fields / rules，补上 FormRenderer 需要的壳 */
+function toFormSchema(form: PlatformForm): FormSchema {
+  const dsl = form.dslJson ?? {};
+  const schema = {
+    schemaVersion: dsl.schemaVersion ?? 'v1-draft',
+    id: `platform-form-${form.id}`,
+    name: form.name,
+    fields: Array.isArray(dsl.fields) ? dsl.fields : [],
+    ...(Array.isArray(dsl.rules) && dsl.rules.length ? { rules: dsl.rules } : {}),
+  };
+  return schema as unknown as FormSchema;
+}
+
+/**
+ * 运行页（MySQL / Prisma 版）：发起、待办、已办、详情、审批、转交全部走 /platform-api。
+ * 身份通过 x-user-id 传给 apps/server（3001），数据落 MySQL。
+ */
+export function MySQLRuntimePage() {
+  const [users, setUsers] = useState<PlatformUser[]>([]);
+  const [currentUser, setCurrentUser] = useState('u-1001');
+  const [flows, setFlows] = useState<PlatformFlow[]>([]);
+  const [forms, setForms] = useState<Record<number, PlatformForm>>({});
+  const [flowId, setFlowId] = useState<number | undefined>(undefined);
+  const [todos, setTodos] = useState<PlatformTodoTask[]>([]);
+  const [done, setDone] = useState<PlatformDoneRow[]>([]);
+  const [transfers, setTransfers] = useState<PlatformTransferRequest[]>([]);
+  const [detail, setDetail] = useState<PlatformDetail | null>(null);
+  const [comment, setComment] = useState('');
+  const [transferTo, setTransferTo] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  const [offline, setOffline] = useState<string | null>(null);
+  const [tab, setTab] = useState('todo');
+
+  const seqRef = useRef(0);
+
+  const refresh = useCallback(async (user: string) => {
+    const seq = seqRef.current + 1;
+    seqRef.current = seq;
+    try {
+      const [todoRows, doneRows, inbox] = await Promise.all([
+        getPlatformTodo(user),
+        getPlatformDone(user),
+        listPlatformTransfers(user),
+      ]);
+      // 待办只返回任务行，这里顺带聚合实例标题和节点名，便于列表展示
+      const enriched = await Promise.all(
+        todoRows.map(async (task) => {
+          try {
+            const detailRow = await getPlatformDetail(task.instanceId);
+            const snapshot = detailRow.flowSnapshot ?? detailRow.instance.flowSnapshot;
+            const node = snapshot?.nodes?.find((item) => item.id === task.nodeId);
+            const data = detailRow.instance.formSnapshot ?? {};
+            const title =
+              typeof data.title === 'string' && data.title
+                ? data.title
+                : (snapshot?.name ?? `申请 #${task.instanceId}`);
+            return { ...task, title, nodeName: node?.name ?? task.nodeId };
+          } catch {
+            return { ...task, title: `申请 #${task.instanceId}`, nodeName: task.nodeId };
+          }
+        }),
+      );
+      if (seq !== seqRef.current) return;
+      setTodos(enriched);
+      setDone(doneRows);
+      setTransfers(inbox);
+      setOffline(null);
+    } catch (error) {
+      if (seq !== seqRef.current) return;
+      setTodos([]);
+      setDone([]);
+      setTransfers([]);
+      setOffline(errorText(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [userList, flowList] = await Promise.all([listPlatformUsers(), listPlatformFlows()]);
+        if (cancelled) return;
+        setUsers(userList);
+        setFlows(flowList);
+        if (userList.length > 0 && !userList.some((user) => user.username === currentUser)) {
+          setCurrentUser(userList[0]!.username);
+        }
+        const loaded: Record<number, PlatformForm> = {};
+        await Promise.all(
+          [...new Set(flowList.map((flow) => flow.formRef))].map(async (formRef) => {
+            try {
+              loaded[formRef] = await getPlatformForm(formRef);
+            } catch {
+              // 表单读不到时该应用暂不可发起
+            }
+          }),
+        );
+        if (cancelled) return;
+        setForms(loaded);
+        if (flowList.length > 0) setFlowId(flowList[0]!.id);
+      } catch (error) {
+        if (!cancelled) setOffline(errorText(error));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    void refresh(currentUser);
+  }, [currentUser, refresh]);
+
+  const userLabel = (username: string | undefined | null) => {
+    if (!username) return '—';
+    const user = users.find((item) => item.username === username);
+    return user?.realName ? `${user.realName}（${username}）` : username;
+  };
+
+  const openDetail = async (instanceId: number) => {
+    try {
+      const next = await getPlatformDetail(instanceId);
+      setDetail(next);
+      setComment('');
+      setTransferTo(undefined);
+    } catch (error) {
+      message.error(errorText(error));
+    }
+  };
+
+  const nodeNameOf = (nodeId: string | null | undefined) => {
+    if (!nodeId) return '—';
+    const snapshot = detail?.flowSnapshot ?? detail?.instance.flowSnapshot;
+    return snapshot?.nodes?.find((node) => node.id === nodeId)?.name ?? nodeId;
+  };
+
+  const activeTask = useMemo(
+    () =>
+      detail?.tasks.find((task) => task.assignee === currentUser && task.status === 'PENDING') ??
+      undefined,
+    [detail, currentUser],
+  );
+
+  const detailSchema = useMemo(() => {
+    if (!detail) return undefined;
+    const flow = flows.find((item) => item.id === detail.instance.flowDefId);
+    const form = flow ? forms[flow.formRef] : undefined;
+    return form ? toFormSchema(form) : undefined;
+  }, [detail, flows, forms]);
+
+  const act = async (action: PlatformAction) => {
+    if (!detail || !activeTask) {
+      message.warning('当前实例没有需要你处理的待办');
+      return;
+    }
+    setBusy(true);
+    try {
+      await actPlatformTask({ taskId: activeTask.id, actor: currentUser, action });
+      message.success(`已${ACTION_TEXT[action]}`);
+      setComment('');
+      await refresh(currentUser);
+      setDetail(await getPlatformDetail(detail.instance.id));
+    } catch (error) {
+      message.error(errorText(error));
+      await refresh(currentUser);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const transfer = async () => {
+    if (!detail || !activeTask) return;
+    if (!transferTo) {
+      message.warning('先选择转交对象');
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await transferPlatformTask({
+        taskId: activeTask.id,
+        actor: currentUser,
+        targetUser: transferTo,
+        reason: comment.trim() || undefined,
+      });
+      message.success(result.message ?? '转交申请已发出');
+      setComment('');
+      setTransferTo(undefined);
+      await refresh(currentUser);
+      setDetail(await getPlatformDetail(detail.instance.id));
+    } catch (error) {
+      message.error(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const acceptTransfer = async (transferId: number) => {
+    setBusy(true);
+    try {
+      const result = await acceptPlatformTransfer(currentUser, transferId);
+      message.success(result.message ?? '已接受转交');
+      await refresh(currentUser);
+    } catch (error) {
+      message.error(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const rejectTransfer = async (transferId: number) => {
+    setBusy(true);
+    try {
+      const result = await rejectPlatformTransfer(currentUser, transferId);
+      message.success(result.message ?? '已拒绝转交');
+      await refresh(currentUser);
+    } catch (error) {
+      message.error(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApply = async (result: ValidationResult) => {
+    if (!result.valid) {
+      message.error(`表单校验未通过（${result.errors.length} 处），不会创建实例`);
+      return;
+    }
+    if (!flowId) {
+      message.warning('请先选择要发起的应用');
+      return;
+    }
+    setBusy(true);
+    try {
+      const instance = await startPlatformInstance({
+        flowDefId: flowId,
+        formData: result.values,
+        actor: currentUser,
+      });
+      message.success(`已发起实例 #${instance.id}`);
+      await refresh(currentUser);
+      setDetail(await getPlatformDetail(instance.id));
+      setTab('todo');
+    } catch (error) {
+      message.error(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const selectedFlow = flows.find((flow) => flow.id === flowId);
+  const applySchema = selectedFlow
+    ? toFormSchema(forms[selectedFlow.formRef] ?? { id: 0, name: selectedFlow.name, dslJson: {} })
+    : undefined;
+
+  const todoList = (
+    <>
+      {transfers.length > 0 ? (
+        <Card size="small" title={`转交请求（${transfers.length}）`} style={{ marginBottom: 12 }}>
+          <List
+            size="small"
+            dataSource={transfers}
+            renderItem={(item) => (
+              <List.Item
+                actions={[
+                  <Button
+                    key="accept"
+                    size="small"
+                    type="primary"
+                    loading={busy}
+                    onClick={() => void acceptTransfer(item.id)}
+                  >
+                    接受
+                  </Button>,
+                  <Button
+                    key="reject"
+                    size="small"
+                    danger
+                    loading={busy}
+                    onClick={() => void rejectTransfer(item.id)}
+                  >
+                    拒绝
+                  </Button>,
+                ]}
+              >
+                <List.Item.Meta
+                  title={`实例 #${item.task?.instanceId ?? '?'} · 转交任务 #${item.taskId}`}
+                  description={`来自 ${userLabel(item.fromUser)}${item.reason ? `：${item.reason}` : ''}${item.expiresAt ? ` · 到期 ${String(item.expiresAt).slice(0, 19).replace('T', ' ')}` : ''}`}
+                />
+              </List.Item>
+            )}
+          />
+        </Card>
+      ) : null}
+      {todos.length === 0 ? (
+        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="当前身份没有待办" />
+      ) : (
+        <List
+          dataSource={todos}
+          renderItem={(task) => (
+            <List.Item
+              actions={[
+                <Button
+                  key="open"
+                  size="small"
+                  type="primary"
+                  onClick={() => void openDetail(task.instanceId)}
+                >
+                  处理
+                </Button>,
+              ]}
+            >
+              <List.Item.Meta
+                title={
+                  <Space size={8} wrap>
+                    <Text strong>{task.title}</Text>
+                    <Tag color="gold">{task.nodeName}</Tag>
+                    <Tag>实例 #{task.instanceId}</Tag>
+                  </Space>
+                }
+                description={`任务 #${task.id} · 第 ${task.batch} 批 · 处理人 ${userLabel(task.assignee)}`}
+              />
+            </List.Item>
+          )}
+        />
+      )}
+    </>
+  );
+
+  const doneList = (
+    <List
+      dataSource={done}
+      locale={{ emptyText: '还没有处理过的任务' }}
+      renderItem={(item) => (
+        <List.Item
+          actions={[
+            <Button
+              key="open"
+              size="small"
+              onClick={() => void openDetail(Number(item.instanceId))}
+            >
+              查看
+            </Button>,
+          ]}
+        >
+          <List.Item.Meta
+            title={
+              <Space size={8} wrap>
+                <Text strong>{item.title}</Text>
+                <Tag>{item.nodeName}</Tag>
+                <Tag color={TASK_STATUS[item.status]?.color ?? 'default'}>
+                  {TASK_STATUS[item.status]?.text ?? item.status}
+                </Tag>
+              </Space>
+            }
+            description={`实例 #${item.instanceId} · ${String(item.handledAt).slice(0, 19).replace('T', ' ')}`}
+          />
+        </List.Item>
+      )}
+    />
+  );
+
+  const applyCard = (
+    <Card
+      size="small"
+      title="填表发起"
+      extra={
+        <Space size={6}>
+          <Text type="secondary">应用</Text>
+          <Select
+            size="small"
+            style={{ width: 260 }}
+            value={flowId}
+            placeholder="选择已保存的流程"
+            onChange={setFlowId}
+            options={flows.map((flow) => ({
+              value: flow.id,
+              label: `${flow.name}（#${flow.id}）`,
+            }))}
+          />
+        </Space>
+      }
+    >
+      {applySchema && applySchema.fields.length > 0 ? (
+        <FormRenderer
+          key={`${flowId ?? 'none'}`}
+          schema={applySchema}
+          onResult={(result) => {
+            void handleApply(result);
+          }}
+          submitText="发起申请"
+        />
+      ) : (
+        <Empty description="MySQL 里还没有可用流程，请先在「流程」里保存并发布" />
+      )}
+      <Text type="secondary">发起人：{userLabel(currentUser)}；校验不通过时不会创建实例。</Text>
+    </Card>
+  );
+
+  return (
+    <Space direction="vertical" size={16} style={{ width: '100%' }}>
+      {offline ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="没连上 MySQL 后端（/platform-api）"
+          description={`请确认 apps/server（3001）与 MySQL 已启动。${offline}`}
+        />
+      ) : null}
+
+      <Card
+        size="small"
+        title={
+          <Space>
+            <Text strong>当前身份</Text>
+            <Select
+              size="small"
+              style={{ width: 220 }}
+              value={currentUser}
+              options={users.map((user) => ({
+                value: user.username,
+                label: user.realName ? `${user.realName}（${user.username}）` : user.username,
+              }))}
+              onChange={(value) => {
+                setCurrentUser(value);
+                setDetail(null);
+              }}
+            />
+          </Space>
+        }
+        extra={
+          <Button size="small" loading={busy} onClick={() => void refresh(currentUser)}>
+            刷新
+          </Button>
+        }
+      >
+        <Tabs
+          activeKey={tab}
+          onChange={setTab}
+          items={[
+            { key: 'todo', label: `待办（${todos.length}）`, children: todoList },
+            { key: 'done', label: `已办（${done.length}）`, children: doneList },
+            { key: 'apply', label: '发起申请', children: applyCard },
+          ]}
+        />
+      </Card>
+
+      <Drawer
+        open={detail !== null}
+        width={760}
+        title={detail ? `实例 #${detail.instance.id}` : ''}
+        onClose={() => setDetail(null)}
+      >
+        {detail ? (
+          <Space direction="vertical" size={16} style={{ width: '100%' }}>
+            <Descriptions
+              size="small"
+              column={2}
+              items={[
+                { key: 'id', label: '实例', children: `#${detail.instance.id}` },
+                {
+                  key: 'status',
+                  label: '状态',
+                  children: (
+                    <Tag color={INSTANCE_STATUS[detail.instance.status]?.color ?? 'default'}>
+                      {INSTANCE_STATUS[detail.instance.status]?.text ?? detail.instance.status}
+                    </Tag>
+                  ),
+                },
+                {
+                  key: 'node',
+                  label: '当前节点',
+                  children: nodeNameOf(detail.instance.currentNode),
+                },
+                {
+                  key: 'starter',
+                  label: '发起人',
+                  children: userLabel(detail.instance.startedBy),
+                },
+                { key: 'flow', label: '流程', children: `#${detail.instance.flowDefId}` },
+                {
+                  key: 'version',
+                  label: '版本',
+                  children: detail.publishedVersion?.version ?? detail.instance.flowVersion ?? '—',
+                },
+              ]}
+            />
+
+            <div>
+              <Title level={5}>表单数据</Title>
+              {detailSchema ? (
+                <FormRenderer
+                  key={`${detail.instance.id}`}
+                  schema={detailSchema}
+                  readOnly
+                  initialValues={detail.instance.formSnapshot ?? {}}
+                />
+              ) : (
+                <pre className="json-block">
+                  {JSON.stringify(detail.instance.formSnapshot ?? {}, null, 2)}
+                </pre>
+              )}
+            </div>
+
+            <div>
+              <Title level={5}>节点进度与任务记录</Title>
+              <Timeline
+                items={detail.tasks.map((task) => ({
+                  color:
+                    task.status === 'REJECTED'
+                      ? 'red'
+                      : task.status === 'APPROVED'
+                        ? 'green'
+                        : task.status === 'PENDING'
+                          ? 'blue'
+                          : 'gray',
+                  children: `${nodeNameOf(task.nodeId)} · ${userLabel(task.assignee)} · ${
+                    TASK_STATUS[task.status]?.text ?? task.status
+                  }${task.originAssignee ? `（原 ${userLabel(task.originAssignee)}）` : ''} · 第 ${task.batch} 批`,
+                }))}
+              />
+            </div>
+
+            {activeTask ? (
+              <>
+                <Divider />
+                <Space direction="vertical" size={8} style={{ width: '100%' }}>
+                  <Text strong>
+                    以 {userLabel(currentUser)} 的身份处理「{nodeNameOf(activeTask.nodeId)}」
+                  </Text>
+                  <Input.TextArea
+                    rows={2}
+                    value={comment}
+                    placeholder="转交原因（可空；MySQL 后端暂不保存审批意见文本）"
+                    onChange={(event) => setComment(event.target.value)}
+                  />
+                  <Space wrap>
+                    <Button type="primary" loading={busy} onClick={() => void act('APPROVED')}>
+                      同意
+                    </Button>
+                    <Button danger loading={busy} onClick={() => void act('REJECTED')}>
+                      驳回
+                    </Button>
+                    <Button loading={busy} onClick={() => void act('ABSTAINED')}>
+                      弃权
+                    </Button>
+                  </Space>
+                  <Space wrap>
+                    <Select
+                      size="small"
+                      style={{ width: 200 }}
+                      placeholder="转交给…"
+                      value={transferTo}
+                      options={users
+                        .filter((user) => user.username !== currentUser)
+                        .map((user) => ({
+                          value: user.username,
+                          label: user.realName
+                            ? `${user.realName}（${user.username}）`
+                            : user.username,
+                        }))}
+                      onChange={setTransferTo}
+                    />
+                    <Button size="small" loading={busy} onClick={() => void transfer()}>
+                      转交
+                    </Button>
+                  </Space>
+                </Space>
+              </>
+            ) : null}
+          </Space>
+        ) : null}
+      </Drawer>
+    </Space>
+  );
+}
