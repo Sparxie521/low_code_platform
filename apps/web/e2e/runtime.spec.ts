@@ -135,6 +135,7 @@ async function pickIdentity(page: Page, label: string) {
 test('必填校验失败不会创建实例和待办', async ({ page, request }) => {
   await page.goto('/');
   await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByText('演示后端', { exact: true }).click();
   await page.getByRole('tab', { name: '发起申请' }).click();
 
   const before = (await (await request.get(`${API}/instances`)).json()) as unknown[];
@@ -149,6 +150,7 @@ test('必填校验失败不会创建实例和待办', async ({ page, request }) 
 test('待办处理：字段权限只读、同意后进入会签、弃权留痕', async ({ page }) => {
   await page.goto('/');
   await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByText('演示后端', { exact: true }).click();
   await page.getByRole('tab', { name: '发起申请' }).click();
 
   await formField(page, '设备名称').locator('input').fill('示波器');
@@ -211,6 +213,7 @@ test('转交后任务改派，运行页能看到「由谁转交」', async ({ pa
   // 运行页：赵老师待办里能看到这条，抽屉里标出「由 张老师 转交」
   await page.goto('/');
   await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByText('演示后端', { exact: true }).click();
   await pickIdentity(page, '赵老师（设备负责人）');
   await page.getByRole('tab', { name: /待办/ }).click();
   await page.getByRole('button', { name: '刷 新' }).click();
@@ -334,6 +337,7 @@ test('运行页可选已发布应用发起，实例绑定发布版本', async ({
 
   await page.goto('/');
   await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByText('演示后端', { exact: true }).click();
   await page.getByRole('tab', { name: '发起申请' }).click();
 
   const applyCard = page.locator('.ant-card').filter({ hasText: '填表发起' }).last();

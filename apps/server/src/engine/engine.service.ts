@@ -265,6 +265,84 @@ export class EngineService {
     return this.prisma.task.findMany({ where });
   }
 
+  async getMyDone(user?: string) {
+    if (!user)
+      throw new ApiError('VALIDATION_ERROR', '缺少 user / assignee 参数');
+    const actor = await this.accounts.requireUser(user);
+    const actions = ['TASK_APPROVAL', 'DELEGATED_APPROVAL'];
+    return this.prisma.$transaction(async (tx) => {
+      const actorLogs = await tx.auditLog.findMany({
+        where: {
+          actorId: actor.username,
+          objectType: 'task',
+          action: { in: actions },
+        },
+        select: { objectId: true },
+      });
+      const loggedIds = actorLogs
+        .map((log) => Number(log.objectId))
+        .filter(Number.isSafeInteger);
+      const tasks = await tx.task.findMany({
+        where: {
+          status: { in: ['APPROVED', 'REJECTED', 'ABSTAINED'] },
+          OR: [{ assignee: actor.username }, { id: { in: loggedIds } }],
+        },
+      });
+      if (!tasks.length) return [];
+      const logs = await tx.auditLog.findMany({
+        where: {
+          objectType: 'task',
+          action: { in: actions },
+          objectId: { in: tasks.map((task) => String(task.id)) },
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      });
+      const logByTask = new Map<string, (typeof logs)[number]>();
+      for (const log of logs)
+        if (!logByTask.has(log.objectId)) logByTask.set(log.objectId, log);
+      const instances = await tx.flowInstance.findMany({
+        where: {
+          id: { in: [...new Set(tasks.map((task) => task.instanceId))] },
+        },
+      });
+      const instanceById = new Map(
+        instances.map((instance) => [instance.id, instance]),
+      );
+      return tasks
+        .flatMap((task) => {
+          const log = logByTask.get(String(task.id));
+          const instance = instanceById.get(task.instanceId);
+          if (!instance || (log?.actorId ?? task.assignee) !== actor.username)
+            return [];
+          const snapshot = instance.flowSnapshot as unknown as Dsl & {
+            name?: string;
+          };
+          const data = instance.formSnapshot as Record<string, unknown> | null;
+          const title =
+            typeof data?.title === 'string' ? data.title : snapshot?.name;
+          return [
+            {
+              taskId: String(task.id),
+              instanceId: String(task.instanceId),
+              title: title || `申请 #${instance.id}`,
+              nodeName:
+                snapshot?.nodes?.find((node) => node.id === task.nodeId)
+                  ?.name || task.nodeId,
+              status: task.status,
+              // Older self approvals did not record a separate handling timestamp.
+              handledAt: (log?.createdAt ?? task.createdAt).toISOString(),
+              instanceStatus: instance.status,
+            },
+          ];
+        })
+        .sort(
+          (a, b) =>
+            b.handledAt.localeCompare(a.handledAt) ||
+            Number(b.taskId) - Number(a.taskId),
+        );
+    });
+  }
+
   async getInstanceDetail(id: number) {
     const instance = await this.prisma.flowInstance.findUnique({
       where: { id },
@@ -398,17 +476,18 @@ export class EngineService {
         // 并发竞态：读取后被他人处理 → 视为已结束（H06）
         if (updated.count === 0) throw new ApiError('TASK_ALREADY_COMPLETED');
 
-        if (actedBy !== task.assignee) {
-          await tx.auditLog.create({
-            data: {
-              actorId: actedBy,
-              action: 'DELEGATED_APPROVAL',
-              objectType: 'task',
-              objectId: String(taskId),
-              detail: { principal: task.assignee, action, nodeId: task.nodeId },
-            },
-          });
-        }
+        await tx.auditLog.create({
+          data: {
+            actorId: actedBy,
+            action:
+              actedBy === task.assignee
+                ? 'TASK_APPROVAL'
+                : 'DELEGATED_APPROVAL',
+            objectType: 'task',
+            objectId: String(taskId),
+            detail: { principal: task.assignee, action, nodeId: task.nodeId },
+          },
+        });
 
         const closedBatches =
           (instance.closedBatches as Record<string, number[]>) || {};
