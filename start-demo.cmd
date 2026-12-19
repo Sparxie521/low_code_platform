@@ -20,6 +20,14 @@ if errorlevel 1 (
   exit /b 1
 )
 
+if not exist "apps\server\.env" if not defined DATABASE_URL (
+  echo [提示] 没找到 apps\server\.env 或 DATABASE_URL，数据库版后端 3001 可能起不来。
+  echo        先执行：copy apps\server\.env.example apps\server\.env 并填写连接串，
+  echo        再执行 pnpm --filter @lowcode/server db:migrate 和 db:seed。
+  echo        演示后端 3000 与主平台 5173 不受影响，可继续。
+  echo.
+)
+
 if not exist "node_modules" (
   echo 首次运行，正在安装依赖（可能要 1-2 分钟）……
   call pnpm install
@@ -52,10 +60,12 @@ echo 服务已就绪，正在打开浏览器……
 start "" "http://127.0.0.1:5173/"
 echo.
 echo 演示页：
-echo   设计器 / 预览 / DSL / 待办 / 审批演示  ->  http://127.0.0.1:5173
-echo   流程设计器                              ->  http://127.0.0.1:5174
-echo   新版表单（数据库版）                    ->  主平台的「新版表单」页签
-echo   数据库 API 文档                         ->  http://127.0.0.1:3001/api-docs
+echo   主平台（设计器 / 新版表单 / 流程 / 预览 / DSL / 模板 / 运行页） ->  http://127.0.0.1:5173
+echo   流程设计器（独立入口）                                           ->  http://127.0.0.1:5174
+echo   新版表单设计器（独立入口）                                       ->  http://127.0.0.1:5175/form-designer/
+echo   演示后端 API（JSON，/api）                                       ->  http://127.0.0.1:3000/api/health
+echo   数据库后端 API（MySQL，/platform-api）                           ->  http://127.0.0.1:3001/health
+echo   数据库 API 文档                                                  ->  http://127.0.0.1:3001/api-docs
 echo.
 echo 停止服务：双击 stop-demo.cmd，或关掉 "lowcode-dev" 窗口。
 ping -n 6 127.0.0.1 >nul
