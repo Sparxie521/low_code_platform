@@ -39,6 +39,8 @@ export interface MaterialNode {
   minLength?: number;
   /** 最大长度（input/textarea） */
   maxLength?: number;
+  /** 默认值（所有字段类型都可能有） */
+  defaultValue?: unknown;
 }
 
 export interface FormMaterial {

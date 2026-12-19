@@ -202,41 +202,169 @@ export function dslToFields(text: string): { fields: MaterialNode[]; error?: Dsl
   return { fields: result.fields };
 }
 
-/** 生成示例 DSL */
+/** 生成示例 DSL —— 设备借用申请表单，使用分组容器和栅格布局 */
 export function generateSampleDsl(): string {
   return JSON.stringify(
     {
       fields: [
+        // ===== 基础信息分组 =====
         {
-          id: 'input_001',
-          type: 'input',
-          name: 'username',
-          label: '用户名',
-          props: { placeholder: '请输入用户名', maxLength: 20 },
-          required: true,
-          minLength: 2,
+          id: 'grp_basic',
+          type: 'group',
+          name: 'grp_basic',
+          label: '基础信息',
+          props: { title: '基础信息' },
+          children: [
+            {
+              id: 'input_name',
+              type: 'input',
+              name: 'deviceName',
+              label: '设备名称',
+              props: { placeholder: '请输入设备名称' },
+              required: true,
+            },
+            {
+              id: 'number_days',
+              type: 'number',
+              name: 'borrowDays',
+              label: '借用天数',
+              props: { min: 1, max: 90, defaultValue: 1 },
+              min: 1,
+              max: 90,
+              defaultValue: 1,
+            },
+            {
+              id: 'textarea_reason',
+              type: 'textarea',
+              name: 'delayReason',
+              label: '延期理由',
+              props: { placeholder: '超过 7 天需要说明原因', rows: 3 },
+              rules: [
+                { triggerField: 'borrowDays', operator: '>', value: 7, action: 'show' },
+                { triggerField: 'borrowDays', operator: '>', value: 7, action: 'required' },
+              ],
+              minLength: 0,
+            },
+          ],
         },
+
+        // ===== 借用时间（2 列栅格） =====
         {
-          id: 'number_001',
-          type: 'number',
-          name: 'age',
-          label: '年龄',
-          props: { min: 0, max: 150 },
-          min: 0,
-          max: 150,
+          id: 'grid_time',
+          type: 'grid',
+          name: 'grid_time',
+          label: '借用时间',
+          props: { columns: 2 },
+          children: [
+            {
+              id: 'dateStart',
+              type: 'dateRange',
+              name: 'borrowRange',
+              label: '借用时间',
+              props: { placeholder: '开始日期', placeholderEnd: '结束日期' },
+            },
+          ],
         },
+
+        // ===== 设备详情分组（栅格布局） =====
         {
-          id: 'select_001',
-          type: 'select',
-          name: 'department',
-          label: '部门',
-          props: {
-            options: [
-              { label: '技术部', value: 'tech' },
-              { label: '产品部', value: 'product' },
-            ],
-          },
-          required: true,
+          id: 'grp_device',
+          type: 'group',
+          name: 'grp_device',
+          label: '设备详情',
+          props: { title: '设备详情' },
+          children: [
+            {
+              id: 'grid_device',
+              type: 'grid',
+              name: 'grid_device',
+              label: '设备信息',
+              props: { columns: 2 },
+              children: [
+                {
+                  id: 'select_type',
+                  type: 'select',
+                  name: 'deviceType',
+                  label: '设备类型',
+                  props: {
+                    placeholder: '请选择设备类型',
+                    options: [
+                      { label: '投影仪', value: 'projector' },
+                      { label: '示波器', value: 'oscilloscope' },
+                      { label: '3D 打印机', value: '3dprinter' },
+                      { label: '笔记本电脑', value: 'laptop' },
+                      { label: '其他', value: 'other' },
+                    ],
+                  },
+                  required: true,
+                },
+                {
+                  id: 'number_price',
+                  type: 'number',
+                  name: 'unitPrice',
+                  label: '单价(元)',
+                  props: { min: 0, defaultValue: 0 },
+                  min: 0,
+                  defaultValue: 0,
+                },
+                {
+                  id: 'number_qty',
+                  type: 'number',
+                  name: 'quantity',
+                  label: '数量',
+                  props: { min: 1, max: 100, defaultValue: 1 },
+                  min: 1,
+                  max: 100,
+                  defaultValue: 1,
+                },
+                {
+                  id: 'number_total',
+                  type: 'number',
+                  name: 'totalPrice',
+                  label: '总价(元)',
+                  props: { min: 0, readOnly: true },
+                  min: 0,
+                  computed: 'unitPrice * quantity',
+                },
+              ],
+            },
+          ],
+        },
+
+        // ===== 申请人信息分组 =====
+        {
+          id: 'grp_applicant',
+          type: 'group',
+          name: 'grp_applicant',
+          label: '申请人信息',
+          props: { title: '申请人信息' },
+          children: [
+            {
+              id: 'select_applicant',
+              type: 'select',
+              name: 'applicant',
+              label: '申请人',
+              props: {
+                placeholder: '请选择申请人',
+                options: [
+                  { label: '尉贺', value: 'yuhe' },
+                  { label: '宗美旭', value: 'zongmeixu' },
+                  { label: '于宏越', value: 'yuhongyue' },
+                ],
+              },
+              required: true,
+            },
+            {
+              id: 'switch_training',
+              type: 'switch',
+              name: 'needTraining',
+              label: '需要培训',
+              props: { checkedChildren: '是', unCheckedChildren: '否' },
+              rules: [
+                { triggerField: 'deviceType', operator: '==', value: '3dprinter', action: 'show' },
+              ],
+            },
+          ],
         },
       ],
     },

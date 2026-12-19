@@ -148,7 +148,7 @@ export const DslEditorPanel: React.FC<{ visible: boolean; onClose: () => void }>
       />
 
       <div style={{ marginTop: 8, color: '#999', fontSize: 12 }}>
-        支持字段: id, type, name, label, props, required, minLength, maxLength, pattern, min, max,
+        支持字段: id, type, name, label, props, required, defaultValue, minLength, maxLength, pattern, min, max,
         computed, rules, children
       </div>
     </Modal>

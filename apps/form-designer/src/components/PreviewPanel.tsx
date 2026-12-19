@@ -1,5 +1,5 @@
-import React, { useState, useMemo } from 'react';
-import { Modal, Button, Form } from 'antd';
+import React, { useState, useMemo, useEffect } from 'react';
+import { Modal, Button, Form, message, Space } from 'antd';
 import { DesktopOutlined, MobileOutlined } from '@ant-design/icons';
 import { useSelector } from 'react-redux';
 import type { RootState } from '../store';
@@ -37,15 +37,11 @@ function buildComputedValues(
   return values;
 }
 
-export const PreviewPanel: React.FC<{
-  visible: boolean;
-  onClose: () => void;
-  fields?: MaterialNode[];
-  onSubmit?: (values: Record<string, unknown>) => Promise<void>;
-  submitting?: boolean;
-}> = ({ visible, onClose, fields: publishedFields, onSubmit, submitting }) => {
-  const designerFields = useSelector((s: RootState) => s.designer.fields);
-  const fields = publishedFields ?? designerFields;
+export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> = ({
+  visible,
+  onClose,
+}) => {
+  const { fields } = useSelector((s: RootState) => s.designer);
   const [device, setDevice] = useState<'pc' | 'mobile'>('pc');
   const [form] = Form.useForm();
 
@@ -55,6 +51,17 @@ export const PreviewPanel: React.FC<{
 
   // 收集所有字段（嵌套的也要）
   const allFields = useMemo(() => collectAllFields(fields), [fields]);
+
+  // 构造 initialValues：把所有 defaultValue 塞进去
+  const initialValues = useMemo<Record<string, unknown>>(() => {
+    const init: Record<string, unknown> = {};
+    for (const f of allFields) {
+      if (f.defaultValue !== undefined && f.defaultValue !== null && f.defaultValue !== '') {
+        init[f.name] = f.defaultValue;
+      }
+    }
+    return init;
+  }, [allFields]);
 
   // 构造 computed 用的值对象（含 dateRange 的 start/end）
   const computedValues = useMemo(
@@ -79,12 +86,46 @@ export const PreviewPanel: React.FC<{
   const renderField = (field: MaterialNode) => {
     const isComputed = !!field.computed;
 
+    // 容器类型：递归渲染子字段（不管嵌套多深都要处理）
+    if (field.type === 'group' || field.type === 'grid') {
+      const cols = device === 'mobile' ? 1 : Number(field.props.columns ?? 2);
+      return (
+        <div key={field.id} style={{ marginBottom: 16 }}>
+          {field.type === 'group' && (
+            <div style={{ border: '1px solid #e0e0e0', padding: 12, borderRadius: 4 }}>
+              <div style={{ fontWeight: 'bold', marginBottom: 8 }}>
+                {typeof field.props.title === 'string' && field.props.title
+                  ? field.props.title
+                  : '分组'}
+              </div>
+              {field.children?.map((child) => renderField(child))}
+            </div>
+          )}
+          {field.type === 'grid' && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${cols}, 1fr)`,
+                gap: 12,
+              }}
+            >
+              {field.children?.map((child) => renderField(child))}
+            </div>
+          )}
+        </div>
+      );
+    }
+
     // 联动规则：hidden / required / readonly
     let isHidden = false;
     let isRequired = !!field.required;
     let isReadonly = false;
 
     if (field.rules && field.rules.length > 0) {
+      // 如果有 show 规则，默认隐藏（匹配到条件才显示）
+      const hasShowRule = field.rules.some((r) => r.action === 'show');
+      if (hasShowRule) isHidden = true;
+
       for (const rule of field.rules) {
         const triggerValue = computedValues[rule.triggerField];
         if (triggerValue === undefined) continue;
@@ -180,9 +221,34 @@ export const PreviewPanel: React.FC<{
       title="表单预览"
       open={visible}
       onCancel={onClose}
-      footer={null}
-      width={device === 'pc' ? 800 : 400}
       destroyOnHidden
+      width={device === 'pc' ? 800 : 400}
+      footer={
+        <Space style={{ width: '100%', justifyContent: 'flex-end' }}>
+          <Button
+            onClick={() => {
+              form.resetFields();
+              message.success('已重置为默认值');
+            }}
+          >
+            重置
+          </Button>
+          <Button
+            type="primary"
+            onClick={async () => {
+              try {
+                const values = await form.validateFields();
+                console.log('[Preview] 表单提交值:', values);
+                message.success('校验通过，打开浏览器控制台查看值');
+              } catch {
+                // validateFields 失败时 antd 会自动标红
+              }
+            }}
+          >
+            验证 & 提交
+          </Button>
+        </Space>
+      }
     >
       <div style={{ textAlign: 'center', marginBottom: 16 }}>
         <Button
@@ -212,48 +278,8 @@ export const PreviewPanel: React.FC<{
           transition: 'width 0.3s',
         }}
       >
-        <Form
-          form={form}
-          layout="vertical"
-          onFinish={(values) => void onSubmit?.({ ...values, ...computedResults })}
-        >
-          {fields.map((field) => {
-            // 容器类型：递归渲染子字段
-            if (field.type === 'group' || field.type === 'grid') {
-              const cols = device === 'mobile' ? 1 : Number(field.props.columns ?? 2);
-              return (
-                <div key={field.id} style={{ marginBottom: 16 }}>
-                  {field.type === 'group' && (
-                    <div style={{ border: '1px solid #e0e0e0', padding: 12, borderRadius: 4 }}>
-                      <div style={{ fontWeight: 'bold', marginBottom: 8 }}>
-                        {typeof field.props.title === 'string' && field.props.title
-                          ? field.props.title
-                          : '分组'}
-                      </div>
-                      {field.children?.map((child) => renderField(child))}
-                    </div>
-                  )}
-                  {field.type === 'grid' && (
-                    <div
-                      style={{
-                        display: 'grid',
-                        gridTemplateColumns: `repeat(${cols}, 1fr)`,
-                        gap: 12,
-                      }}
-                    >
-                      {field.children?.map((child) => renderField(child))}
-                    </div>
-                  )}
-                </div>
-              );
-            }
-            return renderField(field);
-          })}
-          {onSubmit && (
-            <Button type="primary" htmlType="submit" loading={submitting}>
-              发起申请
-            </Button>
-          )}
+        <Form form={form} layout="vertical" initialValues={initialValues} preserve={false}>
+          {fields.map((field) => renderField(field))}
         </Form>
       </div>
     </Modal>
