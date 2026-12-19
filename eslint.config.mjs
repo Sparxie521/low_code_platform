@@ -17,6 +17,8 @@ export default tseslint.config(
       '**/coverage/**',
       '**/*.d.ts',
       '**/pnpm-lock.yaml',
+      'apps/form-designer/src/flow-designer/**',
+      'apps/web/src/flow-designer/**',
     ],
   },
   js.configs.recommended,

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Modal, Button, Form, message, Space } from 'antd';
 import { DesktopOutlined, MobileOutlined } from '@ant-design/icons';
 import { useSelector } from 'react-redux';
@@ -238,6 +238,7 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
             onClick={async () => {
               try {
                 const values = await form.validateFields();
+                // eslint-disable-next-line no-console
                 console.log('[Preview] 表单提交值:', values);
                 message.success('校验通过，打开浏览器控制台查看值');
               } catch {
