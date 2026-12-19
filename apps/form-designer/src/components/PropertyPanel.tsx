@@ -5,7 +5,84 @@ import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import type { RootState } from '../store';
 import { updateField, DEFAULT_MATERIALS, breakHistoryMerge } from '../store/designerSlice';
 import { findNode } from '../utils/tree';
-import type { PropSchemaField, FieldRule, MaterialNode, MaterialProp } from '../types/designer';
+import type {
+  PropSchemaField,
+  FieldRule,
+  MaterialNode,
+  MaterialProp,
+  FieldOption,
+} from '../types/designer';
+
+/** 有 options 可编辑的字段类型 */
+const OPTION_TYPES = new Set(['select', 'radio', 'checkbox']);
+
+/** 根据类型返回默认值控件 */
+function renderDefaultValueControl(
+  type: string,
+  value: unknown,
+  onChange: (v: unknown) => void,
+) {
+  switch (type) {
+    case 'input':
+    case 'textarea':
+      return (
+        <Input
+          placeholder="可选"
+          value={typeof value === 'string' ? value : undefined}
+          onChange={(e) => onChange(e.target.value || undefined)}
+        />
+      );
+    case 'number':
+    case 'slider':
+      return (
+        <InputNumber
+          placeholder="可选"
+          value={typeof value === 'number' ? value : undefined}
+          onChange={(v) => onChange(v ?? undefined)}
+          style={{ width: '100%' }}
+        />
+      );
+    case 'select':
+      return (
+        <Input
+          placeholder="值（非 label）"
+          value={typeof value === 'string' || typeof value === 'number' ? String(value) : ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
+    case 'radio':
+      return (
+        <Input
+          placeholder="值（非 label）"
+          value={typeof value === 'string' || typeof value === 'number' ? String(value) : ''}
+          onChange={(e) => onChange(e.target.value)}
+        />
+      );
+    case 'checkbox':
+      return (
+        <Input
+          placeholder="多个值用逗号分隔，如 a,b,c"
+          value={Array.isArray(value) ? value.join(',') : typeof value === 'string' ? value : ''}
+          onChange={(e) => {
+            const raw = e.target.value.trim();
+            onChange(raw ? raw.split(',').map((s) => s.trim()) : undefined);
+          }}
+        />
+      );
+    case 'switch':
+    case 'rate':
+      return (
+        <InputNumber
+          placeholder="可选"
+          value={typeof value === 'number' || typeof value === 'boolean' ? (value as number) : undefined}
+          onChange={(v) => onChange(v === undefined ? undefined : v)}
+          style={{ width: '100%' }}
+        />
+      );
+    default:
+      return null;
+  }
+}
 
 export const PropertyPanel: React.FC = () => {
   const dispatch = useDispatch();
@@ -22,6 +99,11 @@ export const PropertyPanel: React.FC = () => {
   const material = DEFAULT_MATERIALS.find((m) => m.type === field.type);
   const schema = material?.propsSchema || {};
   const rules = field.rules ?? [];
+  const isOptionField = OPTION_TYPES.has(field.type);
+  const options =
+    isOptionField && Array.isArray(field.props.options)
+      ? (field.props.options as FieldOption[])
+      : [];
 
   const update = (changes: Partial<MaterialNode>, merge = true) => {
     dispatch(
@@ -32,6 +114,27 @@ export const PropertyPanel: React.FC = () => {
         mergeKey: `${field.id}:${Object.keys(changes).join(',')}`,
       }),
     );
+  };
+
+  const updateOptions = (newOptions: FieldOption[]) => {
+    update({ props: { ...field.props, options: newOptions } });
+  };
+
+  const handleAddOption = () => {
+    const next: FieldOption[] = [
+      ...options,
+      { label: `选项${options.length + 1}`, value: `opt_${Date.now()}` },
+    ];
+    updateOptions(next);
+  };
+
+  const handleOptionChange = (idx: number, key: 'label' | 'value', val: string) => {
+    const next = options.map((o, i) => (i === idx ? { ...o, [key]: val } : o));
+    updateOptions(next);
+  };
+
+  const handleDeleteOption = (idx: number) => {
+    updateOptions(options.filter((_, i) => i !== idx));
   };
 
   const renderPropControl = (key: string, cfg: PropSchemaField) => {
@@ -124,11 +227,51 @@ export const PropertyPanel: React.FC = () => {
           />
         </Form.Item>
 
+        {/* 组件专属 schema 属性 */}
         {Object.entries(schema).map(([key, cfg]) => (
           <Form.Item key={key} label={cfg.title}>
             {renderPropControl(key, cfg)}
           </Form.Item>
         ))}
+
+        {/* 下拉/单选/多选：选项编辑 */}
+        {isOptionField && (
+          <>
+            <Divider plain>选项管理</Divider>
+            <Form.Item label="可选项">
+              <Space direction="vertical" style={{ width: '100%' }}>
+                {options.map((opt, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                    <Input
+                      placeholder="label"
+                      value={opt.label}
+                      onChange={(e) => handleOptionChange(idx, 'label', e.target.value)}
+                      size="small"
+                      style={{ flex: 1 }}
+                    />
+                    <Input
+                      placeholder="value"
+                      value={String(opt.value)}
+                      onChange={(e) => handleOptionChange(idx, 'value', e.target.value)}
+                      size="small"
+                      style={{ flex: 1 }}
+                    />
+                    <Button
+                      size="small"
+                      type="text"
+                      danger
+                      icon={<DeleteOutlined />}
+                      onClick={() => handleDeleteOption(idx)}
+                    />
+                  </div>
+                ))}
+                <Button type="dashed" block size="small" icon={<PlusOutlined />} onClick={handleAddOption}>
+                  添加选项
+                </Button>
+              </Space>
+            </Form.Item>
+          </>
+        )}
 
         {/* 基础校验配置 */}
         {(field.type === 'input' || field.type === 'textarea') && (
@@ -177,6 +320,20 @@ export const PropertyPanel: React.FC = () => {
                 onChange={(v) => update({ max: v ?? undefined })}
                 style={{ width: '100%' }}
               />
+            </Form.Item>
+          </>
+        )}
+
+        {/* 默认值 */}
+        {field.type !== 'group' && field.type !== 'grid' && (
+          <>
+            <Divider plain>默认值</Divider>
+            <Form.Item label="初次加载时的值">
+              {renderDefaultValueControl(
+                field.type,
+                field.defaultValue,
+                (v) => update({ defaultValue: v }),
+              )}
             </Form.Item>
           </>
         )}

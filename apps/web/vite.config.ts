@@ -7,13 +7,15 @@ export default defineConfig({
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
-      // 直接指向 workspace 包的源码：改共享包不用先 build，tsc 和 vite 都能解析
       '@lowcode/materials': fileURLToPath(new URL('../../packages/materials/src', import.meta.url)),
       '@lowcode/dsl-schema': fileURLToPath(
         new URL('../../packages/dsl-schema/src', import.meta.url),
       ),
       '@lowcode/expression': fileURLToPath(
         new URL('../../packages/expression/src', import.meta.url),
+      ),
+      '@lowcode/form-designer': fileURLToPath(
+        new URL('../../apps/form-designer/src', import.meta.url),
       ),
     },
   },

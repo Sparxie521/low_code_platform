@@ -13,10 +13,10 @@ export interface CreateInstanceDto {
   title?: string;
   applicant?: string;
   formData?: Record<string, unknown>;
-  /** 可选：外部传入的流程 DSL（来自设计器保存）；不传则用 DEMO_FLOW */
-  flow?: FlowDSL;
-  /** 可选：已发布应用的 flowId；不传默认 DEMO_FLOW */
+  /** 已发布应用的 id，传入后从 publications 查找流程 */
   flowId?: string;
+  /** 可选：外部直接传入流程 DSL（来自设计器保存）；优先级高于 flowId */
+  flow?: FlowDSL;
 }
 
 interface PublishedApp {
@@ -86,7 +86,7 @@ export class WorkflowService implements OnModuleInit {
   saveFlow(flow: FlowDSL): FlowDSL {
     // version 每次保存 +1
     const existing = this.flowRegistry.get(flow.id);
-    const version = existing ? existing.version + 1 : (flow.version ?? 1);
+    const version = existing ? existing.version + 1 : flow.version ?? 1;
     const saved: FlowDSL = { ...flow, version };
     this.flowRegistry.set(flow.id, saved);
     return saved;
@@ -100,14 +100,12 @@ export class WorkflowService implements OnModuleInit {
   create(dto: CreateInstanceDto): WorkflowInstance {
     const applicant = dto.applicant ?? 'yuhe';
     const formData = dto.formData ?? {};
-    // 优先用 dto.flow → 再查注册表/已发布应用 → 兜底 DEMO_FLOW
-    let flow: FlowDSL = DEMO_FLOW;
-    if (dto.flow) {
-      flow = dto.flow;
-    } else if (dto.flowId !== undefined) {
-      flow =
-        this.flowRegistry.get(dto.flowId) ?? this.publications.get(dto.flowId)?.flow ?? DEMO_FLOW;
+    // 优先用 dto.flow → 再查 flowRegistry → 再查 publications → 兜底 DEMO_FLOW
+    let flow: FlowDSL | undefined = dto.flow;
+    if (!flow && dto.flowId) {
+      flow = this.flowRegistry.get(dto.flowId) ?? this.publications.get(dto.flowId)?.flow;
     }
+    if (!flow) flow = DEMO_FLOW;
     const instance = createInstance(flow, {
       title: dto.title ?? flow.name,
       applicant,
@@ -221,14 +219,19 @@ export class WorkflowService implements OnModuleInit {
       item.tasks.some((task) => task.id === taskId),
     );
     if (!instance) throw new Error(`任务 ${taskId} 不存在`);
-    // 从实例的 flowId 找回对应的 DSL：设计器注册表 → 已发布应用 → 兜底 DEMO_FLOW
+    // 从实例的 flowId 找回对应的 DSL；依次查 flowRegistry → publications → 兜底 DEMO_FLOW
     const flow =
       this.flowRegistry.get(instance.flowId) ??
       this.publications.get(instance.flowId)?.flow ??
       DEMO_FLOW;
     const updated = actTask(flow, structuredClone(instance), taskId, actor, action, comment);
     this.instances.set(instance.id, updated);
-    this.persist();
+    try {
+      this.persist();
+    } catch (error) {
+      this.instances.set(instance.id, instance);
+      throw error;
+    }
     return updated;
   }
 }

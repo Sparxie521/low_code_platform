@@ -10,12 +10,64 @@ const USERNAME_KEY = 'form_designer_username';
 
 /** 后端用户（GET /api/users 返回） */
 export interface UserInfo {
-  id: number;
+  id: string | number;
   username: string;
   realName: string;
   role: string;
   status: string;
   departmentName?: string;
+}
+
+/**
+ * 内置 Mock 用户（后端 /api/users 不可用时兜底，至少保证身份下拉框有数据）
+ * 按测试计划四类角色组织：设计者 / 申请人 / 审批人 / 管理员。
+ */
+const MOCK_USERS: UserInfo[] = [
+  // === 表单设计者 ===
+  { id: 'yuhe', username: 'yuhe', realName: '于贺', role: '设计者', status: 'active', departmentName: '软件学院' },
+
+  // === 申请人（发起审批） ===
+  { id: 'chen', username: 'chen', realName: '陈同学', role: '申请人', status: 'active', departmentName: '软件学院' },
+  { id: 'liu', username: 'liu', realName: '刘同学', role: '申请人', status: 'active', departmentName: '计算机学院' },
+
+  // === 审批人 ===
+  { id: 'zhang', username: 'zhang', realName: '张老师', role: '审批人·导师', status: 'active', departmentName: '软件学院' },
+  { id: 'li', username: 'li', realName: '李主任', role: '审批人·院系领导', status: 'active', departmentName: '研究生院' },
+  { id: 'wang', username: 'wang', realName: '王管理员', role: '审批人·设备管理员', status: 'active', departmentName: '后勤处' },
+  { id: 'zhao', username: 'zhao', realName: '赵老师', role: '审批人·设备负责人', status: 'active', departmentName: '软件学院' },
+
+  // === 管理员 ===
+  { id: 'admin', username: 'admin', realName: '系统管理员', role: '管理员', status: 'active', departmentName: '信息中心' },
+];
+
+/** 尝试把任意 JSON 对象映射为 UserInfo，字段对不上就用默认值兜底 */
+function normalizeUser(raw: Record<string, unknown>, idx: number): UserInfo {
+  // 后端实际返回 { id, name, role }；workflow.users 返回 { id, name, role }
+  const id = (raw.id ?? raw.username ?? `mock_${idx}`) as string | number;
+  const realName = (raw.realName ?? raw.name ?? raw.real_name ?? String(id)) as string;
+  const username = (raw.username ?? raw.name ?? String(id)) as string;
+  const role = (raw.role ?? '学生') as string;
+  const status = (raw.status ?? 'active') as string;
+  const departmentName = raw.departmentName as string | undefined;
+  return { id, username, realName, role, status, departmentName };
+}
+
+/** 拉取用户列表（身份选择数据源）。后端不可用时兜底返回 Mock 列表 */
+export async function fetchUsers(): Promise<UserInfo[]> {
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/users`);
+    if (res.ok) {
+      const data = await res.json().catch(() => []);
+      if (Array.isArray(data) && data.length > 0) {
+        return data.map((item, idx) =>
+          normalizeUser(item as Record<string, unknown>, idx),
+        );
+      }
+    }
+  } catch {
+    // 网络错误：兜底
+  }
+  return MOCK_USERS;
 }
 
 /**
@@ -35,14 +87,6 @@ export function setUsername(name: string | null): void {
   }
   // 通知锁生命周期等依赖身份的逻辑重建
   window.dispatchEvent(new Event('form-user-changed'));
-}
-
-/** 拉取用户列表（身份选择数据源） */
-export async function fetchUsers(): Promise<UserInfo[]> {
-  const res = await fetch(`${API_BASE_URL}/api/users`);
-  if (!res.ok) return [];
-  const data = await res.json().catch(() => []);
-  return Array.isArray(data) ? data : [];
 }
 
 export type LockResult = { ok: boolean; status: number; token?: string; leaseMs?: number };

@@ -9,7 +9,8 @@
     "noUncheckedIndexedAccess": false,
     "noImplicitOverride": false,
     "paths": {
-      "@/*": ["src/*"]
+      "@/*": ["src/*"],
+      "@lowcode/form-designer/*": ["src/*"]
     }
   },
   "include": ["src", "vite.config.ts"]

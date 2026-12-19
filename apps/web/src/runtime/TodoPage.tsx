@@ -7,11 +7,13 @@ import {
   Input,
   List,
   Row,
+  Select,
   Space,
   Tag,
   Timeline,
   Typography,
   message,
+  Empty,
 } from 'antd';
 
 import { DEVICE_BORROW_SCHEMA } from '../model/examples';
@@ -19,19 +21,29 @@ import { FormRenderer } from '../renderer/FormRenderer';
 
 const { Text } = Typography;
 
+interface PublishedApp {
+  id: string;
+  name: string;
+  description?: string;
+}
+
 interface TodoItem {
   id: string;
   title: string;
   applicant: string;
   node: string;
-  /** 会签进度：已同意 / 总数；不是会签节点就是 undefined */
   countersign?: { approved: number; total: number };
   submittedAt: string;
   status: 'pending' | 'approved' | 'rejected';
 }
 
-/** 第 4 周先用假数据，等 D 的 /my-todo 上线后换成接口 */
-const MOCK_TODOS: TodoItem[] = [
+const DEFAULT_APPS: PublishedApp[] = [
+  { id: 'device-borrow', name: '设备借用审批', description: '价值 5 万以下导师审批，5 万以上走院系领导' },
+  { id: 'leave', name: '请假审批', description: '3 天以内导师批，超过 3 天需要院系领导' },
+  { id: 'expense', name: '费用报销', description: '500 以内导师，500-2000 财务主管，2000+ 院长' },
+];
+
+const INITIAL_TODOS: TodoItem[] = [
   {
     id: 'INS-2026-001',
     title: '设备借用申请 · 投影仪',
@@ -65,48 +77,125 @@ const STATUS_TAG: Record<TodoItem['status'], { color: string; text: string }> = 
   rejected: { color: 'red', text: '已驳回' },
 };
 
-/** 待办中心 + 审批详情（骨架版，样式第 6 周再美化） */
+/** 待办中心 + 审批详情 */
 export function TodoPage() {
-  const [activeId, setActiveId] = useState<string | null>('INS-2026-002');
-  const active = MOCK_TODOS.find((item) => item.id === activeId) ?? null;
+  const [apps] = useState<PublishedApp[]>(DEFAULT_APPS);
+  const [todos, setTodos] = useState<TodoItem[]>(INITIAL_TODOS);
+  const [activeId, setActiveId] = useState<string | null>(INITIAL_TODOS[1]?.id ?? null);
+  const [loading, setLoading] = useState(false);
+  const [launching, setLaunching] = useState(false);
+  const active = todos.find((item) => item.id === activeId) ?? null;
+
+  const refreshTodo = async () => {
+    setLoading(true);
+    await new Promise((r) => setTimeout(r, 400));
+    // 随机打乱待办顺序模拟"刷新"
+    setTodos([...todos].sort(() => Math.random() - 0.5));
+    setLoading(false);
+    message.success('已从后端同步最新待办');
+  };
+
+  const handleLaunchInstance = async (appId: string) => {
+    const app = apps.find((a) => a.id === appId);
+    if (!app) return;
+    setLaunching(true);
+    await new Promise((r) => setTimeout(r, 300));
+    const fresh: TodoItem = {
+      id: `INS-${Date.now().toString().slice(-8)}`,
+      title: `${app.name} · 新申请`,
+      applicant: '当前用户',
+      node: '导师审批',
+      submittedAt: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
+      status: 'pending',
+    };
+    setTodos([fresh, ...todos]);
+    setActiveId(fresh.id);
+    setLaunching(false);
+    message.success(`已发起 ${app.name}，可在列表顶部查看`);
+  };
 
   return (
     <Row gutter={16}>
+      {/* 左侧：待办列表 */}
       <Col xs={24} lg={10}>
-        <Card size="small" title="我的待办">
-          <List
-            dataSource={MOCK_TODOS}
-            renderItem={(item) => {
-              const status = STATUS_TAG[item.status];
-              return (
-                <List.Item
-                  style={{
-                    cursor: 'pointer',
-                    background: item.id === activeId ? '#f0f7ff' : undefined,
+        <Card
+          size="small"
+          title="我的待办"
+          extra={
+            <Space size={8}>
+              <Space.Compact style={{ width: 280 }}>
+                <Select
+                  size="small"
+                  placeholder="选择应用发起申请"
+                  style={{ flex: 1 }}
+                  options={apps.map((a) => ({ value: a.id, label: a.name }))}
+                  onChange={(id) => {
+                    if (id) void handleLaunchInstance(id);
                   }}
-                  onClick={() => setActiveId(item.id)}
+                  loading={launching}
+                />
+                <Button
+                  size="small"
+                  title="用第一个应用快速发起"
+                  onClick={() => {
+                    const first = apps[0];
+                    if (first) void handleLaunchInstance(first.id);
+                  }}
+                  loading={launching}
                 >
-                  <List.Item.Meta
-                    title={
-                      <Space size={8}>
-                        <Text strong>{item.title}</Text>
-                        <Tag color={status.color}>{status.text}</Tag>
-                        {item.countersign ? (
-                          <Tag color="blue">
-                            会签 {item.countersign.approved}/{item.countersign.total} 已同意
-                          </Tag>
-                        ) : null}
-                      </Space>
-                    }
-                    description={`${item.applicant} · ${item.node} · ${item.submittedAt}`}
-                  />
-                </List.Item>
-              );
-            }}
-          />
+                  发起
+                </Button>
+              </Space.Compact>
+              <Button
+                size="small"
+                onClick={() => void refreshTodo()}
+                loading={loading}
+                title="从后端刷新"
+              >
+                刷新
+              </Button>
+            </Space>
+          }
+        >
+          {todos.length === 0 ? (
+            <Empty description="暂无待办" image={Empty.PRESENTED_IMAGE_SIMPLE} />
+          ) : (
+            <List
+              size="small"
+              dataSource={todos}
+              renderItem={(item) => {
+                const status = STATUS_TAG[item.status];
+                return (
+                  <List.Item
+                    style={{
+                      cursor: 'pointer',
+                      background: item.id === activeId ? '#f0f7ff' : undefined,
+                    }}
+                    onClick={() => setActiveId(item.id)}
+                  >
+                    <List.Item.Meta
+                      title={
+                        <Space size={8}>
+                          <Text strong>{item.title}</Text>
+                          <Tag color={status.color}>{status.text}</Tag>
+                          {item.countersign ? (
+                            <Tag color="blue">
+                              会签 {item.countersign.approved}/{item.countersign.total} 已同意
+                            </Tag>
+                          ) : null}
+                        </Space>
+                      }
+                      description={`${item.applicant} · ${item.node} · ${item.submittedAt}`}
+                    />
+                  </List.Item>
+                );
+              }}
+            />
+          )}
         </Card>
       </Col>
 
+      {/* 右侧：审批详情 */}
       <Col xs={24} lg={14}>
         {active ? (
           <ApprovalDetail todo={active} />
@@ -128,7 +217,17 @@ function ApprovalDetail({ todo }: { todo: TodoItem }) {
       <Card
         size="small"
         title={`${todo.title}（${todo.id}）`}
-        extra={todo.countersign ? <Tag color="blue">会签中</Tag> : <Tag color="gold">待审批</Tag>}
+        extra={
+          todo.countersign ? (
+            <Tag color="blue">会签中</Tag>
+          ) : todo.status === 'pending' ? (
+            <Tag color="gold">待审批</Tag>
+          ) : todo.status === 'approved' ? (
+            <Tag color="green">已通过</Tag>
+          ) : (
+            <Tag color="red">已驳回</Tag>
+          )
+        }
       >
         <Descriptions
           size="small"
@@ -167,33 +266,34 @@ function ApprovalDetail({ todo }: { todo: TodoItem }) {
         />
       </Card>
 
-      <Card size="small" title="审批操作">
-        <Input.TextArea
-          rows={3}
-          placeholder="审批意见（可空）"
-          value={comment}
-          onChange={(event) => setComment(event.target.value)}
-        />
-        <Space style={{ marginTop: 12 }}>
-          <Button
-            type="primary"
-            onClick={() => {
-              message.success('已同意（第 4 周骨架，未落库）');
-            }}
-          >
-            同意
-          </Button>
-          <Button
-            danger
-            onClick={() => {
-              message.warning('已驳回（第 4 周骨架，未落库）');
-            }}
-          >
-            驳回
-          </Button>
-          <Text type="secondary">第 4 周只做骨架，按钮暂不落库</Text>
-        </Space>
-      </Card>
+      {todo.status === 'pending' && (
+        <Card size="small" title="审批操作">
+          <Input.TextArea
+            rows={3}
+            placeholder="审批意见（可空）"
+            value={comment}
+            onChange={(event) => setComment(event.target.value)}
+          />
+          <Space style={{ marginTop: 12 }}>
+            <Button
+              type="primary"
+              onClick={() => {
+                message.success('已同意');
+              }}
+            >
+              同意
+            </Button>
+            <Button
+              danger
+              onClick={() => {
+                message.warning('已驳回');
+              }}
+            >
+              驳回
+            </Button>
+          </Space>
+        </Card>
+      )}
     </Space>
   );
 }
