@@ -280,9 +280,125 @@ export class EngineService {
   // 待办与实例详情
   // ==========================================
   async getMyTodo(assignee: string) {
-    const where: Record<string, string | object> = { status: 'PENDING' };
-    if (assignee && assignee !== 'all') where.assignee = assignee;
-    return this.prisma.task.findMany({ where });
+    const username =
+      assignee === 'all'
+        ? undefined
+        : (await this.accounts.requireUser(assignee)).username;
+    const now = new Date();
+    const grants = username
+      ? await this.prisma.delegation.findMany({
+          where: {
+            agentId: username,
+            status: 'ACTIVE',
+            startAt: { lte: now },
+            endAt: { gt: now },
+          },
+        })
+      : [];
+    const tasks = await this.prisma.task.findMany({
+      where: {
+        status: 'PENDING',
+        ...(username
+          ? {
+              assignee: {
+                in: [username, ...grants.map((grant) => grant.principalId)],
+              },
+            }
+          : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+    });
+    if (!tasks.length) return [];
+    const instances = await this.prisma.flowInstance.findMany({
+      where: {
+        id: { in: [...new Set(tasks.map((task) => task.instanceId))] },
+        status: 'RUNNING',
+      },
+    });
+    const byId = new Map(instances.map((instance) => [instance.id, instance]));
+    return tasks.flatMap((task) => {
+      const instance = byId.get(task.instanceId);
+      if (!instance) return [];
+      const delegated = Boolean(username && task.assignee !== username);
+      if (
+        delegated &&
+        !grants.some(
+          (grant) =>
+            grant.principalId === task.assignee &&
+            [
+              'ALL',
+              `flow:${instance.flowDefId}`,
+              `node:${task.nodeId}`,
+            ].includes(grant.scope),
+        )
+      )
+        return [];
+      const snapshot = instance.flowSnapshot as unknown as Dsl & {
+        name?: string;
+      };
+      const formData = (instance.formSnapshot ?? {}) as Record<string, unknown>;
+      const title =
+        typeof formData.title === 'string' ? formData.title : snapshot?.name;
+      return [
+        {
+          ...task,
+          taskId: String(task.id),
+          title: title || `申请 #${instance.id}`,
+          nodeName:
+            snapshot?.nodes?.find((node) => node.id === task.nodeId)?.name ||
+            task.nodeId,
+          applicant: instance.startedBy,
+          formData,
+          delegated,
+        },
+      ];
+    });
+  }
+
+  async withdrawInstance(id: number, actorRef?: string) {
+    if (!actorRef?.trim()) throw new ApiError('UNAUTHENTICATED');
+    const actor = await this.accounts.requireUser(actorRef);
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT id FROM FlowInstance WHERE id = ${id} FOR UPDATE`;
+      const instance = await tx.flowInstance.findUnique({ where: { id } });
+      if (!instance) throw new ApiError('RESOURCE_NOT_FOUND');
+      if (instance.startedBy !== actor.username)
+        throw new ApiError('FORBIDDEN', '只有发起人可以撤销申请');
+      if (instance.status !== 'RUNNING')
+        throw new ApiError('INSTANCE_NOT_RUNNING');
+      const openTasks = await tx.task.findMany({
+        where: {
+          instanceId: id,
+          status: { in: ['PENDING', 'PENDING_TRANSFER'] },
+        },
+        select: { id: true },
+      });
+      const taskIds = openTasks.map((task) => task.id);
+      await tx.transferRequest.updateMany({
+        where: { taskId: { in: taskIds }, status: 'PENDING' },
+        data: { status: 'CANCELLED', respondedAt: new Date() },
+      });
+      await tx.task.updateMany({
+        where: {
+          id: { in: taskIds },
+          status: { in: ['PENDING', 'PENDING_TRANSFER'] },
+        },
+        data: { status: 'CANCELLED' },
+      });
+      const withdrawn = await tx.flowInstance.update({
+        where: { id },
+        data: { status: 'WITHDRAWN', currentNode: null },
+      });
+      await tx.auditLog.create({
+        data: {
+          actorId: actor.username,
+          action: 'INSTANCE_WITHDRAWN',
+          objectType: 'flowInstance',
+          objectId: String(id),
+        },
+      });
+      return withdrawn;
+    });
   }
 
   async getMyDone(user?: string) {
@@ -493,6 +609,8 @@ export class EngineService {
           where: { id: task.instanceId },
         });
         if (!instance) throw new ApiError('INSTANCE_NOT_FOUND');
+        if (instance.status === 'WITHDRAWN')
+          throw new ApiError('TASK_ALREADY_COMPLETED');
         const closedBatches =
           (instance.closedBatches as Record<string, number[]>) || {};
         const batchClosed = (closedBatches[task.nodeId] || []).includes(
@@ -539,15 +657,17 @@ export class EngineService {
         // 审批人校验：本人或有效代理人；代理存在但已过期/撤销 → PROXY_GRANT_EXPIRED（H11）
         let actedBy = task.assignee;
         if (actor.username !== task.assignee) {
-          const delegation = await this.delegations.findDelegateRecord(
+          const scope = [
             task.assignee,
             actor.username,
             instance.flowDefId,
             task.nodeId,
-          );
-          if (!delegation) throw new ApiError('TASK_NOT_ASSIGNEE');
-          if (delegation.status !== 'ACTIVE')
-            throw new ApiError('PROXY_GRANT_EXPIRED');
+          ] as const;
+          if (!(await this.delegations.findActiveDelegate(...scope))) {
+            if (await this.delegations.findDelegateRecord(...scope))
+              throw new ApiError('PROXY_GRANT_EXPIRED');
+            throw new ApiError('TASK_NOT_ASSIGNEE');
+          }
           actedBy = actor.username;
         }
 

@@ -11,7 +11,10 @@ describe('EngineService', () => {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   let prisma: any;
   let accounts: { requireUser: ReturnType<typeof vi.fn> };
-  let delegations: { findDelegateRecord: ReturnType<typeof vi.fn> };
+  let delegations: {
+    findActiveDelegate: ReturnType<typeof vi.fn>;
+    findDelegateRecord: ReturnType<typeof vi.fn>;
+  };
   let transfers: { create: ReturnType<typeof vi.fn> };
   let idempotency: { run: ReturnType<typeof vi.fn> };
   let service: EngineService;
@@ -75,9 +78,13 @@ describe('EngineService', () => {
       auditLog: { create: vi.fn().mockResolvedValue({}) },
     };
     prisma = {
+      delegation: { findMany: vi.fn().mockResolvedValue([]) },
       auditLog: { findMany: vi.fn().mockResolvedValue([]) },
       task: { findMany: vi.fn(), findUnique: vi.fn() },
-      flowInstance: { findUnique: vi.fn() },
+      flowInstance: {
+        findUnique: vi.fn(),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
       flowDefinition: { findUnique: vi.fn() },
       publishedVersion: { findUnique: vi.fn() },
     };
@@ -91,7 +98,10 @@ describe('EngineService', () => {
         }),
       ),
     };
-    delegations = { findDelegateRecord: vi.fn().mockResolvedValue(null) };
+    delegations = {
+      findActiveDelegate: vi.fn().mockResolvedValue(null),
+      findDelegateRecord: vi.fn().mockResolvedValue(null),
+    };
     transfers = { create: vi.fn() };
     idempotency = {
       run: vi.fn(
@@ -498,7 +508,7 @@ describe('EngineService', () => {
       await service.getMyTodo('u-1001');
       expect(prisma.task.findMany.mock.calls[0][0].where).toEqual({
         status: 'PENDING',
-        assignee: 'u-1001',
+        assignee: { in: ['u-1001'] },
       });
     });
 
@@ -508,6 +518,60 @@ describe('EngineService', () => {
       expect(prisma.task.findMany.mock.calls[0][0].where).toEqual({
         status: 'PENDING',
       });
+    });
+  });
+
+  it('代理待办只包含匹配的流程范围并附带展示字段', async () => {
+    prisma.delegation.findMany.mockResolvedValue([
+      { principalId: 'u-1002', scope: 'flow:6' },
+    ]);
+    prisma.task.findMany.mockResolvedValue([
+      pendingTask({ assignee: 'u-1002' }),
+      pendingTask({ id: 2, assignee: 'u-1002', instanceId: 200 }),
+    ]);
+    prisma.flowInstance.findMany.mockResolvedValue([
+      runningInstance(),
+      runningInstance({ id: 200, flowDefId: 7 }),
+    ]);
+    expect(await service.getMyTodo('u-1001')).toEqual([
+      expect.objectContaining({
+        taskId: '1',
+        title: '申请 #100',
+        nodeName: 't1',
+        delegated: true,
+      }),
+    ]);
+  });
+
+  it('仅发起人可撤销，撤销关闭待办和转交并写审计', async () => {
+    prisma.$transaction = (callback: (client: unknown) => unknown) =>
+      callback(tx);
+    tx.transferRequest = { updateMany: vi.fn() };
+    tx.flowInstance.findUnique.mockResolvedValue(
+      runningInstance({ startedBy: 'u-1001' }),
+    );
+    await expect(service.withdrawInstance(100, 'u-1002')).rejects.toMatchObject(
+      { code: 'FORBIDDEN' },
+    );
+    expect(tx.task.updateMany).not.toHaveBeenCalled();
+    tx.task.findMany.mockResolvedValue([{ id: 1 }]);
+    tx.flowInstance.update.mockResolvedValue({ id: 100, status: 'WITHDRAWN' });
+    expect(await service.withdrawInstance(100, 'u-1001')).toMatchObject({
+      status: 'WITHDRAWN',
+    });
+    expect(tx.task.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { status: 'CANCELLED' } }),
+    );
+    expect(tx.transferRequest.updateMany).toHaveBeenCalled();
+    expect(tx.auditLog.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ action: 'INSTANCE_WITHDRAWN' }),
+    });
+    tx.task.findUnique.mockResolvedValue(pendingTask({ status: 'CANCELLED' }));
+    tx.flowInstance.findUnique.mockResolvedValue(
+      runningInstance({ status: 'WITHDRAWN' }),
+    );
+    await expect(service.approveTask(1, 'APPROVED')).rejects.toMatchObject({
+      code: 'TASK_ALREADY_COMPLETED',
     });
   });
 
@@ -681,7 +745,7 @@ describe('EngineService', () => {
     it('有效代理可代为审批并写 DELEGATED_APPROVAL 审计', async () => {
       tx.task.findUnique.mockResolvedValue(pendingTask());
       tx.flowInstance.findUnique.mockResolvedValue(runningInstance());
-      delegations.findDelegateRecord.mockResolvedValue({ status: 'ACTIVE' });
+      delegations.findActiveDelegate.mockResolvedValue({ status: 'ACTIVE' });
       tx.task.findMany.mockResolvedValue([
         pendingTask({ status: 'APPROVED' }),
         { ...pendingTask({ id: 2 }), assignee: 'u-1002', status: 'APPROVED' },

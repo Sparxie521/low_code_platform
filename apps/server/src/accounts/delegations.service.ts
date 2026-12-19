@@ -166,7 +166,7 @@ export class DelegationsService {
         status: 'ACTIVE',
         scope: { in: scopes },
         startAt: { lte: now },
-        endAt: { gte: now },
+        endAt: { gt: now },
       },
     });
   }
@@ -191,7 +191,7 @@ export class DelegationsService {
 
   async expireOverdue() {
     return this.prisma.delegation.updateMany({
-      where: { status: 'ACTIVE', endAt: { lt: new Date() } },
+      where: { status: 'ACTIVE', endAt: { lte: new Date() } },
       data: { status: 'EXPIRED' },
     });
   }

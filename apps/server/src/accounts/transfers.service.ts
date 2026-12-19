@@ -1,3 +1,4 @@
+import type { Prisma } from '@prisma/client';
 import {
   Injectable,
   type OnModuleDestroy,
@@ -67,7 +68,7 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
       );
 
     const expiresAt = new Date(Date.now() + TRANSFER_TTL_MS);
-    const created = await this.prisma.$transaction(async (tx) => {
+    const created = await this.mutateTransfer(async (tx) => {
       const request = await tx.transferRequest.create({
         data: {
           taskId,
@@ -78,7 +79,7 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
         },
       });
       await tx.task.update({
-        where: { id: taskId },
+        where: { id: taskId, status: 'PENDING', assignee: actor.username },
         data: { status: 'PENDING_TRANSFER' },
       });
       return request;
@@ -157,13 +158,13 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
       );
     }
 
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.mutateTransfer(async (tx) => {
       await tx.transferRequest.update({
-        where: { id: request.id },
+        where: { id: request.id, status: 'PENDING' },
         data: { status: 'ACCEPTED', respondedAt: new Date() },
       });
       return tx.task.update({
-        where: { id: request.taskId },
+        where: { id: request.taskId, status: 'PENDING_TRANSFER' },
         data: {
           assignee: actor.username,
           originAssignee: request.fromUser,
@@ -198,13 +199,13 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
         '该转交已处理，不能重复拒绝',
       );
     }
-    const result = await this.prisma.$transaction(async (tx) => {
+    const result = await this.mutateTransfer(async (tx) => {
       await tx.transferRequest.update({
-        where: { id: request.id },
+        where: { id: request.id, status: 'PENDING' },
         data: { status: 'REJECTED', respondedAt: new Date() },
       });
       return tx.task.update({
-        where: { id: request.taskId },
+        where: { id: request.taskId, status: 'PENDING_TRANSFER' },
         data: { assignee: request.fromUser, status: 'PENDING' },
       });
     });
@@ -221,6 +222,24 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** 惰性清理超时转交：把任务退回原审批人，不产生任何下游待办。 */
+  private async mutateTransfer<T>(
+    execute: (tx: Prisma.TransactionClient) => Promise<T>,
+  ) {
+    try {
+      return await this.prisma.$transaction(execute);
+    } catch (error) {
+      if (
+        typeof error === 'object' &&
+        error !== null &&
+        'code' in error &&
+        error.code === 'P2025'
+      ) {
+        throw new ApiError('TRANSFER_STATE_CONFLICT', '转交或任务状态已变化');
+      }
+      throw error;
+    }
+  }
+
   async expireOverdue() {
     const overdue = await this.prisma.transferRequest.findMany({
       where: { status: 'PENDING', expiresAt: { lt: new Date() } },
