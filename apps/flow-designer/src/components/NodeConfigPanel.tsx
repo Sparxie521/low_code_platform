@@ -105,7 +105,7 @@ export default function NodeConfigPanel({
 
   const setAllFields = (readonly: boolean) => {
     onChange(node.id, {
-      fieldPermissions: formFields.map((f) => ({ field: f.name, readonly })),
+      fieldPermissions: getFormFields().map((f) => ({ field: f.name, readonly })),
     });
   };
 
@@ -430,7 +430,7 @@ export default function NodeConfigPanel({
             </span>
           </div>
           <div className="field-perm-list">
-            {formFields.map((f) => {
+            {getFormFields().map((f) => {
               const readonly = readonlyFields.get(f.name) ?? false;
               return (
                 <div key={f.name} className="field-perm-row">
