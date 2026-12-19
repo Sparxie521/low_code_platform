@@ -62,5 +62,5 @@ pnpm --filter @lowcode/web exec playwright test
 
 - P95 是**单机 dev 服务**（ts-node、JSON 落盘）的数字；接 MySQL 后需按同一脚本复测，预算不变
 - 帧率在 headless Chromium（软件渲染）下测得；真机浏览器通常不低于该值，仍建议在目标机复测一次
-- 「从空白配置」的表单侧用例在 `designer.spec.ts`（清空画布 → 拖组件 → 刷新恢复）；流程侧目前是「导入最小 DSL → 渲染 → 保存」，从零拖节点的画布用例留待 W16 补
+- 「从空白配置」的表单侧用例在 `designer.spec.ts`（清空画布 → 拖组件 → 刷新恢复）。流程设计器已新增“空白流程拖入审批节点并连通主链路”和 FT-07 发布错误定位用例；本轮环境缺 Playwright Chromium，尚未执行这两条新增用例。
 - 版本隔离只覆盖流程快照；表单草稿的服务端版本同步还依赖 D 的接口

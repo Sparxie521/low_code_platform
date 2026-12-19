@@ -2,7 +2,11 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import NodePanel from './components/NodePanel';
-import FlowCanvas, { defaultNodes, defaultEdges } from './components/FlowCanvas';
+import FlowCanvas, {
+  defaultNodes,
+  defaultEdges,
+  type FlowCanvasFocusTarget,
+} from './components/FlowCanvas';
 import JsonPanel from './components/JsonPanel';
 import NodeConfigPanel from './components/NodeConfigPanel';
 import EdgeConfigPanel from './components/EdgeConfigPanel';
@@ -82,6 +86,8 @@ export default function App() {
   const [errors, setErrors] = useState<string[]>([]);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
+  const [focusTarget, setFocusTarget] = useState<FlowCanvasFocusTarget | null>(null);
+  const focusRequestId = useRef(0);
   const [progressOpen, setProgressOpen] = useState(false);
   const [metaOpen, setMetaOpen] = useState(false);
   const [meta, setMeta] = useState<FlowMeta>(
@@ -382,6 +388,47 @@ export default function App() {
   const edgePriority =
     selectedEdge == null ? 0 : gatewayOuts.findIndex((e) => e.id === selectedEdge.id) + 1;
 
+  const getPublishErrorTarget = (
+    issue: string,
+  ): Pick<FlowCanvasFocusTarget, 'kind' | 'id'> | null => {
+    const nodeLabel = (node: FlowCanvasNode) => `${node.data.label}(${node.id})`;
+    const edge = edges.find((candidate) => {
+      const source = nodes.find((node) => node.id === candidate.source);
+      const target = nodes.find((node) => node.id === candidate.target);
+      if (!source || !target) return false;
+      const sourceLabel = nodeLabel(source);
+      const targetLabel = nodeLabel(target);
+      return (
+        issue.includes(`${sourceLabel} → ${targetLabel}`) ||
+        (issue.includes('连线') && issue.includes(sourceLabel) && issue.includes(targetLabel))
+      );
+    });
+    if (edge) return { kind: 'edge', id: edge.id };
+
+    const node =
+      nodes.find((candidate) => issue.includes(nodeLabel(candidate))) ??
+      (issue.includes('开始节点')
+        ? nodes.find((candidate) => candidate.data.nodeType === 'start')
+        : undefined) ??
+      (issue.includes('结束节点')
+        ? nodes.find((candidate) => candidate.data.nodeType === 'end')
+        : undefined);
+    return node ? { kind: 'node', id: node.id } : null;
+  };
+
+  const locatePublishError = (issue: string) => {
+    const target = getPublishErrorTarget(issue);
+    if (!target) return;
+    if (target.kind === 'edge') {
+      setSelectedNodeId(null);
+      setSelectedEdgeId(target.id);
+    } else {
+      setSelectedEdgeId(null);
+      setSelectedNodeId(target.id);
+    }
+    setFocusTarget({ ...target, requestId: ++focusRequestId.current });
+  };
+
   return (
     <ReactFlowProvider>
       <div className="app">
@@ -493,6 +540,7 @@ export default function App() {
             edges={edges}
             selectedNodeId={activeNodeId}
             selectedEdgeId={activeEdgeId}
+            focusTarget={focusTarget}
             onSelectNode={setSelectedNodeId}
             onSelectEdge={setSelectedEdgeId}
             setNodes={setNodes}
@@ -549,6 +597,8 @@ export default function App() {
             meta={meta}
             saving={saving}
             onPublish={publish}
+            onLocateError={locatePublishError}
+            canLocateError={(issue) => getPublishErrorTarget(issue) !== null}
             onClose={() => setPublishOpen(false)}
           />
         )}
@@ -563,12 +613,16 @@ function PublishModal({
   meta,
   saving,
   onPublish,
+  onLocateError,
+  canLocateError,
   onClose,
 }: {
   errors: string[];
   meta: FlowMeta;
   saving: boolean;
   onPublish: () => void;
+  onLocateError: (issue: string) => void;
+  canLocateError: (issue: string) => boolean;
   onClose: () => void;
 }) {
   const blocked = errors.length > 0;
@@ -597,8 +651,24 @@ function PublishModal({
               存在 {errors.length} 个阻断项，无法发布：
             </div>
             <ul className="error-list" style={{ maxHeight: 240, overflow: 'auto' }}>
-              {errors.map((p) => (
-                <li key={p}>{p}</li>
+              {errors.map((issue) => (
+                <li key={issue}>
+                  {canLocateError(issue) ? (
+                    <button
+                      type="button"
+                      className="validation-error-link"
+                      aria-label={`定位错误：${issue}`}
+                      onClick={() => {
+                        onLocateError(issue);
+                        onClose();
+                      }}
+                    >
+                      {issue}（定位）
+                    </button>
+                  ) : (
+                    issue
+                  )}
+                </li>
               ))}
             </ul>
           </>

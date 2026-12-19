@@ -28,7 +28,8 @@ body,
 
 .app-title {
   font-size: 15px;
-  font-weight: 600;}
+  font-weight: 600;
+}
 
 .app-body {
   flex: 1;
@@ -363,6 +364,25 @@ button.link {
   color: #cf1322;
   font-size: 12px;
   line-height: 1.8;
+}
+
+.error-list .validation-error-link {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.error-list .validation-error-link:hover {
+  color: #a8071a;
+  text-decoration: underline;
 }
 
 .json-view {
@@ -937,6 +957,3 @@ button:disabled {
   font-size: 12px;
   color: #d4380d;
 }
-
-
-

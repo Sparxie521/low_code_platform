@@ -1,4 +1,4 @@
-import { useCallback, useRef } from 'react';
+import { useCallback, useEffect, useRef } from 'react';
 import {
   ReactFlow,
   Background,
@@ -25,6 +25,12 @@ import {
 } from '../dsl';
 
 const nodeTypes = { designer: DesignerNode };
+
+export interface FlowCanvasFocusTarget {
+  kind: 'node' | 'edge';
+  id: string;
+  requestId: number;
+}
 
 /**
  * 验收场景链路（需求规格说明书 4.6）：
@@ -59,6 +65,7 @@ interface Props {
   edges: FlowCanvasEdge[];
   selectedNodeId: string | null;
   selectedEdgeId: string | null;
+  focusTarget: FlowCanvasFocusTarget | null;
   onSelectNode: (id: string | null) => void;
   onSelectEdge: (id: string | null) => void;
   setNodes: React.Dispatch<React.SetStateAction<FlowCanvasNode[]>>;
@@ -70,13 +77,40 @@ export default function FlowCanvas({
   edges,
   selectedNodeId,
   selectedEdgeId,
+  focusTarget,
   onSelectNode,
   onSelectEdge,
   setNodes,
   setEdges,
 }: Props) {
-  const { screenToFlowPosition, fitView } = useReactFlow();
+  const { screenToFlowPosition, fitView, setCenter } = useReactFlow();
   const idRef = useRef(2);
+  const nodesRef = useRef(nodes);
+  const edgesRef = useRef(edges);
+  nodesRef.current = nodes;
+  edgesRef.current = edges;
+
+  useEffect(() => {
+    if (!focusTarget) return;
+    const currentNodes = nodesRef.current;
+    if (focusTarget.kind === 'node') {
+      const node = currentNodes.find((candidate) => candidate.id === focusTarget.id);
+      if (node) {
+        setCenter(node.position.x + 70, node.position.y + 32, { zoom: 1.15, duration: 350 });
+      }
+      return;
+    }
+    const edge = edgesRef.current.find((candidate) => candidate.id === focusTarget.id);
+    const source = currentNodes.find((candidate) => candidate.id === edge?.source);
+    const target = currentNodes.find((candidate) => candidate.id === edge?.target);
+    if (source && target) {
+      setCenter(
+        (source.position.x + target.position.x) / 2 + 70,
+        (source.position.y + target.position.y) / 2 + 32,
+        { zoom: 1.05, duration: 350 },
+      );
+    }
+  }, [focusTarget, setCenter]);
 
   /** 一键自动排版：按层级从左到右重排，并回到合适视野 */
   const handleAutoLayout = useCallback(() => {
@@ -156,9 +190,11 @@ export default function FlowCanvas({
     const isDefault = Boolean(e.data?.isDefault);
     const label = isDefault ? '默认分支' : condition || undefined;
     const color = isDefault ? '#d46b08' : condition ? '#531dab' : '#8c8c8c';
+    const selected = e.id === selectedEdgeId;
 
     return {
       ...e,
+      selected,
       label,
       labelStyle: { fontSize: 11, color, fontWeight: 600 },
       labelBgStyle: { background: '#ffffff', opacity: 0.92 },
@@ -167,7 +203,7 @@ export default function FlowCanvas({
       style: {
         ...(e.style ?? {}),
         stroke: color,
-        strokeWidth: e.selected ? 2.5 : 1.5,
+        strokeWidth: selected ? 2.5 : 1.5,
         ...(isDefault ? { strokeDasharray: '6 4' } : {}),
       },
     };
@@ -176,7 +212,7 @@ export default function FlowCanvas({
   return (
     <div className="flow-canvas" onDrop={onDrop} onDragOver={(e) => e.preventDefault()}>
       <ReactFlow
-        nodes={nodes}
+        nodes={nodes.map((node) => ({ ...node, selected: node.id === selectedNodeId }))}
         edges={renderedEdges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}

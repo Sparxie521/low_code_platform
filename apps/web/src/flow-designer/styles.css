@@ -371,6 +371,25 @@ button.link {
   line-height: 1.8;
 }
 
+.error-list .validation-error-link {
+  display: block;
+  width: 100%;
+  padding: 2px 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.error-list .validation-error-link:hover {
+  color: #a8071a;
+  text-decoration: underline;
+}
+
 .json-view {
   flex: 1;
   margin: 0;
