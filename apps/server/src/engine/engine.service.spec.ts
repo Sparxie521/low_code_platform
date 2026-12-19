@@ -106,6 +106,51 @@ describe('EngineService', () => {
     );
   });
 
+  describe('getMyDone', () => {
+    it('rejects a missing user without querying all tasks', async () => {
+      await expect(service.getMyDone()).rejects.toMatchObject({
+        code: 'VALIDATION_ERROR',
+      });
+      expect(tx.task.findMany).not.toHaveBeenCalled();
+    });
+
+    it('includes legacy self approvals and assigns delegated approvals to the actual actor', async () => {
+      prisma.$transaction = (callback: (client: unknown) => unknown) =>
+        callback(tx);
+      const handledAt = new Date('2026-12-15T09:00:00Z');
+      tx.task.findMany.mockResolvedValue([
+        pendingTask({
+          id: 1,
+          status: 'APPROVED',
+          createdAt: new Date('2026-12-14T09:00:00Z'),
+        }),
+        pendingTask({ id: 2, assignee: 'u-1002', status: 'REJECTED' }),
+        pendingTask({ id: 3, status: 'APPROVED' }),
+      ]);
+      tx.auditLog.findMany = vi
+        .fn()
+        .mockResolvedValueOnce([{ objectId: '2' }])
+        .mockResolvedValueOnce([
+          { objectId: '2', actorId: 'u-1001', createdAt: handledAt },
+          { objectId: '3', actorId: 'u-1002', createdAt: handledAt },
+        ]);
+      tx.flowInstance.findMany = vi.fn().mockResolvedValue([runningInstance()]);
+      const items = await service.getMyDone('u-1001');
+      expect(items.map((item) => item.taskId)).toEqual(['2', '1']);
+      expect(items[0]).toMatchObject({
+        instanceId: '100',
+        status: 'REJECTED',
+        handledAt: handledAt.toISOString(),
+      });
+      expect(tx.task.findMany).toHaveBeenCalledWith({
+        where: {
+          status: { in: ['APPROVED', 'REJECTED', 'ABSTAINED'] },
+          OR: [{ assignee: 'u-1001' }, { id: { in: [2] } }],
+        },
+      });
+    });
+  });
+
   describe('startProcess', () => {
     it('流程定义不存在时返回 FLOW_NOT_FOUND', async () => {
       tx.flowDefinition.findUnique.mockResolvedValue(null);
