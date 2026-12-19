@@ -1,12 +1,85 @@
-import {
-  ConfigProvider,
-  Tabs,
-  App as AntApp,
-} from 'antd';
+import { ConfigProvider, Tabs, App as AntApp } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { TodoPage } from './runtime/TodoPage';
 import { RuntimePage } from './runtime/RuntimePage';
 import { FormDesignerWidget } from '@lowcode/form-designer/widget';
+import { store as formDesignerStore } from '@lowcode/form-designer/store';
+import type { MaterialNode } from '@lowcode/form-designer/types/designer';
+
+function toFlowFields(nodes: MaterialNode[]) {
+  const result: Array<Record<string, unknown>> = [];
+  const walk = (items: MaterialNode[]) => {
+    for (const node of items) {
+      if (node.type === 'group' || node.type === 'grid') {
+        walk(node.children ?? []);
+        continue;
+      }
+      result.push({
+        name: node.name,
+        label: node.label,
+        type: node.type,
+        required: node.required ?? node.props.required === true,
+        ...(node.props.options ? { options: node.props.options } : {}),
+        ...(node.rules ? { rules: node.rules } : {}),
+      });
+    }
+  };
+  walk(nodes);
+  return result;
+}
+
+function FlowDesignerTab() {
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+  const [ready, setReady] = useState(false);
+  const nodes = useSyncExternalStore(
+    formDesignerStore.subscribe,
+    () => formDesignerStore.getState().designer.fields,
+    () => [],
+  );
+  const fields = useMemo(() => toFlowFields(nodes), [nodes]);
+  const sendConfig = useCallback(() => {
+    iframeRef.current?.contentWindow?.postMessage(
+      {
+        type: 'flow-designer:init',
+        payload: {
+          api: window.location.origin,
+          user: localStorage.getItem('form_designer_username') ?? 'u-1001',
+          fields,
+        },
+      },
+      window.location.origin,
+    );
+  }, [fields]);
+
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (event.source !== iframeRef.current?.contentWindow) return;
+      if (event.data?.type === 'flow-designer:ready') {
+        setReady(true);
+        sendConfig();
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [sendConfig]);
+
+  useEffect(() => {
+    if (ready) sendConfig();
+  }, [fields, ready, sendConfig]);
+
+  return (
+    <iframe
+      ref={iframeRef}
+      title="流程设计器"
+      src="/flow-designer/"
+      onLoad={sendConfig}
+      style={{ width: '100%', height: '100%', minHeight: 600, border: 0, background: '#fff' }}
+      allow="clipboard-read; clipboard-write"
+    />
+  );
+}
 
 const theme = {
   token: {
@@ -82,6 +155,11 @@ function Workspace() {
               key: 'todo',
               label: '待办事项',
               children: <TodoPage />,
+            },
+            {
+              key: 'flow',
+              label: '流程设计器',
+              children: <FlowDesignerTab />,
             },
             {
               key: 'approval',
