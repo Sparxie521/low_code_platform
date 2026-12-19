@@ -85,8 +85,9 @@ describe('流程引擎：会签', () => {
     actTask(DEMO_FLOW, instance, liTask.id, 'li', 'reject', '设备档期冲突');
 
     expect(instance.status).toBe('REJECTED');
-    const pending = instance.tasks.filter((task) => task.status === 'PENDING');
-    expect(pending).toHaveLength(2);
+    // 批次关闭（驳回）后，剩余未处理任务统一取消，不留僵尸待办
+    expect(instance.tasks.filter((task) => task.status === 'PENDING')).toHaveLength(0);
+    expect(instance.tasks.filter((task) => task.status === 'CANCELLED')).toHaveLength(2);
   });
 
   it('只通过一部分人时流程仍然停着', () => {
@@ -145,8 +146,11 @@ describe('流程引擎：比例会签（三人两票的边界）', () => {
     actTask(flow, instance, pendingTask(instance, 'b').id, 'b', 'abstain');
     expect(instance.status).toBe('REJECTED');
 
+    // 该批次的 c 任务已在批次关闭时被取消；旧页面再提交只记迟到日志，不改状态
+    const lateTask = instance.tasks.find((task) => task.assignee === 'c');
+    expect(lateTask).toBeTruthy();
     expect(() => {
-      actTask(flow, instance, pendingTask(instance, 'c').id, 'c', 'approve');
+      actTask(flow, instance, lateTask!.id, 'c', 'approve');
     }).not.toThrow();
     expect(instance.status).toBe('REJECTED');
     expect(instance.logs.some((log) => log.action === 'late-vote')).toBe(true);

@@ -36,5 +36,9 @@ export function loadDraft(storage?: DraftStorage): FormSchema | null {
 }
 
 export function clearDraft(storage: DraftStorage = localStorage): void {
-  storage.removeItem(STORAGE_KEY);
+  try {
+    storage.removeItem(STORAGE_KEY);
+  } catch {
+    // 本地存储不可用时忽略，页面仍可继续操作（仅存内存）
+  }
 }

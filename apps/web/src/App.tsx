@@ -402,12 +402,11 @@ function Workspace() {
                 className={draftSaved ? 'draft-status' : 'draft-status is-unsaved'}
                 role="status"
               >
-                {draftSaved ? '已保存到本机' : '草稿未保存'}
+                {draftSaved ? '已保存到本机' : '本地存储不可用：当前仅存内存，刷新会丢失'}
               </span>
             </div>
           </div>
           <Space wrap className="workspace-actions">
-            <Button onClick={() => setHelpOpen(true)}>帮助</Button>
             <Button
               onClick={() => {
                 detailsForm.setFieldsValue({
@@ -419,6 +418,7 @@ function Workspace() {
             >
               表单设置
             </Button>
+            <Button onClick={() => setHelpOpen(true)}>帮助</Button>
             <Button onClick={handleLoadExample}>加载示例</Button>
             <Button onClick={() => importInput.current?.click()}>导入 DSL</Button>
             <Button type="primary" onClick={handleDownload}>

@@ -17,10 +17,14 @@ interface FormRendererProps {
   readOnly?: boolean;
   /** 提交按钮文案，例：发起申请 */
   submitText?: string;
-  /** 当前节点的字段权限（来自实例详情）：readonly 的字段置灰 */
-  fieldPermissions?: { field: string; readonly: boolean }[];
+  /** 当前节点的字段权限（来自实例详情）：readonly 置灰、hidden 不显示、readonly:false 可编辑 */
+  fieldPermissions?: { field: string; readonly?: boolean; hidden?: boolean }[];
   /** 回显已提交的数据（实例详情用） */
   initialValues?: Record<string, unknown>;
+  /** 隐藏内置提交按钮（审批页用抽屉里的同意 / 驳回按钮提交） */
+  hideSubmit?: boolean;
+  /** 表单值变化时回传，审批页用来把可编辑字段的最新值随审批一起提交 */
+  onValuesChange?: (values: Record<string, unknown>) => void;
 }
 
 function readNumberProp(
@@ -45,6 +49,8 @@ export function FormRenderer({
   submitText = '提交',
   fieldPermissions,
   initialValues,
+  hideSubmit = false,
+  onValuesChange,
 }: FormRendererProps) {
   const [form] = Form.useForm();
   const [values, setValues] = useState<Record<string, unknown>>({});
@@ -62,15 +68,24 @@ export function FormRenderer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initialValues]);
 
-  const readonlyByPermission = useMemo(() => {
-    const map = new Map<string, boolean>();
-    for (const item of fieldPermissions ?? []) map.set(item.field, item.readonly);
+  const permissionMap = useMemo(() => {
+    const map = new Map<string, { readonly?: boolean; hidden?: boolean }>();
+    for (const item of fieldPermissions ?? []) map.set(item.field, item);
     return map;
   }, [fieldPermissions]);
 
+  // 传了 fieldPermissions 时按节点权限控制：只有明确 readonly:false 的字段可编辑，其余置灰；hidden 不显示
+  const useNodePermissions = fieldPermissions !== undefined;
+
+  const hiddenByPermission = (name: string) => permissionMap.get(name)?.hidden === true;
+
   const visibleFields = useMemo(
-    () => schema.fields.filter((field) => states[field.name]?.visible !== false),
-    [schema, states],
+    () =>
+      schema.fields.filter(
+        (field) => states[field.name]?.visible !== false && !hiddenByPermission(field.name),
+      ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [schema, states, permissionMap],
   );
 
   // 计算字段：值一变就重算并写回表单（不触发 onValuesChange，不会死循环）
@@ -89,7 +104,7 @@ export function FormRenderer({
   const pickVisible = (source: Record<string, unknown>): Record<string, unknown> => {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(source)) {
-      if (states[key]?.visible !== false) result[key] = value;
+      if (states[key]?.visible !== false && !hiddenByPermission(key)) result[key] = value;
     }
     return result;
   };
@@ -122,6 +137,7 @@ export function FormRenderer({
       onFinishFailed={handleFinishFailed}
       onValuesChange={(_changed, all) => {
         setValues(all as Record<string, unknown>);
+        onValuesChange?.(all as Record<string, unknown>);
       }}
     >
       {visibleFields.map((field) => {
@@ -168,13 +184,13 @@ export function FormRenderer({
               disabled={
                 readOnly ||
                 state?.readonly === true ||
-                readonlyByPermission.get(field.name) === true
+                (useNodePermissions && permissionMap.get(field.name)?.readonly !== false)
               }
             />
           </Form.Item>
         );
       })}
-      {readOnly ? null : (
+      {readOnly || hideSubmit ? null : (
         <Form.Item>
           <Button type="primary" htmlType="submit">
             {submitText}

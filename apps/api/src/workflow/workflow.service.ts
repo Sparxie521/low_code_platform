@@ -7,6 +7,7 @@ import { Injectable, type OnModuleInit } from '@nestjs/common';
 
 import { ApiError } from '../common/api-error';
 import { DEMO_FLOW, USERS } from './demo-flow';
+import { conditionField } from './condition';
 import { actTask, createInstance, getCurrentFieldPermissions, type TaskAction } from './engine';
 import type { FlowDSL, WorkflowInstance } from './flow-types';
 
@@ -45,6 +46,18 @@ export class WorkflowService implements OnModuleInit {
 
   private readonly publications = new Map<string, PublishedApp>();
 
+  /** 幂等键缓存：相同的 client-mutation-id / 请求键只生效一次（ST-01 / ST-02） */
+  private readonly idempotency = new Map<string, unknown>();
+
+  private remember<T>(scope: string, key: string | undefined, run: () => T): T {
+    if (!key) return run();
+    const cacheKey = `${scope}:${key}`;
+    if (this.idempotency.has(cacheKey)) return this.idempotency.get(cacheKey) as T;
+    const result = run();
+    this.idempotency.set(cacheKey, result);
+    return result;
+  }
+
   listPublications() {
     return [...this.publications.values()].reverse().map(({ flow, form }) => ({
       id: flow.id,
@@ -60,17 +73,19 @@ export class WorkflowService implements OnModuleInit {
     }));
   }
 
-  publish(input: unknown) {
-    const { form, name, nodes, edges } = readPublication(input);
-    const id = randomUUID();
-    this.publications.set(id, { form, flow: { id, name, version: 1, nodes, edges } });
-    try {
-      this.persist();
-    } catch (error) {
-      this.publications.delete(id);
-      throw error;
-    }
-    return { id, name };
+  publish(input: unknown, requestKey?: string) {
+    return this.remember('publish', requestKey, () => {
+      const { form, name, nodes, edges } = readPublication(input);
+      const id = randomUUID();
+      this.publications.set(id, { form, flow: { id, name, version: 1, nodes, edges } });
+      try {
+        this.persist();
+      } catch (error) {
+        this.publications.delete(id);
+        throw error;
+      }
+      return { id, name };
+    });
   }
 
   onModuleInit(): void {
@@ -99,15 +114,28 @@ export class WorkflowService implements OnModuleInit {
   }
 
   /** 注册/保存一个流程定义（供设计器 POST /api/flow-definitions 调用） */
-  saveFlow(flow: FlowDSL): FlowDSL {
-    // version 每次保存 +1
-    const existing = this.flowRegistry.get(flow.id);
-    const version = existing ? existing.version + 1 : (flow.version ?? 1);
-    const saved: FlowDSL = { ...flow, version };
-    this.flowRegistry.set(flow.id, saved);
-    this.flowSnapshots.set(this.snapshotKey(saved.id, saved.version), saved);
-    this.persist();
-    return saved;
+  saveFlow(flow: FlowDSL, requestKey?: string): FlowDSL {
+    return this.remember('save-flow', requestKey, () => {
+      // 条件表达式静态校验：非法条件不允许保存（NFT-01）
+      for (const edge of flow.edges ?? []) {
+        if (
+          edge.condition !== undefined &&
+          (conditionField(edge.condition) === undefined || !String(edge.condition).trim())
+        ) {
+          throw new ApiError('INVALID_DSL', `条件表达式无效：${String(edge.condition)}`, [
+            { field: 'edges', reason: '仅支持「字段 比较 值」形式的安全条件' },
+          ]);
+        }
+      }
+      // version 每次保存 +1
+      const existing = this.flowRegistry.get(flow.id);
+      const version = existing ? existing.version + 1 : (flow.version ?? 1);
+      const saved: FlowDSL = { ...flow, version };
+      this.flowRegistry.set(flow.id, saved);
+      this.flowSnapshots.set(this.snapshotKey(saved.id, saved.version), saved);
+      this.persist();
+      return saved;
+    });
   }
 
   /** 查流程定义（取最新版本） */
@@ -124,7 +152,11 @@ export class WorkflowService implements OnModuleInit {
     );
   }
 
-  create(dto: CreateInstanceDto): WorkflowInstance {
+  create(dto: CreateInstanceDto, requestKey?: string): WorkflowInstance {
+    return this.remember('create', requestKey, () => this.createUncached(dto));
+  }
+
+  private createUncached(dto: CreateInstanceDto): WorkflowInstance {
     const applicant = dto.applicant ?? 'yuhe';
     const formData = dto.formData ?? {};
     // 优先用 dto.flow → 再查注册表 → 兜底 DEMO_FLOW
@@ -248,13 +280,45 @@ export class WorkflowService implements OnModuleInit {
     return items;
   }
 
-  act(taskId: string, actor: string, action: TaskAction, comment?: string): WorkflowInstance {
+  act(
+    taskId: string,
+    actor: string,
+    action: TaskAction,
+    comment?: string,
+    formDataPatch?: Record<string, unknown>,
+  ): WorkflowInstance {
     const instance = [...this.instances.values()].find((item) =>
       item.tasks.some((task) => task.id === taskId),
     );
-    if (!instance) throw new Error(`任务 ${taskId} 不存在`);
+    if (!instance) throw new ApiError('TASK_NOT_FOUND', `任务 ${taskId} 不存在`);
     // 优先用实例创建时的版本快照，其次最新版本，最后兜底 DEMO_FLOW
     const flow = this.resolveFlow(instance);
+    const task = instance.tasks.find((item) => item.id === taskId);
+
+    // 字段权限（FT-06）：当前节点的只读 / 隐藏字段，服务端拒绝修改；其余字段允许审批人修改并保存
+    if (task && formDataPatch && typeof formDataPatch === 'object') {
+      const node = flow.nodes.find((item) => item.id === task.nodeId);
+      const permissions = new Map((node?.fieldPermissions ?? []).map((item) => [item.field, item]));
+      const rejected: { field: string; reason: string }[] = [];
+      for (const [field, value] of Object.entries(formDataPatch)) {
+        if (sameValue(value, instance.formData[field])) continue;
+        const permission = permissions.get(field);
+        if (permission?.readonly === true) {
+          rejected.push({ field, reason: '当前节点只读字段，不能修改' });
+        } else if (permission?.hidden === true) {
+          rejected.push({ field, reason: '当前节点隐藏字段，不能修改' });
+        }
+      }
+      if (rejected.length > 0) {
+        throw new ApiError('FORBIDDEN', '越权修改字段被拒绝', rejected);
+      }
+      for (const [field, value] of Object.entries(formDataPatch)) {
+        if (!sameValue(value, instance.formData[field])) {
+          instance.formData[field] = value;
+        }
+      }
+    }
+
     const updated = actTask(flow, instance, taskId, actor, action, comment);
     this.persist();
     return updated;
@@ -361,6 +425,17 @@ export class WorkflowService implements OnModuleInit {
       ...instance,
       fieldPermissions: getCurrentFieldPermissions(flow, instance),
     };
+  }
+}
+
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (a === undefined || b === undefined) return false;
+  if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false;
+  try {
+    return JSON.stringify(a) === JSON.stringify(b);
+  } catch {
+    return false;
   }
 }
 

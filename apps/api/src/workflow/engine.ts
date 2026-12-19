@@ -2,13 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { ApiError } from '../common/api-error';
 import { evaluateCondition } from './condition';
-import type {
-  FlowDSL,
-  FlowNode,
-  RejectTarget,
-  WorkflowInstance,
-  WorkflowTask,
-} from './flow-types';
+import type { FlowDSL, FlowNode, RejectTarget, WorkflowInstance, WorkflowTask } from './flow-types';
 
 const MAX_STEPS = 100;
 
@@ -268,6 +262,11 @@ function applyReject(
   instance.status = 'RUNNING';
   instance.currentNodeId = targetId;
   instance.updatedAt = now;
+  if (target.type === 'start') {
+    // 退回发起人：给申请人建一条待办（补填 / 重新提交），申请人同意后才重新进入第一审批节点
+    createTaskBatch(instance, target, [instance.applicant]);
+    return instance;
+  }
   enterNode(flow, instance, targetId);
   return instance;
 }
@@ -288,9 +287,7 @@ function resolveRejectTarget(
 
   if (target === 'previous') {
     // 取历史上最后实际执行过的直接上游节点，避免网关分叉时选错
-    const last = [...instance.logs]
-      .reverse()
-      .find((log) => incoming.includes(log.nodeId));
+    const last = [...instance.logs].reverse().find((log) => incoming.includes(log.nodeId));
     return last?.nodeId ?? incoming[0] ?? null;
   }
 
@@ -478,6 +475,14 @@ function closeBatch(instance: WorkflowInstance, nodeId: string, batch: number): 
   const list = instance.closedBatches[nodeId] ?? [];
   if (!list.includes(batch)) list.push(batch);
   instance.closedBatches[nodeId] = list;
+  // 批次关闭（通过 / 驳回 / 提前未达标）后，本批次剩余未处理任务统一取消，避免僵尸待办
+  const now = new Date().toISOString();
+  for (const task of instance.tasks) {
+    if (task.nodeId === nodeId && task.batch === batch && task.status === 'PENDING') {
+      task.status = 'CANCELLED';
+      task.updatedAt = now;
+    }
+  }
 }
 
 function isBatchClosed(instance: WorkflowInstance, nodeId: string, batch: number): boolean {

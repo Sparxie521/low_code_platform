@@ -167,6 +167,7 @@ export function TemplatesPage({ currentSchema, onUse }: TemplatesPageProps) {
       </Card>
 
       <Modal
+        wrapClassName="template-modal"
         open={modal !== null}
         title={
           modal?.kind === 'copy'
