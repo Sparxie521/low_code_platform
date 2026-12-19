@@ -1,4 +1,5 @@
-import { Button, Card, Space, Typography } from 'antd';
+import { useState } from 'react';
+import { Button, Card, Input, Typography } from 'antd';
 import { useDraggable } from '@dnd-kit/core';
 
 import { FIELD_MATERIALS } from '../materials';
@@ -13,15 +14,31 @@ interface PaletteProps {
  * 拖拽 id 用 `palette:<物料名>` 前缀，和画布里的字段 id 区分开。
  */
 export function Palette({ onAdd }: PaletteProps) {
+  const [query, setQuery] = useState('');
+  const keyword = query.trim().toLowerCase();
+  const materials = FIELD_MATERIALS.filter(
+    (material) => material.title.includes(keyword) || material.name.toLowerCase().includes(keyword),
+  );
+
   return (
-    <Card size="small" title="组件" className="panel">
-      <Space direction="vertical" size={8} style={{ width: '100%' }}>
-        {FIELD_MATERIALS.map((material) => (
+    <Card size="small" title="组件库" className="panel">
+      <Input
+        allowClear
+        placeholder="搜索组件"
+        aria-label="搜索组件"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      <div className="palette-items">
+        {materials.map((material) => (
           <PaletteItem key={material.name} material={material} onAdd={onAdd} />
         ))}
-      </Space>
+        {materials.length === 0 && (
+          <Typography.Text type="secondary">没有匹配的组件</Typography.Text>
+        )}
+      </div>
       <Typography.Paragraph type="secondary" className="panel-hint">
-        拖到画布上的任意位置，或点一下加到末尾。加上去的字段可以在右侧改属性。
+        点击添加，也可拖入画布。
       </Typography.Paragraph>
     </Card>
   );
@@ -49,6 +66,9 @@ function PaletteItem({
       {...listeners}
       {...attributes}
     >
+      <span className="palette-add" aria-hidden="true">
+        +
+      </span>
       {material.title}
     </Button>
   );

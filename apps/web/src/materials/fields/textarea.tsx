@@ -20,5 +20,4 @@ export const textareaMaterial: FieldMaterial = {
       disabled={disabled}
     />
   ),
-  designer: () => <Input.TextArea rows={2} placeholder="多行文本" disabled />,
 };

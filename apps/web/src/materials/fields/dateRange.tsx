@@ -46,10 +46,4 @@ export const dateRangeMaterial: FieldMaterial = {
       </Space.Compact>
     );
   },
-  designer: () => (
-    <Space.Compact style={{ width: '100%' }}>
-      <Input type="date" style={{ width: '50%' }} disabled />
-      <Input type="date" style={{ width: '50%' }} disabled />
-    </Space.Compact>
-  ),
 };

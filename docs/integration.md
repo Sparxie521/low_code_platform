@@ -6,6 +6,7 @@
 
 - `feature/form-new`：`apps/form-designer`，14 种物料、容器、源码编辑、联动、计算、IndexedDB、本地历史与离线队列。
 - `feature/backend`：`apps/server`，Prisma/MySQL、锁、版本、发布快照、幂等、审批、转交代理、基础数据、归档与 React 工程导出。
+- 同时保留 dev 新提交 `dbc1eab`：主设计器组件搜索、字段复制、表单设置、DSL 下载导入与窄屏适配。
 - 合并保留两条分支的提交历史。修复 `.gitignore`、工作区依赖锁文件冲突，以及 TypeScript 6 构建目录问题。
 
 ## 页面与服务

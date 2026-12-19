@@ -34,7 +34,7 @@ test('使用请假模板后画布出现对应字段', async ({ page }) => {
 test('复制为自定义 → 改名改说明 → 刷新后还在 → 删除', async ({ page }) => {
   await templateCard(page, '费用报销').getByRole('button', { name: '复制为自定义' }).click();
 
-  const modal = page.locator('.ant-modal-content');
+  const modal = page.getByRole('dialog');
   await expect(modal).toBeVisible();
   const nameInput = modal.locator('input').first();
   await nameInput.fill('报销（研发部）');
@@ -48,7 +48,7 @@ test('复制为自定义 → 改名改说明 → 刷新后还在 → 删除', as
 
   // 再次改名
   await custom.getByRole('button', { name: /改\s*名/ }).click();
-  const modal2 = page.locator('.ant-modal-content');
+  const modal2 = page.getByRole('dialog');
   await modal2.locator('input').first().fill('报销（研发部）v2');
   await modal2.getByRole('button', { name: /保\s*存/ }).click();
   await expect(templateCard(page, '报销（研发部）v2')).toBeVisible();
@@ -71,7 +71,7 @@ test('把当前画布存为模板', async ({ page }) => {
   await page.getByRole('tab', { name: '模板' }).click();
 
   await page.getByRole('button', { name: '把当前画布存为模板' }).click();
-  const modal = page.locator('.ant-modal-content');
+  const modal = page.getByRole('dialog');
   await modal.locator('input').first().fill('我的设备借用模板');
   await modal.getByRole('button', { name: /保\s*存/ }).click();
 
@@ -80,6 +80,5 @@ test('把当前画布存为模板', async ({ page }) => {
 
 test('新手引导弹窗可以打开', async ({ page }) => {
   await page.getByRole('button', { name: /帮\s*助/ }).click();
-  await expect(page.locator('.ant-modal-content')).toContainText('新手引导');
-  await expect(page.locator('.ant-modal-content')).toContainText('选模板');
+  await expect(page.getByRole('dialog', { name: '新手引导' })).toContainText('选模板');
 });

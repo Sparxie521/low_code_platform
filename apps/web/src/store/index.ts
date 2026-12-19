@@ -1,6 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 
-import { fromFormSchema } from '../model/dsl';
+import { formDetails, fromFormSchema } from '../model/dsl';
 import { loadDraft } from '../model/storage';
 import { designerReducer } from './designerSlice';
 
@@ -21,6 +21,7 @@ export const store = configureStore({
         designer: {
           fields: fromFormSchema(draft),
           rules: draft.rules ?? [],
+          details: formDetails(draft),
           selectedId: null,
           past: [],
           future: [],

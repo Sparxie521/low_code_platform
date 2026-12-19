@@ -24,5 +24,4 @@ export const dateMaterial: FieldMaterial = {
       disabled={disabled}
     />
   ),
-  designer: () => <Input type="date" disabled />,
 };

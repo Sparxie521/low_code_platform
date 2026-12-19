@@ -26,5 +26,4 @@ export const selectMaterial: FieldMaterial = {
       allowClear
     />
   ),
-  designer: () => <Select placeholder="下拉选择" options={DEFAULT_OPTIONS} disabled />,
 };
