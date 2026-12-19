@@ -236,7 +236,14 @@ test('三种驳回目标各跑一笔：initiator / previous / node', async ({ re
   const initiatorDetail = await detail(request, initiator.id);
   expect(initiatorDetail.status).toBe('RUNNING');
   expect(initiatorDetail.logs.some((log) => log.action === 'rewind')).toBe(true);
-  const retry = initiatorDetail.tasks.filter(
+  // 退回发起人：申请人收到一条待办；申请人重新提交后才再次进入 t1（新批次）
+  const applicantTask = initiatorDetail.tasks.filter(
+    (task) => task.nodeId === 'start' && task.status === 'PENDING',
+  );
+  expect(applicantTask).toHaveLength(1);
+  expect(applicantTask[0]!.assignee).toBe('yuhe');
+  const resubmitted = await act(request, applicantTask[0]!.id, 'yuhe', 'approve');
+  const retry = resubmitted.tasks.filter(
     (task) => task.nodeId === 't1' && task.status === 'PENDING',
   );
   expect(retry).toHaveLength(1);
@@ -299,4 +306,53 @@ test('抄送只留痕：有记录、无需确认、不生成待办', async ({ re
   expect(after.ccRecords[0]!.recipients).toEqual(['wang']);
   expect(after.tasks.filter((item) => item.status === 'PENDING')).toHaveLength(0);
   expect(after.logs.some((log) => log.action === 'cc')).toBe(true);
+});
+
+test('运行页可选已发布应用发起，实例绑定发布版本', async ({ page, request }) => {
+  const form = {
+    schemaVersion: 'v1-draft',
+    id: 'form-published-e2e',
+    name: '发布表单',
+    fields: [{ type: 'text', name: 'title', label: '标题', required: true }],
+  };
+  const flow = {
+    nodes: [
+      { id: 'start', type: 'start', name: '开始' },
+      { id: 'a', type: 'userTask', name: '审批', assignee: { source: 'user', value: 'zhang' } },
+      { id: 'end', type: 'end', name: '结束' },
+    ],
+    edges: [
+      { from: 'start', to: 'a' },
+      { from: 'a', to: 'end' },
+    ],
+  };
+  const published = await request.post(`${API}/published-apps`, {
+    data: { name: `发布应用-${Date.now()}`, form, flow },
+  });
+  expect(published.ok()).toBeTruthy();
+  const app = (await published.json()) as { id: string; name: string };
+
+  await page.goto('/');
+  await page.getByRole('tab', { name: '运行页' }).click();
+  await page.getByRole('tab', { name: '发起申请' }).click();
+
+  const applyCard = page.locator('.ant-card').filter({ hasText: '填表发起' }).last();
+  await pickOption(page, applyCard.locator('.ant-select').first(), `${app.name}（已发布）`);
+  await applyCard
+    .locator('.ant-form-item')
+    .filter({ hasText: '标题' })
+    .locator('input')
+    .fill('已发布应用发起');
+  await applyCard.getByRole('button', { name: '发起申请' }).click();
+
+  const drawer = page.locator('.ant-drawer');
+  await expect(drawer).toBeVisible();
+  const instanceId = (await drawer.getByText(/实例 INS-/).textContent())?.match(
+    /INS-[a-z0-9]+/,
+  )?.[0];
+  expect(instanceId).toBeTruthy();
+  const detail = await request.get(`${API}/instance/${instanceId}`);
+  const body = (await detail.json()) as { flowId: string; title: string };
+  expect(body.flowId).toBe(app.id);
+  expect(body.title).toBe(app.name);
 });

@@ -23,11 +23,13 @@ import {
   createInstance,
   fetchDone,
   fetchInstance,
+  fetchPublishedApps,
   fetchTodo,
   fetchUsers,
   transferTask,
   type DoneItemDto,
   type InstanceDto,
+  type PublishedAppDto,
   type TaskAction,
   type TodoItemDto,
   type UserDto,
@@ -82,6 +84,9 @@ export function RuntimePage() {
   const [busy, setBusy] = useState(false);
   const [offline, setOffline] = useState<string | null>(null);
   const [tab, setTab] = useState('todo');
+  const [apps, setApps] = useState<PublishedAppDto[]>([]);
+  const [appId, setAppId] = useState('');
+  const [formValues, setFormValues] = useState<Record<string, unknown>>({});
 
   const showError = useCallback((error: unknown) => {
     message.error(error instanceof ApiClientError ? error.toDisplay() : String(error));
@@ -111,6 +116,14 @@ export function RuntimePage() {
   }, [currentUser, refresh]);
 
   useEffect(() => {
+    fetchPublishedApps()
+      .then(setApps)
+      .catch(() => {
+        setApps([]);
+      });
+  }, []);
+
+  useEffect(() => {
     fetchUsers()
       .then(setUsers)
       .catch(() => {
@@ -124,6 +137,7 @@ export function RuntimePage() {
     try {
       const instance = await fetchInstance(instanceId);
       setDetail(instance);
+      setFormValues(instance.formData);
       setActiveTaskId(taskId ?? null);
       setComment('');
       setTransferTo(undefined);
@@ -150,8 +164,11 @@ export function RuntimePage() {
         actor: currentUser,
         action,
         comment: comment.trim() || undefined,
+        formData: formValues,
       });
-      setDetail(updated);
+      const full = await fetchInstance(updated.id);
+      setDetail(full);
+      setFormValues(full.formData);
       setActiveTaskId(null);
       setComment('');
       message.success(`已${LOG_TEXT[action] ?? '处理'}`);
@@ -182,7 +199,9 @@ export function RuntimePage() {
         toUser: transferTo,
         comment: comment.trim() || undefined,
       });
-      setDetail(updated);
+      const full = await fetchInstance(updated.id);
+      setDetail(full);
+      setFormValues(full.formData);
       setActiveTaskId(null);
       setComment('');
       setTransferTo(undefined);
@@ -202,13 +221,17 @@ export function RuntimePage() {
     }
     setBusy(true);
     try {
+      const selected = apps.find((item) => item.id === appId);
       const instance = await createInstance({
-        title: '设备借用申请',
+        title: selected?.name ?? '设备借用申请',
         applicant: currentUser,
+        flowId: selected?.id,
         formData: result.values,
       });
       message.success(`已发起 ${instance.id}`);
-      setDetail(instance);
+      const full = await fetchInstance(instance.id);
+      setDetail(full);
+      setFormValues(full.formData);
       setTab('todo');
       await refresh(currentUser);
     } catch (error) {
@@ -288,10 +311,34 @@ export function RuntimePage() {
     />
   );
 
+  const selectedApp = apps.find((item) => item.id === appId);
+  const detailSchema =
+    (detail && apps.find((item) => item.id === detail.flowId)?.form) || DEVICE_BORROW_SCHEMA;
+  const canAct = currentTask?.status === 'PENDING' && currentTask.assignee === currentUser;
+
   const applyCard = (
-    <Card size="small" title="填表发起">
+    <Card
+      size="small"
+      title="填表发起"
+      extra={
+        <Space size={6}>
+          <Text type="secondary">应用</Text>
+          <Select
+            size="small"
+            style={{ width: 240 }}
+            value={appId}
+            onChange={setAppId}
+            options={[
+              { value: '', label: '设备借用示例（内置）' },
+              ...apps.map((app) => ({ value: app.id, label: `${app.name}（已发布）` })),
+            ]}
+          />
+        </Space>
+      }
+    >
       <FormRenderer
-        schema={DEVICE_BORROW_SCHEMA}
+        key={appId || 'builtin'}
+        schema={selectedApp?.form ?? DEVICE_BORROW_SCHEMA}
         onResult={(result) => {
           void handleApply(result);
         }}
@@ -387,16 +434,29 @@ export function RuntimePage() {
             <div>
               <Title level={5}>表单（字段权限来自当前节点）</Title>
               <FormRenderer
-                schema={DEVICE_BORROW_SCHEMA}
-                readOnly
+                key={`${detail.id}-${currentTask?.id ?? 'view'}`}
+                schema={detailSchema}
+                readOnly={!canAct}
+                hideSubmit
                 initialValues={detail.formData}
                 fieldPermissions={detail.fieldPermissions}
+                onValuesChange={(next) => setFormValues(next)}
               />
               {detail.fieldPermissions?.length ? (
                 <Text type="secondary">
-                  只读字段：
+                  字段权限 · 只读：
                   {detail.fieldPermissions
                     .filter((item) => item.readonly)
+                    .map((item) => item.field)
+                    .join('、') || '无'}
+                  ；隐藏：
+                  {detail.fieldPermissions
+                    .filter((item) => item.hidden)
+                    .map((item) => item.field)
+                    .join('、') || '无'}
+                  ；可编辑：
+                  {detail.fieldPermissions
+                    .filter((item) => item.readonly === false && !item.hidden)
                     .map((item) => item.field)
                     .join('、') || '无'}
                 </Text>
@@ -466,7 +526,7 @@ export function RuntimePage() {
               )}
             </div>
 
-            {currentTask?.status === 'PENDING' && currentTask.assignee === currentUser ? (
+            {canAct ? (
               <>
                 <Divider />
                 <Space direction="vertical" size={8} style={{ width: '100%' }}>

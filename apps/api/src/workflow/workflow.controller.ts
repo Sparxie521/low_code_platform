@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, Post, Query } from '@nestjs/common';
 
 import { ApiError } from '../common/api-error';
 import { WorkflowService } from './workflow.service';
@@ -7,6 +7,23 @@ import type { FlowDSL } from './flow-types';
 import type { TaskAction } from './engine';
 
 const TASK_ACTIONS: TaskAction[] = ['approve', 'reject', 'abstain'];
+
+/** 幂等键：请求头 client-mutation-id / x-client-mutation-id，或请求体里的 requestId 等字段 */
+function requestKey(
+  headers: Record<string, string | string[] | undefined>,
+  body: unknown,
+): string | undefined {
+  const header = headers['client-mutation-id'] ?? headers['x-client-mutation-id'];
+  const fromHeader = Array.isArray(header) ? header[0] : header;
+  if (fromHeader && fromHeader.trim()) return fromHeader.trim();
+  if (body && typeof body === 'object') {
+    const record = body as Record<string, unknown>;
+    for (const name of ['requestId', 'clientMutationId', 'idempotencyKey']) {
+      if (typeof record[name] === 'string' && record[name].trim()) return record[name].trim();
+    }
+  }
+  return undefined;
+}
 
 @Controller()
 export class WorkflowController {
@@ -18,19 +35,19 @@ export class WorkflowController {
   }
 
   @Post('published-apps')
-  publish(@Body() body: unknown) {
-    return this.workflow.publish(body);
+  publish(@Body() body: unknown, @Headers() headers: Record<string, string | undefined>) {
+    return this.workflow.publish(body, requestKey(headers, body));
   }
 
   @Post('flow-definitions')
-  saveFlow(@Body() body: FlowDSL) {
+  saveFlow(@Body() body: FlowDSL, @Headers() headers: Record<string, string | undefined>) {
     if (!body?.id || !Array.isArray(body?.nodes)) {
       throw new ApiError('INVALID_DSL', 'FlowDSL 缺少 id 或 nodes', [
         { field: 'id', reason: 'id 必填' },
         { field: 'nodes', reason: 'nodes 必须是数组' },
       ]);
     }
-    return this.workflow.saveFlow(body);
+    return this.workflow.saveFlow(body, requestKey(headers, body));
   }
 
   @Get('flow-definitions/:id')
@@ -56,13 +73,13 @@ export class WorkflowController {
   }
 
   @Post('instances')
-  create(@Body() body: CreateInstanceDto) {
+  create(@Body() body: CreateInstanceDto, @Headers() headers: Record<string, string | undefined>) {
     if (body.formData && typeof body.formData !== 'object') {
       throw new ApiError('VALIDATION_FAILED', 'formData 必须是对象', [
         { field: 'formData', reason: '期望 object' },
       ]);
     }
-    return this.workflow.create(body);
+    return this.workflow.create(body, requestKey(headers, body));
   }
 
   /** 设计文档写的是 /api/instance/:id，这里两个路径都保留 */
@@ -126,7 +143,13 @@ export class WorkflowController {
   @Post('tasks/:id/act')
   act(
     @Param('id') id: string,
-    @Body() body: { actor?: string; action?: TaskAction; comment?: string },
+    @Body()
+    body: {
+      actor?: string;
+      action?: TaskAction;
+      comment?: string;
+      formData?: Record<string, unknown>;
+    },
   ) {
     if (!body.actor) {
       throw new ApiError('VALIDATION_FAILED', '缺少 actor', [{ field: 'actor', reason: '必填' }]);
@@ -136,7 +159,15 @@ export class WorkflowController {
         { field: 'action', reason: '只接受 approve、reject、abstain' },
       ]);
     }
+    if (
+      body.formData !== undefined &&
+      (typeof body.formData !== 'object' || body.formData === null)
+    ) {
+      throw new ApiError('VALIDATION_FAILED', 'formData 必须是对象', [
+        { field: 'formData', reason: '期望 object' },
+      ]);
+    }
     // 引擎内部抛的都是带错误码的 ApiError，交给全局过滤器统一输出
-    return this.workflow.act(id, body.actor, body.action, body.comment);
+    return this.workflow.act(id, body.actor, body.action, body.comment, body.formData);
   }
 }
