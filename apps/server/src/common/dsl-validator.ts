@@ -1,3 +1,4 @@
+import { evaluate } from '@lowcode/expression';
 import Ajv, { type ErrorObject } from 'ajv';
 import { createHash } from 'node:crypto';
 
@@ -636,6 +637,16 @@ export function validateFlowFieldReferences(
   edges.forEach((raw, i) => {
     const e = raw as Record<string, unknown>;
     if (typeof e.condition === 'string' && e.condition.trim().length > 0) {
+      try {
+        evaluate(e.condition);
+      } catch {
+        const pointer = `/edges/${i}/condition`;
+        errors.push({
+          field: pointerToField(pointer),
+          reason: '连线条件语法无效或使用了不支持的函数',
+          ...locate(pointer),
+        });
+      }
       for (const ref of extractExpressionIdentifiers(e.condition)) {
         checkRef(ref, `/edges/${i}/condition`, '连线条件');
       }

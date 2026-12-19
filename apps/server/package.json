@@ -6,11 +6,11 @@
   "private": true,
   "license": "UNLICENSED",
   "scripts": {
-    "dev": "nest start --watch",
+    "dev": "pnpm --filter @lowcode/expression build && nest start --watch",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "db:generate": "prisma generate --config prisma7.config.ts",
     "db:migrate": "prisma migrate deploy --config prisma7.config.ts",
-    "build": "nest build",
+    "build": "pnpm --filter @lowcode/expression build && nest build",
     "deploy": "nest deploy",
     "format": "prettier --write \"src/**/*.ts\" \"test/**/*.ts\"",
     "start": "nest start",
@@ -18,7 +18,7 @@
     "start:debug": "nest start --debug --watch",
     "start:prod": "node dist/main.js",
     "lint": "oxlint --type-aware src/ test/",
-    "test": "vitest run",
+    "test": "pnpm --filter @lowcode/expression build && vitest run",
     "test:watch": "vitest",
     "test:cov": "vitest run --coverage",
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
@@ -26,6 +26,7 @@
     "db:seed": "node prisma/seed.mjs"
   },
   "dependencies": {
+    "@lowcode/expression": "workspace:*",
     "@nestjs/common": "^12.0.1",
     "@nestjs/core": "^12.0.1",
     "@nestjs/platform-express": "^12.0.1",
