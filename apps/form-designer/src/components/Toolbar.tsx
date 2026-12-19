@@ -388,7 +388,10 @@ export const Toolbar: React.FC = () => {
       const obj = JSON.parse(sampleText) as { fields: unknown[] };
       if (Array.isArray(obj.fields)) {
         dispatch(loadFields(obj.fields as never));
-        setFormInfo({ name: '设备借用申请表', description: '用于演示分组容器、栅格布局和联动规则' });
+        setFormInfo({
+          name: '设备借用申请表',
+          description: '用于演示分组容器、栅格布局和联动规则',
+        });
         message.success('已加载设备借用申请示例，可点「预览」查看效果');
       }
     } catch {
@@ -507,6 +510,7 @@ export const Toolbar: React.FC = () => {
           danger
           icon={<ClearOutlined />}
           title="清空画布"
+          aria-label="清空画布"
           onClick={() => {
             if (confirm('确定清空画布吗？这也会清除本地草稿。')) {
               dispatch(clearCanvas());
