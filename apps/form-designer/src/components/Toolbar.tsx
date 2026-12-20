@@ -47,7 +47,7 @@ import { acquireLock, getFormActor, getLockToken, setCurrentLockToken } from '..
 const { Header } = Layout;
 /** 后端地址：默认空串走 Vite 代理（同源 /api，无跨域），生产配 VITE_API_BASE_URL */
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
-const AUTO_SAVE_INTERVAL = 15000; // 15 秒（首次与连续自动保存都需 ≤15s）
+const AUTO_SAVE_INTERVAL = 14000; // 14 秒（需求：首发与相邻自动保存间隔 ≤15s；留 1 秒余量，实测 15s 时贴线 14.999s）
 
 function formWriteHeaders(): Record<string, string> {
   // R01：服务端不再默认 u-1001——表单写入必须带身份（与加锁身份一致）
