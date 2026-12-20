@@ -369,6 +369,126 @@ export default function App() {
     setSaveMsg('已清空草稿');
   };
 
+  const loadExample = () => {
+    if (nodes.length > 2 && !window.confirm('载入示例会替换当前画布，确定继续吗？')) return;
+    const exampleNodes: FlowCanvasNode[] = [
+      {
+        id: 'start',
+        type: 'designer',
+        position: { x: 0, y: 350 },
+        data: { nodeType: 'start', label: '开始' },
+      },
+      {
+        id: 'mentor',
+        type: 'designer',
+        position: { x: 240, y: 350 },
+        data: {
+          nodeType: 'userTask',
+          label: '导师审批',
+          assignee: { source: 'user', value: 'u-3001' },
+          fieldPermissions: [{ field: 'deviceName', readonly: true }],
+          reject: { enabled: true, target: 'initiator' },
+        },
+      },
+      {
+        id: 'value',
+        type: 'designer',
+        position: { x: 500, y: 350 },
+        data: { nodeType: 'exclusiveGateway', label: '价值分支' },
+      },
+      {
+        id: 'leader',
+        type: 'designer',
+        position: { x: 740, y: 110 },
+        data: {
+          nodeType: 'userTask',
+          label: '院系领导审批',
+          assignee: { source: 'user', value: 'u-1002' },
+          fieldPermissions: [{ field: 'amount', readonly: true }],
+          reject: { enabled: true, target: 'previous' },
+        },
+      },
+      {
+        id: 'days',
+        type: 'designer',
+        position: { x: 1000, y: 350 },
+        data: { nodeType: 'exclusiveGateway', label: '天数分支' },
+      },
+      {
+        id: 'cc',
+        type: 'designer',
+        position: { x: 1250, y: 110 },
+        data: {
+          nodeType: 'cc',
+          label: '抄送实验中心主任',
+          ccTo: [{ source: 'user', value: 'u-1002' }],
+        },
+      },
+      {
+        id: 'sign',
+        type: 'designer',
+        position: { x: 1510, y: 350 },
+        data: {
+          nodeType: 'countersign',
+          label: '管理员与设备负责人会签',
+          countersign: {
+            assignees: [
+              { source: 'user', value: 'u-2001' },
+              { source: 'user', value: 'u-2002' },
+            ],
+            policy: { mode: 'all', rejectPolicy: 'oneVoteVeto' },
+          },
+        },
+      },
+      {
+        id: 'end',
+        type: 'designer',
+        position: { x: 1800, y: 350 },
+        data: { nodeType: 'end', label: '结束' },
+      },
+    ];
+    const exampleEdges: FlowCanvasEdge[] = [
+      { id: 'e1', source: 'start', target: 'mentor' },
+      { id: 'e2', source: 'mentor', target: 'value' },
+      {
+        id: 'e3',
+        source: 'value',
+        target: 'leader',
+        data: { mode: 'rule', rule: { field: 'value', operator: '>', value: '50000' } },
+      },
+      { id: 'e4', source: 'value', target: 'days', data: { isDefault: true } },
+      { id: 'e5', source: 'leader', target: 'days' },
+      {
+        id: 'e6',
+        source: 'days',
+        target: 'cc',
+        data: { mode: 'rule', rule: { field: 'days', operator: '>', value: '7' } },
+      },
+      { id: 'e7', source: 'days', target: 'sign', data: { isDefault: true } },
+      { id: 'e8', source: 'cc', target: 'sign' },
+      { id: 'e9', source: 'sign', target: 'end' },
+    ];
+    setNodes(autoLayout(exampleNodes, exampleEdges));
+    setEdges(exampleEdges);
+    setMeta({ id: 'equipment_borrow', name: '设备借用审批流程', version: 1 });
+    setBoundForm({
+      name: '设备借用申请',
+      fields: [
+        { name: 'deviceName', label: '设备名称' },
+        { name: 'value', label: '设备价值' },
+        { name: 'days', label: '借用天数' },
+        { name: 'amount', label: '设备金额' },
+      ],
+    });
+    setServer(undefined);
+    setPublishedFormId(undefined);
+    setDsl(null);
+    setErrors([]);
+    setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    setSaveMsg('已载入设备借用示例，可继续编辑');
+  };
+
   /** 源码 → 画布：解析失败时保留原画布，只返回错误提示 */
   const applySource = (text: string): { ok: boolean; message: string } => {
     try {
@@ -491,6 +611,9 @@ export default function App() {
               流程信息
             </button>
             <button onClick={() => setProgressOpen(true)}>流程进度</button>
+            <button onClick={loadExample} title="载入设备借用审批示例">
+              载入示例
+            </button>
             <button
               onClick={() => setDebugOpen(true)}
               title="调后端真实引擎单步执行，可换身份看令牌与变量"
