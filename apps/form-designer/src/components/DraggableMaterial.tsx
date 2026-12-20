@@ -1,16 +1,19 @@
 import React from 'react';
 import { useDrag } from 'react-dnd';
-import type { FormMaterial } from '../types/designer';
+import type { FormMaterial, MaterialDragItem } from '../types/designer';
 
 export const DraggableMaterial: React.FC<{
   material: FormMaterial;
-  onClick: (type: string, title: string) => void;
+  onClick: (material: MaterialDragItem) => void;
 }> = ({ material, onClick }) => {
-  const [{ isDragging }, drag] = useDrag(() => ({
-    type: 'COMPONENT',
-    item: { type: material.type, title: material.title },
-    collect: (m) => ({ isDragging: !!m.isDragging() }),
-  }));
+  const [{ isDragging }, drag] = useDrag<MaterialDragItem, unknown, { isDragging: boolean }>(
+    () => ({
+      type: 'COMPONENT',
+      item: { type: material.type, title: material.title, defaultProps: material.defaultProps },
+      collect: (monitor) => ({ isDragging: monitor.isDragging() }),
+    }),
+    [material],
+  );
 
   return (
     <div
@@ -20,7 +23,7 @@ export const DraggableMaterial: React.FC<{
       ref={(element) => {
         drag(element);
       }}
-      onClick={() => onClick(material.type, material.title)}
+      onClick={() => onClick(material)}
       style={{
         border: '1px solid #d9d9d9',
         padding: 8,

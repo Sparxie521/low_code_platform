@@ -6,6 +6,7 @@ import { CanvasItem } from './CanvasItem';
 import { addField, reorderFields, setSelectedId } from '../store/designerSlice';
 import type { RootState } from '../store';
 import type { MaterialDragItem } from '../types/designer';
+import { createMaterialNode } from '../utils/materialRegistry';
 
 export const Canvas: React.FC = () => {
   const dispatch = useDispatch();
@@ -32,17 +33,7 @@ export const Canvas: React.FC = () => {
     accept: 'COMPONENT',
     drop: (item: MaterialDragItem, monitor) => {
       if (monitor.didDrop()) return;
-      dispatch(
-        addField({
-          node: {
-            id: `${item.type}_${Date.now()}`,
-            type: item.type,
-            name: `${item.type}_${Date.now()}`,
-            label: item.title,
-            props: {},
-          },
-        }),
-      );
+      dispatch(addField({ node: createMaterialNode(item) }));
     },
     collect: (m) => ({ isOver: m.isOver({ shallow: true }) }),
   }));

@@ -14,6 +14,7 @@ import {
 import type { RootState } from '../store';
 import type { MaterialDragItem, MaterialNode } from '../types/designer';
 import { isContainerType } from '../utils/tree';
+import { createMaterialNode } from '../utils/materialRegistry';
 
 const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
   const dispatch = useDispatch();
@@ -25,18 +26,7 @@ const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
     accept: 'COMPONENT',
     drop: (item: MaterialDragItem, monitor) => {
       if (monitor.didDrop() || !isContainer) return;
-      dispatch(
-        addField({
-          node: {
-            id: `${item.type}_${Date.now()}`,
-            type: item.type,
-            name: `${item.type}_${Date.now()}`,
-            label: item.title,
-            props: {},
-          },
-          parentId: field.id,
-        }),
-      );
+      dispatch(addField({ node: createMaterialNode(item), parentId: field.id }));
     },
     collect: (m) => ({ isOver: m.isOver({ shallow: true }) }),
   }));

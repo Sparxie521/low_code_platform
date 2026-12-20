@@ -2,7 +2,8 @@ import React, { useSyncExternalStore } from 'react';
 import { useDispatch } from 'react-redux';
 import { DraggableMaterial } from './DraggableMaterial';
 import { addField } from '../store/designerSlice';
-import { materialRegistry } from '../utils/materialRegistry';
+import { createMaterialNode, materialRegistry } from '../utils/materialRegistry';
+import type { MaterialDragItem } from '../types/designer';
 
 export const ComponentPanel: React.FC = () => {
   const dispatch = useDispatch();
@@ -10,18 +11,8 @@ export const ComponentPanel: React.FC = () => {
   useSyncExternalStore(materialRegistry.subscribe, materialRegistry.getSnapshot);
   const materials = materialRegistry.getAll();
 
-  const handleClickAdd = (type: string, title: string) => {
-    dispatch(
-      addField({
-        node: {
-          id: `${type}_${Date.now()}`,
-          type,
-          name: `${type}_${Date.now()}`,
-          label: title,
-          props: {},
-        },
-      }),
-    );
+  const handleClickAdd = (material: MaterialDragItem) => {
+    dispatch(addField({ node: createMaterialNode(material) }));
   };
 
   return (

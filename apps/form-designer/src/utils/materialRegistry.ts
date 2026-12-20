@@ -1,4 +1,4 @@
-import type { FormMaterial } from '../types/designer';
+import type { FormMaterial, MaterialDragItem, MaterialNode } from '../types/designer';
 import { DEFAULT_MATERIALS } from '../store/designerSlice';
 
 /** 物料注册表 */
@@ -85,3 +85,14 @@ class MaterialRegistry {
 }
 
 export const materialRegistry = new MaterialRegistry();
+
+export function createMaterialNode(material: MaterialDragItem): MaterialNode {
+  const id = `${material.type}_${Date.now()}`;
+  return {
+    id,
+    name: id,
+    type: material.type,
+    label: material.title,
+    props: structuredClone(material.defaultProps),
+  };
+}

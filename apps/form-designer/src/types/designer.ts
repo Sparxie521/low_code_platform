@@ -2,7 +2,7 @@ import type { ComponentType } from 'react';
 
 export type FieldOption = { label: string; value: string | number };
 export type MaterialProp = string | number | boolean | FieldOption[] | null;
-export type MaterialDragItem = { type: string; title: string };
+export type MaterialDragItem = Pick<FormMaterial, 'type' | 'title' | 'defaultProps'>;
 
 /** 插件物料自带的运行时渲染组件（用于预览/运行页渲染动态控件） */
 export type MaterialRuntimeComponent = ComponentType<{
