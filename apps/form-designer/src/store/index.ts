@@ -50,12 +50,13 @@ export const store = configureStore({
   preloadedState,
 });
 
-/** 保存草稿到 localStorage（兼容旧逻辑） */
-export function saveDraft(fields: unknown[]) {
+/** 保存草稿到 localStorage（兼容旧逻辑），返回是否写入成功 */
+export function saveDraft(fields: unknown[]): boolean {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify({ fields }));
+    return true;
   } catch {
-    // ignore
+    return false;
   }
 }
 
@@ -68,10 +69,23 @@ export function clearDraft() {
   }
 }
 
-/** 保存草稿到 IndexedDB + localStorage 双写 */
-export async function saveDraftFull(fields: unknown[], synced = false) {
-  saveDraft(fields);
-  await saveDraftToIDB(fields, synced);
+/**
+ * 保存草稿到 IndexedDB + localStorage 双写。
+ * 返回两条存储链路各自是否成功，供 UI 判断是否只能「仅存内存」。
+ * 这里吞掉异常，避免 QuotaExceededError 变成未捕获错误。
+ */
+export async function saveDraftFull(
+  fields: unknown[],
+  synced = false,
+): Promise<{ localOk: boolean; idbOk: boolean }> {
+  const localOk = saveDraft(fields);
+  let idbOk = true;
+  try {
+    await saveDraftToIDB(fields, synced);
+  } catch {
+    idbOk = false;
+  }
+  return { localOk, idbOk };
 }
 
 /** 从 IndexedDB 加载草稿（优先于 localStorage） */

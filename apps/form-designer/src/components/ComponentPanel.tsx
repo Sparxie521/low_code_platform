@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { useDispatch } from 'react-redux';
 import { DraggableMaterial } from './DraggableMaterial';
 import { addField } from '../store/designerSlice';
@@ -6,7 +6,9 @@ import { materialRegistry } from '../utils/materialRegistry';
 
 export const ComponentPanel: React.FC = () => {
   const dispatch = useDispatch();
-  const materials = useMemo(() => materialRegistry.getAll(), []);
+  // 订阅注册表版本号：动态注册插件后组件面板立即刷新
+  useSyncExternalStore(materialRegistry.subscribe, materialRegistry.getSnapshot);
+  const materials = materialRegistry.getAll();
 
   const handleClickAdd = (type: string, title: string) => {
     dispatch(

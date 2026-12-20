@@ -4,12 +4,29 @@ import { DEFAULT_MATERIALS } from '../store/designerSlice';
 /** 物料注册表 */
 class MaterialRegistry {
   private materials: Map<string, FormMaterial> = new Map();
+  private listeners = new Set<() => void>();
+  private snapshotVersion = 0;
 
   constructor() {
     // 注册默认物料
     for (const m of DEFAULT_MATERIALS) {
       this.register(m);
     }
+  }
+
+  /** 订阅注册表变更（供 useSyncExternalStore 使用） */
+  subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  };
+
+  getSnapshot = (): number => this.snapshotVersion;
+
+  private notify() {
+    this.snapshotVersion += 1;
+    for (const listener of this.listeners) listener();
   }
 
   /**
@@ -24,11 +41,14 @@ class MaterialRegistry {
       );
     }
     this.materials.set(key, material);
+    this.notify();
   }
 
   /** 注销物料 */
   unregister(type: string, version?: string): boolean {
-    return this.materials.delete(this.getKey(type, version));
+    const deleted = this.materials.delete(this.getKey(type, version));
+    if (deleted) this.notify();
+    return deleted;
   }
 
   /** 获取物料 */

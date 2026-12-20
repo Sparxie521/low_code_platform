@@ -16,6 +16,7 @@ import {
 } from 'antd';
 import { UploadOutlined } from '@ant-design/icons';
 import type { MaterialNode } from '../types/designer';
+import { materialRegistry } from '../utils/materialRegistry';
 
 interface Props {
   id?: string;
@@ -145,7 +146,14 @@ export const FormRenderer: React.FC<Props> = ({
         </div>
       );
     }
-    default:
+    default: {
+      // 动态注册的插件物料：有 Runtime 就直接渲染，避免预览出现「未知组件」
+      const plugin = materialRegistry.get(node.type);
+      if (plugin?.Runtime) {
+        const PluginRuntime = plugin.Runtime;
+        return <PluginRuntime node={node} disabled={disabled} isMobile={isMobile} />;
+      }
       return <div>未知组件: {node.type}</div>;
+    }
   }
 };

@@ -1,6 +1,15 @@
+import type { ComponentType } from 'react';
+
 export type FieldOption = { label: string; value: string | number };
 export type MaterialProp = string | number | boolean | FieldOption[] | null;
 export type MaterialDragItem = { type: string; title: string };
+
+/** 插件物料自带的运行时渲染组件（用于预览/运行页渲染动态控件） */
+export type MaterialRuntimeComponent = ComponentType<{
+  node: MaterialNode;
+  disabled?: boolean;
+  isMobile?: boolean;
+}>;
 
 export interface PropSchemaField {
   type: 'string' | 'number' | 'boolean' | 'enum';
@@ -52,6 +61,8 @@ export interface FormMaterial {
   isContainer?: boolean;
   /** 物料版本，用于插件冲突检测 */
   version?: string;
+  /** 插件物料自带运行时组件；内置物料走 FormRenderer 的默认实现 */
+  Runtime?: MaterialRuntimeComponent;
 }
 
 export interface DesignerState {

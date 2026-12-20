@@ -46,7 +46,7 @@ import { getUsername } from '../utils/collab';
 const { Header } = Layout;
 /** 后端地址：默认空串走 Vite 代理（同源 /api，无跨域），生产配 VITE_API_BASE_URL */
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
-const AUTO_SAVE_INTERVAL = 20000; // 20 秒
+const AUTO_SAVE_INTERVAL = 15000; // 15 秒（首次与连续自动保存都需 ≤15s）
 
 function formWriteHeaders(): Record<string, string> {
   const username = getUsername();
@@ -98,6 +98,22 @@ export const Toolbar: React.FC = () => {
   }, [dispatch, selectedId]);
 
   // 在线/离线检测
+  // 本地持久化：两条链路都失败时给出持续告警（修改仅存内存）
+  const persistDraft = useCallback(async (fieldsToSave: unknown[]) => {
+    const result = await saveDraftFull(fieldsToSave, false);
+    const memoryOnly = !result.localOk && !result.idbOk;
+    if (memoryOnly) {
+      message.warning({
+        key: 'storage-memory-only',
+        content:
+          '本地存储写入失败：当前修改仅保存在内存中，刷新页面会丢失。请尽快「保存」到服务器或导出 JSON。',
+        duration: 0,
+      });
+    } else {
+      message.destroy('storage-memory-only');
+    }
+  }, []);
+
   useEffect(() => {
     const handleOnline = () => {
       dispatch(setOffline(false));
@@ -118,7 +134,7 @@ export const Toolbar: React.FC = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dispatch]);
 
-  // 20 秒自动保存到 IndexedDB + 尝试同步到服务端
+  // 15 秒自动保存到 IndexedDB + 尝试同步到服务端
   useEffect(() => {
     autoSaveTimer.current = setInterval(() => {
       void autoSave();
@@ -132,10 +148,10 @@ export const Toolbar: React.FC = () => {
   // 立即保存到 IndexedDB（防抖 300ms）
   useEffect(() => {
     const timer = setTimeout(() => {
-      void saveDraftFull(fieldsRef.current, false);
+      void persistDraft(fieldsRef.current);
     }, 300);
     return () => clearTimeout(timer);
-  }, [fields]);
+  }, [fields, persistDraft]);
 
   /**
    * 确保有真实表单 id（后端锁/draft 都要求正整数 id，"default" 会 400/500）。
@@ -175,7 +191,7 @@ export const Toolbar: React.FC = () => {
     const currentFields = fieldsRef.current;
     if (currentFields.length === 0) return;
 
-    await saveDraftFull(currentFields, false);
+    await persistDraft(currentFields);
 
     if (!navigator.onLine) {
       await queueOfflineSync(currentFields, crypto.randomUUID());
@@ -332,30 +348,51 @@ export const Toolbar: React.FC = () => {
     }
   };
 
-  // 从后端拉取最新数据
+  // 回读：优先拉取「当前编辑会话绑定的那一张表单」，没有 formId 时才回退到最近更新的一张
   const handleLoad = async () => {
+    interface LoadedForm {
+      id?: number;
+      name?: string;
+      revision?: number;
+      dslJson?: { fields?: unknown[] };
+    }
     try {
-      const response = await fetch(`${API_BASE_URL}/api/forms`);
-      if (!response.ok) throw new Error('拉取失败');
-      const data = await response.json();
+      const currentId = formIdRef.current;
+      let target: LoadedForm | null = null;
 
-      if (Array.isArray(data) && data.length > 0) {
-        const latest = [...data].sort(
-          (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime(),
-        )[0];
-        if (latest.dslJson && latest.dslJson.fields) {
-          dispatch(loadFields(latest.dslJson.fields));
-          if (typeof latest?.id === 'number') {
-            formIdRef.current = latest.id;
-            dispatch(setFormId(latest.id));
-          }
-          if (typeof latest?.revision === 'number') dispatch(setRevision(latest.revision));
-          message.success(`拉取成功！已恢复表单：${latest.name}`);
-        } else {
-          message.warning('数据格式不符，找不到 dslJson.fields');
+      if (currentId !== null) {
+        const own = await fetch(`${API_BASE_URL}/api/forms/${currentId}`);
+        if (own.ok) {
+          target = (await own.json()) as LoadedForm;
         }
+      }
+
+      if (!target) {
+        const response = await fetch(`${API_BASE_URL}/api/forms`);
+        if (!response.ok) throw new Error('拉取失败');
+        const data = (await response.json()) as LoadedForm[];
+        if (Array.isArray(data) && data.length > 0) {
+          target = [...data].sort(
+            (a, b) =>
+              new Date(String((b as { updatedAt?: string }).updatedAt)).getTime() -
+              new Date(String((a as { updatedAt?: string }).updatedAt)).getTime(),
+          )[0];
+        } else {
+          message.info('后端还没有数据，先点击保存吧！');
+          return;
+        }
+      }
+
+      if (target && Array.isArray(target.dslJson?.fields)) {
+        dispatch(loadFields(target.dslJson.fields as never));
+        if (typeof target.id === 'number') {
+          formIdRef.current = target.id;
+          dispatch(setFormId(target.id));
+        }
+        if (typeof target.revision === 'number') dispatch(setRevision(target.revision));
+        message.success(`拉取成功！已恢复表单：${target.name ?? '未命名表单'}`);
       } else {
-        message.info('后端还没有数据，先点击保存吧！');
+        message.warning('数据格式不符，找不到 dslJson.fields');
       }
     } catch (error) {
       console.error(error);
