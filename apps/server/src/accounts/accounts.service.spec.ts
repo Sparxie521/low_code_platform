@@ -263,14 +263,14 @@ describe('AccountsService', () => {
       expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
-    it('有历史引用的用户改为停用并保留追溯', async () => {
+    it('有历史引用的用户拒绝直接删除（409 VERSION_CONFLICT），记录与引用保留', async () => {
       prisma.user.findUnique.mockResolvedValue(userRow());
       prisma.task.count.mockResolvedValue(2);
-      prisma.user.update.mockResolvedValue(userRow({ status: 'DISABLED' }));
-      const result = await service.removeUser('admin', 2);
-      expect(result.deleted).toBe(false);
-      expect(result.status).toBe('DISABLED');
+      await expect(service.removeUser('admin', 2)).rejects.toMatchObject({
+        code: 'VERSION_CONFLICT',
+      });
       expect(prisma.user.delete).not.toHaveBeenCalled();
+      expect(prisma.user.update).not.toHaveBeenCalled();
     });
 
     it('非管理员不能删除用户', async () => {

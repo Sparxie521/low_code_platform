@@ -63,7 +63,7 @@ export class AccountsController {
     @Headers('x-user-id') actor: string | undefined,
     @Param('id', IdPipe) id: number,
   ) {
-    // R18：无引用 → 物理删除；有历史引用 → 停用保留追溯
+    // R18/FT-19：无引用 → 物理删除；有历史引用 → 409 拒绝删除（记录与引用保留，可另行停用）
     return this.accountsService.removeUser(actor, id);
   }
 

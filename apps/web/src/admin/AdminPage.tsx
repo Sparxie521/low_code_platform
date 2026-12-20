@@ -510,7 +510,7 @@ export function AdminPage() {
                       新增用户
                     </Button>
                     <Text type="secondary">
-                      删除无引用用户为物理删除；有历史任务/审批记录的用户改为停用，保留追溯。
+                      删除：无引用用户为物理删除；有历史任务/审批记录的用户会被拒绝删除（请改用「停用」保留追溯）。
                     </Text>
                   </Space>
                   <Table<PlatformUser>
