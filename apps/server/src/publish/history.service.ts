@@ -4,7 +4,22 @@ import { ApiError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
 import { AccountsService } from '../accounts/accounts.service';
 
-const HISTORY_DAYS = 180; // 需求：审批历史默认在线保留半年
+const HISTORY_MONTHS = 6; // 需求：审批历史默认在线保留六个自然月（R10）
+
+/** 六个自然月前的同一时刻；若目标月没有同一天（如 8-31），收回到当月最后一天 */
+function sixMonthsAgo(now: Date): Date {
+  const cutoff = new Date(now.getTime());
+  const day = cutoff.getDate();
+  cutoff.setDate(1);
+  cutoff.setMonth(cutoff.getMonth() - HISTORY_MONTHS);
+  const lastDay = new Date(
+    cutoff.getFullYear(),
+    cutoff.getMonth() + 1,
+    0,
+  ).getDate();
+  cutoff.setDate(Math.min(day, lastDay));
+  return cutoff;
+}
 
 @Injectable()
 export class HistoryService {
@@ -21,8 +36,8 @@ export class HistoryService {
     const scope = query.scope || 'active';
     const page = Math.max(1, Number(query.page) || 1);
     const pageSize = Math.min(100, Math.max(1, Number(query.pageSize) || 20));
-    const cutoff = new Date(Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000);
     const now = new Date();
+    const cutoff = sixMonthsAgo(now);
 
     if (scope === 'expired') {
       const overdue = await this.prisma.flowInstance.findMany({
@@ -72,7 +87,7 @@ export class HistoryService {
    */
   async archiveExpired(actorRef: string | undefined) {
     const actor = await this.accounts.requireAdmin(actorRef);
-    const cutoff = new Date(Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000);
+    const cutoff = sixMonthsAgo(new Date());
     const where = {
       createdAt: { lt: cutoff },
       status: { not: 'RUNNING' },
@@ -126,10 +141,8 @@ export class HistoryService {
       instance,
       tasks,
       publishedVersion: version,
-      retentionDays: HISTORY_DAYS,
-      expired:
-        instance.createdAt <
-        new Date(Date.now() - HISTORY_DAYS * 24 * 60 * 60 * 1000),
+      retentionMonths: HISTORY_MONTHS,
+      expired: instance.createdAt < sixMonthsAgo(new Date()),
     };
   }
 }

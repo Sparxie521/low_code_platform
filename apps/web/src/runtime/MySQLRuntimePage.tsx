@@ -26,6 +26,7 @@ import {
   getPlatformDetail,
   getPlatformDone,
   getPlatformForm,
+  getPlatformPublishedCurrent,
   getPlatformTodo,
   listPlatformFlows,
   listPlatformTransfers,
@@ -147,6 +148,8 @@ export function MySQLRuntimePage() {
   });
   const [flows, setFlows] = useState<PlatformFlow[]>([]);
   const [forms, setForms] = useState<Record<number, PlatformForm>>({});
+  /** 已发布快照（key=flowId）：填报页/详情优先用它而不是草稿字段（R22） */
+  const [publishedForms, setPublishedForms] = useState<Record<number, PlatformForm>>({});
   const [flowId, setFlowId] = useState<number | undefined>(undefined);
   const [todos, setTodos] = useState<PlatformTodoTask[]>([]);
   const [done, setDone] = useState<PlatformDoneRow[]>([]);
@@ -212,8 +215,24 @@ export function MySQLRuntimePage() {
             }
           }),
         );
+        // R22：填报页按已发布快照渲染，草稿里未发布的字段改动不能出现在表单上
+        const published: Record<number, PlatformForm> = {};
+        await Promise.all(
+          flowList.map(async (flow) => {
+            const current = await getPlatformPublishedCurrent(flow.id);
+            const snapshot = current?.formSnapshot;
+            if (snapshot && Array.isArray(snapshot.fields)) {
+              published[flow.id] = {
+                id: flow.id,
+                name: flow.name,
+                dslJson: snapshot as PlatformForm['dslJson'],
+              };
+            }
+          }),
+        );
         if (cancelled) return;
         setForms(loaded);
+        setPublishedForms(published);
         if (flowList.length > 0) setFlowId(flowList[0]!.id);
       } catch (error) {
         if (!cancelled) setOffline(errorText(error));
@@ -277,9 +296,10 @@ export function MySQLRuntimePage() {
   const detailSchema = useMemo(() => {
     if (!detail) return undefined;
     const flow = flows.find((item) => item.id === detail.instance.flowDefId);
-    const form = flow ? forms[flow.formRef] : undefined;
+    // 已发布快照优先（R22）；未发布过的流程退回当前表单定义
+    const form = flow ? (publishedForms[flow.id] ?? forms[flow.formRef]) : undefined;
     return form ? toFormSchema(form) : undefined;
-  }, [detail, flows, forms]);
+  }, [detail, flows, forms, publishedForms]);
 
   const act = async (action: PlatformAction) => {
     if (!detail || !activeTask) {
@@ -420,8 +440,11 @@ export function MySQLRuntimePage() {
   };
 
   const selectedFlow = flows.find((flow) => flow.id === flowId);
+  const applyForm = selectedFlow
+    ? (publishedForms[selectedFlow.id] ?? forms[selectedFlow.formRef])
+    : undefined;
   const applySchema = selectedFlow
-    ? toFormSchema(forms[selectedFlow.formRef] ?? { id: 0, name: selectedFlow.name, dslJson: {} })
+    ? toFormSchema(applyForm ?? { id: 0, name: selectedFlow.name, dslJson: {} })
     : undefined;
 
   const todoList = (

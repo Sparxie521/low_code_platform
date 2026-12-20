@@ -49,8 +49,9 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
 const AUTO_SAVE_INTERVAL = 20000; // 20 秒
 
 function formWriteHeaders(): Record<string, string> {
-  const username = getUsername();
-  return { 'Content-Type': 'application/json', ...(username ? { 'x-user-id': username } : {}) };
+  // R01：服务端不再默认 u-1001——表单写入必须带身份（优先设计器身份，其次工作台身份，最后 admin）
+  const username = getUsername() || localStorage.getItem('workspace_current_user') || 'admin';
+  return { 'Content-Type': 'application/json', 'x-user-id': username };
 }
 
 export const Toolbar: React.FC = () => {

@@ -41,12 +41,13 @@ describe('AccountsService', () => {
   });
 
   describe('resolveActor / requireUser / requireAdmin', () => {
-    it('未传身份时默认解析 u-1001', async () => {
+    it('未传身份时不再默认演示账号 u-1001（R01）', async () => {
       prisma.user.findFirst.mockResolvedValue(userRow());
-      await service.resolveActor();
-      expect(prisma.user.findFirst.mock.calls[0][0].where.OR).toEqual([
-        { username: 'u-1001' },
-      ]);
+      await expect(service.resolveActor()).resolves.toBeNull();
+      await expect(service.requireUser()).rejects.toMatchObject({
+        code: 'UNAUTHENTICATED',
+      });
+      expect(prisma.user.findFirst).not.toHaveBeenCalled();
     });
 
     it('数字 id 会同时按 id 查询', async () => {

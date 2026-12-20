@@ -1,7 +1,9 @@
 import 'dotenv/config';
+import { randomUUID } from 'node:crypto';
 import { networkInterfaces } from 'node:os';
 import { NestFactory } from '@nestjs/core';
 import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
+import type { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module';
 import { ApiExceptionFilter } from './common/api-error.filter';
@@ -19,6 +21,31 @@ function lanAddresses(): string[] {
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+
+  // R01：会话优先校验——演示身份只认 x-user-id；带 Authorization: Bearer 的一律按会话失效拒绝
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const authorization = req.headers.authorization;
+    if (
+      typeof authorization === 'string' &&
+      /^Bearer\s+/i.test(authorization)
+    ) {
+      const requestId =
+        (req.headers['x-request-id'] as string | undefined)?.trim() ||
+        `req-${randomUUID().slice(0, 8)}`;
+      res.setHeader('x-request-id', requestId);
+      res.status(401).json({
+        error: {
+          code: 'UNAUTHENTICATED',
+          message: '登录会话无效或已过期，请重新登录',
+          requestId,
+          timestamp: new Date().toISOString(),
+          path: req.originalUrl ?? req.url,
+        },
+      });
+      return;
+    }
+    next();
+  });
 
   app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalInterceptors(new MutationIdInterceptor());

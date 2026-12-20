@@ -148,6 +148,10 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
       throw new ApiError('TRANSFER_EXPIRED', '转交已超时，任务已退回原审批人');
     }
 
+    // R09：接受时重新校验接收人资格（发起后接收人可能被改部门/降为普通用户）
+    const from = await this.accounts.requireUser(request.fromUser);
+    await this.assertTargetEligible(from, actor);
+
     const task = await this.prisma.task.findUnique({
       where: { id: request.taskId },
     });

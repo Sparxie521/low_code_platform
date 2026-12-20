@@ -144,6 +144,15 @@ export interface PlatformTransferRequest {
   instance?: PlatformInstance | null;
 }
 
+export interface PlatformPublishedVersion {
+  id: number;
+  appKey?: string;
+  version?: number;
+  formVersion?: number;
+  flowVersion?: number;
+  formSnapshot?: { schemaVersion?: string; fields?: unknown[]; rules?: unknown[] };
+}
+
 export type PlatformAction = 'APPROVED' | 'REJECTED' | 'ABSTAINED';
 
 function mutationId(): string {
@@ -181,6 +190,19 @@ export function startPlatformInstance(input: {
       clientMutationId: mutationId(),
     },
   });
+}
+
+/** 发布指针当前版本（未发布返回 null）；运行页用它取已发布表单快照（R22） */
+export async function getPlatformPublishedCurrent(
+  flowId: number,
+): Promise<PlatformPublishedVersion | null> {
+  try {
+    return await requestJSON<PlatformPublishedVersion>(
+      `${PLATFORM_BASE}/publish/current?appKey=${encodeURIComponent(`flow:${flowId}`)}`,
+    );
+  } catch {
+    return null;
+  }
 }
 
 export function getPlatformTodo(assignee: string): Promise<PlatformTodoTask[]> {
