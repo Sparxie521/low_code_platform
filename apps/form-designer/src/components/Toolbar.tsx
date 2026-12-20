@@ -42,6 +42,8 @@ import {
 } from '../store/designerSlice';
 import { PreviewPanel } from './PreviewPanel';
 import { DslEditorPanel } from './DslEditorPanel';
+import { ConflictMergeModal, type ConflictServerSnapshot } from './ConflictMergeModal';
+import type { MaterialNode } from '../types/designer';
 import { generateSampleDsl } from '../utils/dsl';
 import { acquireLock, getFormActor, getLockToken, setCurrentLockToken } from '../utils/collab';
 
@@ -71,6 +73,7 @@ export const Toolbar: React.FC = () => {
     };
   });
   const [syncing, setSyncing] = useState(false);
+  const [conflict, setConflict] = useState<ConflictServerSnapshot | null>(null);
   const syncInProgress = useRef(false);
   const lastOfflineSnapshot = useRef<unknown[]>();
   const autoSaveTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -84,6 +87,9 @@ export const Toolbar: React.FC = () => {
   formInfoRef.current = formInfo;
   const dslErrorRef = useRef(dslError);
   dslErrorRef.current = dslError;
+  const conflictRef = useRef<ConflictServerSnapshot | null>(conflict);
+  conflictRef.current = conflict;
+  const conflictSkippedRef = useRef(false);
 
   useEffect(() => {
     const meta = loadDraftMeta();
@@ -208,6 +214,180 @@ export const Toolbar: React.FC = () => {
     return undefined;
   }, []);
 
+  // RT-02：版本冲突「比较合并」——拉取服务器最新版本，打开弹窗由用户显式选择（不自动覆盖）
+  const presentConflict = useCallback(async () => {
+    const id = formIdRef.current;
+    if (id === null) {
+      message.warning('尚未保存过表单，无法比较服务器版本；请先手动保存一次。');
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE_URL}/api/forms/${id}`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data = (await res.json()) as {
+        id?: number;
+        revision?: number;
+        name?: string;
+        updatedAt?: string;
+        dslJson?: { fields?: unknown[] };
+      };
+      const serverFields = data.dslJson?.fields;
+      if (!Array.isArray(serverFields)) throw new Error('bad payload');
+      setConflict({
+        id: typeof data.id === 'number' ? data.id : id,
+        revision: typeof data.revision === 'number' ? data.revision : (revisionRef.current ?? 0),
+        name: data.name ?? formInfoRef.current.name,
+        updatedAt: data.updatedAt,
+        fields: serverFields as MaterialNode[],
+      });
+    } catch {
+      message.warning('无法获取服务器最新版本，请检查网络后重试（本地修改仍保留）。');
+    }
+  }, []);
+
+  const clearPendingForCurrent = useCallback(async () => {
+    const actor = getFormActor();
+    const pending = await getOfflinePending().catch(() => []);
+    const ids = pending
+      .filter((item) => item.actor === actor && item.id !== undefined)
+      .map((item) => item.id as number);
+    if (ids.length > 0) await clearOfflinePending(ids).catch(() => undefined);
+  }, []);
+
+  const handleAdoptServer = useCallback(async () => {
+    const server = conflictRef.current;
+    if (!server) return;
+    dispatch(loadFields(server.fields as never));
+    revisionRef.current = server.revision;
+    dispatch(setRevision(server.revision));
+    if (server.name) {
+      const nextInfo = { name: server.name, description: formInfoRef.current.description };
+      setFormInfo(nextInfo);
+      formInfoRef.current = nextInfo;
+    }
+    await saveDraftFull(
+      server.fields,
+      true,
+      draftMeta({ formId: formIdRef.current, revision: server.revision }),
+    );
+    await clearPendingForCurrent();
+    dispatch(setLastSyncTime(Date.now()));
+    dispatch(setPendingSync(false));
+    message.destroy('draft-sync-conflict');
+    message.success(`已采用服务器版本（v${server.revision}），本地未同步修改已放弃`);
+    conflictSkippedRef.current = false;
+    setConflict(null);
+  }, [clearPendingForCurrent, dispatch, draftMeta]);
+
+  const handleSaveMerged = useCallback(
+    async (merged: MaterialNode[], baseRevision: number): Promise<boolean> => {
+      const id = formIdRef.current;
+      if (id === null) return false;
+      try {
+        const put = (lockToken?: string) =>
+          fetch(`${API_BASE_URL}/api/forms/${id}`, {
+            method: 'PUT',
+            headers: formWriteHeaders(),
+            body: JSON.stringify({
+              name: formInfoRef.current.name || '未命名表单',
+              dslJson: { fields: merged },
+              clientMutationId: crypto.randomUUID(),
+              lockToken,
+              baseRevision,
+              revision: baseRevision,
+            }),
+          });
+        let res = await put(await ensureLockToken(id));
+        if (res.status === 423) {
+          const nextLock = await acquireLock(id, getFormActor());
+          if (nextLock.ok && nextLock.token) {
+            setCurrentLockToken(nextLock.token);
+            res = await put(nextLock.token);
+          }
+        }
+        if (!res.ok) {
+          message.error(
+            res.status === 409
+              ? '服务器版本又发生变化了，请重新保存后再比较。'
+              : `保存合并结果失败（HTTP ${res.status}）`,
+          );
+          return false;
+        }
+        const receipt = (await res.json()) as { revision?: number };
+        const nextRevision =
+          typeof receipt.revision === 'number' ? receipt.revision : baseRevision + 1;
+        dispatch(loadFields(merged as never));
+        revisionRef.current = nextRevision;
+        dispatch(setRevision(nextRevision));
+        await saveDraftFull(merged, true, draftMeta({ formId: id, revision: nextRevision }));
+        await clearPendingForCurrent();
+        dispatch(setLastSyncTime(Date.now()));
+        dispatch(setPendingSync(false));
+        message.destroy('draft-sync-conflict');
+        message.success(`已按合并结果保存（v${nextRevision}）`);
+        conflictSkippedRef.current = false;
+        setConflict(null);
+        return true;
+      } catch {
+        message.error('保存合并结果失败，请检查网络后重试。');
+        return false;
+      }
+    },
+    [clearPendingForCurrent, dispatch, draftMeta, ensureLockToken],
+  );
+
+  const handleSaveCopy = useCallback(
+    async (local: MaterialNode[]): Promise<boolean> => {
+      try {
+        const res = await fetch(`${API_BASE_URL}/api/forms`, {
+          method: 'POST',
+          headers: formWriteHeaders(),
+          body: JSON.stringify({
+            name: `${formInfoRef.current.name || '未命名表单'}（冲突副本）`,
+            dslJson: { fields: local },
+            clientMutationId: crypto.randomUUID(),
+          }),
+        });
+        if (!res.ok) {
+          message.error(`另存副本失败（HTTP ${res.status}）`);
+          return false;
+        }
+        const receipt = (await res.json()) as { id?: number; revision?: number };
+        if (typeof receipt.id !== 'number') {
+          message.error('另存副本失败：响应缺少表单编号');
+          return false;
+        }
+        const nextRevision = typeof receipt.revision === 'number' ? receipt.revision : 1;
+        formIdRef.current = receipt.id;
+        dispatch(setFormId(receipt.id));
+        revisionRef.current = nextRevision;
+        dispatch(setRevision(nextRevision));
+        dispatch(loadFields(local as never));
+        await saveDraftFull(local, true, draftMeta({ formId: receipt.id, revision: nextRevision }));
+        await clearPendingForCurrent();
+        dispatch(setLastSyncTime(Date.now()));
+        dispatch(setPendingSync(false));
+        message.destroy('draft-sync-conflict');
+        message.success(
+          `本地修改已另存为新表单 #${receipt.id}（v${nextRevision}），服务器原版本未被覆盖`,
+        );
+        conflictSkippedRef.current = false;
+        setConflict(null);
+        return true;
+      } catch {
+        message.error('另存副本失败，请检查网络后重试。');
+        return false;
+      }
+    },
+    [clearPendingForCurrent, dispatch, draftMeta],
+  );
+
+  const handleConflictClose = useCallback(() => {
+    setConflict(null);
+    conflictSkippedRef.current = true;
+    message.info('已暂缓处理版本冲突：本地修改仍保留。继续编辑或点击「保存」会再次弹出比较合并。');
+  }, []);
+
   const saveLocalChanges = useCallback(async () => {
     const snapshot = fieldsRef.current;
     const meta = draftMeta();
@@ -230,6 +410,7 @@ export const Toolbar: React.FC = () => {
 
   const flushOfflineSync = useCallback(async () => {
     if (syncInProgress.current || !navigator.onLine || dslErrorRef.current) return;
+    if (conflictRef.current || conflictSkippedRef.current) return;
     const snapshot = fieldsRef.current;
     if (snapshot.length === 0) return;
     syncInProgress.current = true;
@@ -241,13 +422,15 @@ export const Toolbar: React.FC = () => {
     );
     const retry = pending.find((item) => item.attempted);
     const latest = pending.at(-1);
+    // RT-02：失败重试沿用原 clientMutationId + 原快照（幂等；旧回执只确认到该序号，之后的编辑仍待同步）；
+    // 非重试时用最新快照与已确认的 revision，避免多个待同步批次用旧 revision 再次 409。
     const record = retry ?? {
       formId: startId,
       actor,
-      revision: latest?.revision ?? revisionRef.current,
+      revision: revisionRef.current ?? latest?.revision ?? null,
       fields: snapshot,
-      timestamp: Date.now(),
-      clientMutationId: crypto.randomUUID(),
+      timestamp: latest?.timestamp ?? Date.now(),
+      clientMutationId: latest?.clientMutationId ?? crypto.randomUUID(),
     };
     const stillCurrent = (id: number | null) =>
       formIdRef.current === id && getFormActor() === actor;
@@ -282,14 +465,17 @@ export const Toolbar: React.FC = () => {
         if (result.status === 409 || result.status === 423) {
           if (stillCurrent(saved.id)) {
             dispatch(setPendingSync(true));
-            message.warning({
-              key: 'draft-sync-conflict',
-              content:
-                result.status === 409
-                  ? '服务器草稿已有更新。本地修改已保留，请先比较版本再保存。'
-                  : '编辑锁不可用，修改保留在本地。',
-              duration: 0,
-            });
+            if (result.status === 409) {
+              // RT-02：不再只弹警告——拉取服务器最新版本，打开「比较合并」弹窗
+              message.destroy('draft-sync-conflict');
+              await presentConflict();
+            } else {
+              message.warning({
+                key: 'draft-sync-conflict',
+                content: '编辑锁不可用，修改保留在本地。',
+                duration: 0,
+              });
+            }
           }
           return;
         }
@@ -320,7 +506,7 @@ export const Toolbar: React.FC = () => {
       syncInProgress.current = false;
       setSyncing(false);
     }
-  }, [dispatch, draftMeta, ensureFormId, ensureLockToken, persistDraft]);
+  }, [dispatch, draftMeta, ensureFormId, ensureLockToken, persistDraft, presentConflict]);
 
   useEffect(() => {
     const handleOnline = () => {
@@ -356,6 +542,11 @@ export const Toolbar: React.FC = () => {
     const timer = setTimeout(() => void saveLocalChanges(), 300);
     return () => clearTimeout(timer);
   }, [fields, saveLocalChanges]);
+
+  // RT-02：继续编辑后允许再次自动同步/再次弹出比较合并
+  useEffect(() => {
+    conflictSkippedRef.current = false;
+  }, [fields]);
 
   // 手动保存到后端（正式保存，非草稿）
   const handleSave = async () => {
@@ -406,7 +597,8 @@ export const Toolbar: React.FC = () => {
         return;
       }
       if (response.status === 409) {
-        message.error('保存被拒：本地版本已过期（409），请「回读」恢复最新版');
+        // RT-02：手动保存遇到版本冲突 → 打开「比较合并」弹窗（采用服务器 / 另存副本 / 合并保存）
+        void presentConflict();
         return;
       }
       if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
@@ -618,7 +810,7 @@ export const Toolbar: React.FC = () => {
         <span style={{ fontSize: 16, fontWeight: 600, whiteSpace: 'nowrap' }}>
           低代码表单设计器
         </span>
-        <Tooltip title={isOffline ? '离线模式，编辑将保存到本地' : '在线模式，15 秒自动同步'}>
+        <Tooltip title={isOffline ? '离线模式，编辑将保存到本地' : '在线模式，14 秒自动同步'}>
           <Tag
             color={isOffline ? 'orange' : 'green'}
             style={{ margin: 0, fontSize: 12, lineHeight: '20px' }}
@@ -717,6 +909,16 @@ export const Toolbar: React.FC = () => {
         </Dropdown>
       </div>
 
+      <ConflictMergeModal
+        open={conflict !== null}
+        localFields={fields}
+        localRevision={revision}
+        server={conflict}
+        onClose={handleConflictClose}
+        onAdoptServer={handleAdoptServer}
+        onSaveMerged={handleSaveMerged}
+        onSaveCopy={handleSaveCopy}
+      />
       <PreviewPanel visible={previewVisible} onClose={() => setPreviewVisible(false)} />
       <DslEditorPanel visible={dslVisible} onClose={() => setDslVisible(false)} />
       {/* 表单设置（名称 / 说明） */}
