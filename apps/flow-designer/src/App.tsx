@@ -118,8 +118,9 @@ export default function App() {
       if (event.data?.type !== 'flow-designer:init') return;
       const form = event.data.payload?.form;
       if (form && typeof form.name === 'string' && Array.isArray(form.fields)) {
-        setBoundForm(form);
-        setPublishedFormId(undefined);
+        setBoundForm((current) =>
+          JSON.stringify(current) === JSON.stringify(form) ? current : form,
+        );
       }
     };
     window.addEventListener('message', receiveForm);

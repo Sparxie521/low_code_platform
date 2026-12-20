@@ -59,12 +59,11 @@ function FlowDesignerTab() {
       if (event.source !== iframeRef.current?.contentWindow) return;
       if (event.data?.type === 'flow-designer:ready') {
         setReady(true);
-        sendConfig();
       }
     };
     window.addEventListener('message', onMessage);
     return () => window.removeEventListener('message', onMessage);
-  }, [sendConfig]);
+  }, []);
 
   useEffect(() => {
     if (ready) sendConfig();
@@ -75,7 +74,6 @@ function FlowDesignerTab() {
       ref={iframeRef}
       title="流程设计器"
       src="/flow-designer/"
-      onLoad={sendConfig}
       style={{ width: '100%', height: '100%', minHeight: 600, border: 0, background: '#fff' }}
       allow="clipboard-read; clipboard-write"
     />
