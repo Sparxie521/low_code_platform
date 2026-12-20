@@ -230,7 +230,7 @@ const designerSlice = createSlice({
       const next = order.map((id) => byId.get(id));
       if (next.some((field) => !field)) return;
       const reordered = next as typeof state.fields;
-      if (reordered.every((field, index) => field.id === state.fields[index].id)) return;
+      if (reordered.every((field, index) => field.id === state.fields[index]?.id)) return;
       state.fields = reordered;
       pushHistory(state);
       updateLastValid(state);
