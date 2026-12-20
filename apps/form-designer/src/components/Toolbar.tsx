@@ -37,6 +37,7 @@ import {
   setRevision,
   setFormId,
   breakHistoryMerge,
+  clearHistory,
 } from '../store/designerSlice';
 import { PreviewPanel } from './PreviewPanel';
 import { DslEditorPanel } from './DslEditorPanel';
@@ -113,6 +114,19 @@ export const Toolbar: React.FC = () => {
       message.destroy('storage-memory-only');
     }
   }, []);
+
+  // 发布成功后清空撤销/重做双栈：流转由流程设计器 postMessage 通知
+  useEffect(() => {
+    const handlePublished = (event: MessageEvent) => {
+      const data = event.data as { type?: string } | null;
+      if (data?.type === 'flow-designer:published') {
+        dispatch(clearHistory());
+        message.success('发布成功，撤销/重做历史已重置');
+      }
+    };
+    window.addEventListener('message', handlePublished);
+    return () => window.removeEventListener('message', handlePublished);
+  }, [dispatch]);
 
   useEffect(() => {
     const handleOnline = () => {
