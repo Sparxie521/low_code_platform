@@ -155,14 +155,38 @@ export function ApplicationsPage() {
         body: JSON.stringify({ versionId: app.id }),
       });
       if (!response.ok) throw new Error((await response.json()).error?.message ?? '导出失败');
-      const url = URL.createObjectURL(await response.blob());
+      const bytes = await response.arrayBuffer();
+      const archive = new DataView(bytes);
+      const footer = archive.byteLength - 22;
+      // JSZip 生成的归档没有 ZIP 注释，结尾应为完整的中央目录结束记录。
+      if (
+        footer < 4 ||
+        archive.getUint32(0, true) !== 0x04034b50 ||
+        archive.getUint32(footer, true) !== 0x06054b50 ||
+        archive.getUint16(footer + 20, true) !== 0
+      ) {
+        throw new Error('下载的 ZIP 文件不完整');
+      }
+      const version = response.headers.get('x-export-version-id');
+      if (version && version !== String(app.id)) throw new Error('下载的应用版本与所选版本不一致');
+
+      const expectedHash = response.headers.get('x-export-zip-sha256');
+      if (expectedHash && globalThis.crypto?.subtle) {
+        const hash = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+        const actualHash = Array.from(new Uint8Array(hash), (byte) =>
+          byte.toString(16).padStart(2, '0'),
+        ).join('');
+        if (actualHash !== expectedHash) throw new Error('下载的 ZIP 文件校验失败');
+      }
+
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'application/zip' }));
       const link = document.createElement('a');
       link.href = url;
       link.download = `应用-${app.flowId}-V${app.version}.zip`;
       link.click();
-      URL.revokeObjectURL(url);
+      setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (cause) {
-      message.error(String(cause));
+      message.error(`导出失败：${cause instanceof Error ? cause.message : String(cause)}`);
     }
   };
 
