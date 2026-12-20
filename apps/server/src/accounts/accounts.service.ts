@@ -125,9 +125,10 @@ export class AccountsService {
   }
 
   /**
-   * R18：删除用户。
+   * R18/FT-19：删除用户。
    * - 无任何业务引用 → 物理删除（不再以 DISABLED 留在列表里）；
-   * - 有历史任务/审批/审计/代理等引用 → 仅停用（DISABLED），保留审批追溯。
+   * - 有历史任务/审批/审计/代理等引用 → 拒绝直接删除（409 VERSION_CONFLICT），原记录与引用保留；
+   *   如需禁止其继续处理，另用 updateUser 置为 DISABLED（停用）。
    */
   async removeUser(actorRef: string | undefined, id: number) {
     const actor = await this.requireAdmin(actorRef);
@@ -177,17 +178,18 @@ export class AccountsService {
       flows +
       published;
     if (references > 0) {
-      const updated = await this.prisma.user.update({
-        where: { id },
-        data: { status: 'DISABLED' },
-        include: { department: true },
-      });
-      return {
-        ...this.toPublicUser(updated),
-        deleted: false,
-        references,
-        message: `用户有 ${references} 条历史记录，已改为停用（保留审批追溯）`,
-      };
+      // FT-19：已被业务数据引用的用户一律拒绝直接删除，原记录与引用保留（需要时另行「停用」）
+      throw new ApiError(
+        'VERSION_CONFLICT',
+        '该用户已被业务数据引用，不能删除；如需禁止其继续处理，请改为停用',
+        [
+          {
+            field: 'id',
+            reason: `仍有 ${references} 条历史记录（任务/实例/审计/转交/代理/表单/流程/发布等）`,
+            suggestion: '保留记录以便追溯；可在用户列表中对该用户点「停用」',
+          },
+        ],
+      );
     }
     await this.prisma.user.delete({ where: { id } });
     return {

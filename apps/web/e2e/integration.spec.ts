@@ -752,6 +752,9 @@ test('R17：新手引导 / 帮助按钮 / 三模板 / 自定义模板入口', as
   await page.getByRole('button', { name: '打开引导' }).click();
   const guide = page.locator('.ant-modal').filter({ hasText: '新手引导' });
   await expect(guide).toBeVisible();
+  // 帮助手册版本 + 本次更新说明（FT-17）
+  await expect(guide).toContainText('手册版本：V1.2');
+  await expect(guide).toContainText('本次更新说明');
   await expect(guide).toContainText('1. 选模板（可选）');
   await expect(guide).toContainText('5. 系统管理（管理员）');
   await page.locator('.ant-modal-close').click();
@@ -817,6 +820,17 @@ test('R18：系统管理（用户新增/删除、部门维护、代理授权）'
   await expect(userRow).toBeVisible();
   await userRow.getByRole('button', { name: /删\s*除/ }).click();
   await expect(page.locator('tr').filter({ hasText: uname })).toHaveCount(0);
+
+  // FT-19：已被业务数据引用的用户（u-1001 有历史任务）点删除 → 拒绝删除并保留原记录
+  const referencedRow = page.locator('tr').filter({ hasText: 'u-1001' }).first();
+  await referencedRow.getByRole('button', { name: /删\s*除/ }).click();
+  await expect(
+    page
+      .locator('.ant-message')
+      .getByText(/不能删除/)
+      .first(),
+  ).toBeVisible();
+  await expect(page.locator('tr').filter({ hasText: 'u-1001' })).toHaveCount(1);
 
   // 部门：新增 → 删除
   await page.getByRole('tab', { name: /部门管理/ }).click();

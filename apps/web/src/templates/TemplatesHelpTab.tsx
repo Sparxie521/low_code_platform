@@ -62,8 +62,34 @@ const GUIDE_STEPS: { title: string; body: string }[] = [
 /** 顶栏「帮助」按钮 & 首次访问横幅共用的新手引导弹窗 */
 export function HelpGuideModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   return (
-    <Modal open={open} title="新手引导" footer={null} width={680} onCancel={onClose}>
+    <Modal
+      open={open}
+      title="新手引导 · 使用手册 V1.2"
+      footer={null}
+      width={680}
+      onCancel={onClose}
+    >
       <Space direction="vertical" size={10} style={{ width: '100%' }}>
+        <Card size="small" style={{ background: '#f6f8ff' }} data-testid="manual-meta">
+          <Space direction="vertical" size={4} style={{ width: '100%' }}>
+            <Text strong>
+              手册版本：V1.2（与平台当前版本一致） · 平台版本：v1.2.0 · 更新日期：2026-12-20
+            </Text>
+            <Text strong>本次更新说明</Text>
+            <ul style={{ margin: '0 0 0 18px', padding: 0 }}>
+              <li>
+                新增「模板与帮助」「系统管理」页签：三套内置模板与自定义模板、五步新手引导，以及用户
+                / 部门 / 代理授权维护。
+              </li>
+              <li>
+                按 V1.2 复测稿修复
+                R01–R26：身份与编辑锁校验、隐藏字段脱敏、发布可达性、导出联动规则与
+                tsconfig、发布快照填报、六自然月归档、100 步撤销与发布清栈、自动保存 14
+                秒、持久化告警等。
+              </li>
+            </ul>
+          </Space>
+        </Card>
         {GUIDE_STEPS.map((step) => (
           <div key={step.title}>
             <Text strong>{step.title}</Text>
