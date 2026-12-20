@@ -43,14 +43,15 @@ function FlowDesignerTab() {
       {
         type: 'flow-designer:init',
         payload: {
-          api: window.location.origin,
+          api: import.meta.env.VITE_API_BASE_URL ?? '/platform-api',
           user: localStorage.getItem('form_designer_username') ?? 'u-1001',
           fields,
+          form: { name: '设计器表单', fields: nodes },
         },
       },
       window.location.origin,
     );
-  }, [fields]);
+  }, [fields, nodes]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
