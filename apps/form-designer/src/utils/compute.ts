@@ -200,6 +200,19 @@ function parse(tokens: Token[], values: FormValues, pos = { i: 0 }): number {
   return parseExpr();
 }
 
+/** 只做语法检查：返回错误信息，合法则返回 null（值不求，字段引用一律按 0 处理） */
+export function validateExpression(expression: string | undefined): string | null {
+  if (!expression?.trim()) return null;
+  try {
+    const tokens = tokenize(expression);
+    if (tokens.length === 0) return '表达式为空';
+    parse(tokens, {});
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : '表达式无法解析';
+  }
+}
+
 /** 对外入口：计算表达式，出错返回原值或 0 */
 export function evaluate(expression: string | undefined, values: FormValues): number | string {
   if (!expression?.trim()) return '';

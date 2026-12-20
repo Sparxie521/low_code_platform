@@ -6,6 +6,7 @@ import type { RootState } from '../store';
 import { updateField, DEFAULT_MATERIALS, breakHistoryMerge } from '../store/designerSlice';
 import { materialRegistry } from '../utils/materialRegistry';
 import { findNode } from '../utils/tree';
+import { validateExpression } from '../utils/compute';
 import type {
   PropSchemaField,
   FieldRule,
@@ -94,6 +95,8 @@ export const PropertyPanel: React.FC = () => {
   if (!field) {
     return <div style={{ padding: 20, color: '#999' }}>选中画布中的字段以编辑属性</div>;
   }
+
+  const computedError = validateExpression(field.computed);
 
   const material =
     materialRegistry.get(field.type) ?? DEFAULT_MATERIALS.find((m) => m.type === field.type);
@@ -409,13 +412,29 @@ export const PropertyPanel: React.FC = () => {
           </Button>
         </Form.Item>
 
-        <Form.Item label="计算表达式 (computed)">
+        <Form.Item
+          label="计算表达式 (computed)"
+          extra={
+            <span style={{ fontSize: 12 }}>
+              写了表达式后该字段在预览中只读，值随其他字段实时计算。
+              <br />
+              可用函数：dateDiff(开始, 结束) / max() / min() /
+              sum()；日期区间字段用「字段名.start」「字段名.end」引用。
+              <br />
+              例：unitPrice * quantity、dateDiff(borrowRange.start, borrowRange.end) + 1
+            </span>
+          }
+        >
           <Input
             placeholder="例如: price * count"
             value={field.computed}
+            status={computedError ? 'error' : undefined}
             onChange={(e) => update({ computed: e.target.value })}
             onBlur={() => dispatch(breakHistoryMerge())}
           />
+          {computedError && (
+            <div style={{ color: '#cf1322', fontSize: 12, marginTop: 4 }}>{computedError}</div>
+          )}
         </Form.Item>
       </Form>
     </div>

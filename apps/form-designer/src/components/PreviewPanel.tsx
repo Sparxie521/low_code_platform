@@ -85,6 +85,15 @@ export const PreviewPanel: React.FC<{
   }, [allFields, computedValues]);
 
   /**
+   * 联动规则取值：先取原始表单值，再用 computed 结果覆盖，
+   * 这样规则 triggerField 指向一个 computed 字段时也能匹配
+   */
+  const ruleValues = useMemo(
+    () => ({ ...computedValues, ...computedResults }),
+    [computedValues, computedResults],
+  );
+
+  /**
    * 渲染单个字段，处理 computed（只读展示）、联动规则和基础校验
    */
   const renderField = (field: MaterialNode) => {
@@ -131,7 +140,7 @@ export const PreviewPanel: React.FC<{
       if (hasShowRule) isHidden = true;
 
       for (const rule of field.rules) {
-        const triggerValue = computedValues[rule.triggerField];
+        const triggerValue = ruleValues[rule.triggerField];
         if (triggerValue === undefined) continue;
         let matched = false;
         if (rule.operator === '==') matched = triggerValue == rule.value;
