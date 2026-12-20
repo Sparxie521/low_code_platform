@@ -1,4 +1,4 @@
-import { ConfigProvider, Tabs, App as AntApp } from 'antd';
+import { Alert, Button, ConfigProvider, Space, Tabs, App as AntApp } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { TodoPage } from './runtime/TodoPage';
@@ -6,6 +6,9 @@ import { RuntimePage } from './runtime/RuntimePage';
 import { FormDesignerWidget } from '@lowcode/form-designer/widget';
 import { store as formDesignerStore } from '@lowcode/form-designer/store';
 import type { MaterialNode } from '@lowcode/form-designer/types/designer';
+
+import { AdminPage } from './admin/AdminPage';
+import { HelpGuideModal, TemplatesHelpTab } from './templates/TemplatesHelpTab';
 
 function toFlowFields(nodes: MaterialNode[]) {
   const result: Array<Record<string, unknown>> = [];
@@ -106,6 +109,26 @@ export function App() {
 }
 
 function Workspace() {
+  const [activeTab, setActiveTab] = useState('designer');
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [guideBanner, setGuideBanner] = useState<boolean>(() => {
+    try {
+      return !localStorage.getItem('lowcode_guide_seen_v1');
+    } catch {
+      return false;
+    }
+  });
+
+  // R17：首次进入显示新手引导入口横幅（不遮挡操作）；「帮助」按钮随时可打开五步引导
+  const dismissGuide = () => {
+    try {
+      localStorage.setItem('lowcode_guide_seen_v1', '1');
+    } catch {
+      // 忽略本地存储失败
+    }
+    setGuideBanner(false);
+  };
+
   return (
     <>
       {/* 顶部品牌栏 —— 固定高度 */}
@@ -121,6 +144,9 @@ function Workspace() {
           <span style={{ color: '#999', fontSize: 12, marginLeft: 8 }}>
             表单设计 · 流程编排 · 审批演示
           </span>
+          <Button size="small" style={{ marginLeft: 'auto' }} onClick={() => setHelpOpen(true)}>
+            帮助
+          </Button>
         </div>
       </header>
 
@@ -135,9 +161,35 @@ function Workspace() {
           paddingBlock: 0,
         }}
       >
+        {guideBanner ? (
+          <Alert
+            type="info"
+            showIcon
+            style={{ margin: '8px 12px 0', flexShrink: 0 }}
+            message="第一次使用？可以看 5 步新手引导（约 20 分钟走完一次发起 → 审批 → 已办）"
+            action={
+              <Space size={6}>
+                <Button
+                  size="small"
+                  type="primary"
+                  onClick={() => {
+                    setHelpOpen(true);
+                    dismissGuide();
+                  }}
+                >
+                  打开引导
+                </Button>
+                <Button size="small" onClick={dismissGuide}>
+                  知道了
+                </Button>
+              </Space>
+            }
+          />
+        ) : null}
         <Tabs
           className="workspace-tabs"
-          defaultActiveKey="designer"
+          activeKey={activeTab}
+          onChange={setActiveTab}
           style={{ flex: 1, minHeight: 0, display: 'flex', flexDirection: 'column' }}
           tabBarStyle={{ flexShrink: 0, marginBottom: 0 }}
           items={[
@@ -165,9 +217,20 @@ function Workspace() {
               label: '申请与审批',
               children: <RuntimePage />,
             },
+            {
+              key: 'templates',
+              label: '模板与帮助',
+              children: <TemplatesHelpTab onTemplateUsed={() => setActiveTab('designer')} />,
+            },
+            {
+              key: 'admin',
+              label: '系统管理',
+              children: <AdminPage />,
+            },
           ]}
         />
       </main>
+      <HelpGuideModal open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
   );
 }

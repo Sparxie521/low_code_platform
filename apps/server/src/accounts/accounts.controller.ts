@@ -30,6 +30,17 @@ export class AccountsController {
     return this.accountsService.listUsers();
   }
 
+  /** R18：角色列表（同时挂 /api/roles 与 /api/users/roles，兼容两种调用） */
+  @Get('roles')
+  listRoles() {
+    return this.accountsService.listRoles();
+  }
+
+  @Get('users/roles')
+  listUserRoles() {
+    return this.accountsService.listRoles();
+  }
+
   @Post('users')
   createUser(
     @Headers('x-user-id') actor: string | undefined,
@@ -48,11 +59,12 @@ export class AccountsController {
   }
 
   @Delete('users/:id')
-  disableUser(
+  removeUser(
     @Headers('x-user-id') actor: string | undefined,
     @Param('id', IdPipe) id: number,
   ) {
-    return this.accountsService.disableUser(actor, id);
+    // R18：无引用 → 物理删除；有历史引用 → 停用保留追溯
+    return this.accountsService.removeUser(actor, id);
   }
 
   @Get('departments')

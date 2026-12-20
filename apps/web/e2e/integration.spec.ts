@@ -743,3 +743,98 @@ test('待办事项（R07）：真实 MySQL 待办 → 详情只读 → 页面同
   expect((await switched).status()).toBe(200);
   await expect(page.getByText('当前身份暂无待办')).toBeVisible();
 });
+
+test('R17：新手引导 / 帮助按钮 / 三模板 / 自定义模板入口', async ({ page }) => {
+  await page.goto('/');
+
+  // 首次进入：新手引导入口横幅（不遮挡操作）
+  await expect(page.getByText(/第一次使用？可以看 5 步新手引导/)).toBeVisible();
+  await page.getByRole('button', { name: '打开引导' }).click();
+  const guide = page.locator('.ant-modal').filter({ hasText: '新手引导' });
+  await expect(guide).toBeVisible();
+  await expect(guide).toContainText('1. 选模板（可选）');
+  await expect(guide).toContainText('5. 系统管理（管理员）');
+  await page.locator('.ant-modal-close').click();
+  await expect(guide).toBeHidden();
+
+  // 顶栏「帮助」按钮随时可再次打开五步引导
+  await page.getByRole('button', { name: /^帮\s*助$/ }).click();
+  await expect(guide).toBeVisible();
+  await page.locator('.ant-modal-close').click();
+  await expect(guide).toBeHidden();
+
+  // 模板与帮助页签：三个内置模板
+  await page.getByRole('tab', { name: '模板与帮助', exact: true }).click();
+  const cards = page.locator('.template-card');
+  await expect(cards.filter({ hasText: '请假申请' })).toBeVisible();
+  await expect(cards.filter({ hasText: '费用报销' })).toBeVisible();
+  await expect(cards.filter({ hasText: '设备借用' })).toBeVisible();
+  expect(await cards.count()).toBeGreaterThanOrEqual(3);
+
+  // 「使用」请假模板 → 切回表单设计器并载入模板字段
+  await cards
+    .filter({ hasText: '请假申请' })
+    .first()
+    .getByRole('button', { name: /^使\s*用$/ })
+    .click();
+  await expect(page.getByRole('tab', { name: '表单设计器', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  const workspaceMain = page.locator('main').first();
+  await expect(workspaceMain).toContainText('请假类型');
+  await expect(workspaceMain).toContainText('请假天数');
+  await expect(workspaceMain).toContainText('工作交接人');
+
+  // 把当前画布存为自定义模板 → 出现「自定义」卡片 → 删除
+  await page.getByRole('tab', { name: '模板与帮助', exact: true }).click();
+  await page.getByRole('button', { name: '把当前画布存为模板' }).click();
+  const saveModal = page.locator('.ant-modal').filter({ hasText: '把当前画布存为模板' }).last();
+  await saveModal.locator('input').first().fill('E2E 自定义模板');
+  await saveModal.getByRole('button', { name: /保\s*存/ }).click();
+  const custom = page.locator('.template-card').filter({ hasText: 'E2E 自定义模板' }).first();
+  await expect(custom).toBeVisible();
+  await expect(custom).toContainText('自定义');
+  await custom.getByRole('button', { name: /删\s*除/ }).click();
+  await expect(custom).toHaveCount(0);
+});
+
+test('R18：系统管理（用户新增/删除、部门维护、代理授权）', async ({ page }) => {
+  const uname = `u-96${Date.now().toString().slice(-5)}`;
+  await page.goto('/');
+  await page.getByRole('tab', { name: '系统管理', exact: true }).click();
+  await expect(page.getByRole('button', { name: '新增用户' })).toBeVisible();
+  await expect(page.getByText('用户管理（')).toBeVisible();
+  // 默认管理员身份 admin 能加载用户列表（含 admin 行）
+  await expect(page.locator('tr').filter({ hasText: 'admin' }).first()).toBeVisible();
+
+  // 新增用户 → 出现在列表 → 删除（无引用 → 物理删除）
+  await page.getByRole('button', { name: '新增用户' }).click();
+  const userModal = page.locator('.ant-modal').filter({ hasText: '新增用户' }).last();
+  await userModal.locator('input').first().fill(uname);
+  await userModal.getByRole('button', { name: /保\s*存/ }).click();
+  const userRow = page.locator('tr').filter({ hasText: uname }).first();
+  await expect(userRow).toBeVisible();
+  await userRow.getByRole('button', { name: /删\s*除/ }).click();
+  await expect(page.locator('tr').filter({ hasText: uname })).toHaveCount(0);
+
+  // 部门：新增 → 删除
+  await page.getByRole('tab', { name: /部门管理/ }).click();
+  await page.getByRole('button', { name: '新增部门' }).click();
+  const deptModal = page.locator('.ant-modal').filter({ hasText: '新增部门' }).last();
+  await deptModal.locator('input').first().fill('E2E 临时部门');
+  await deptModal.getByRole('button', { name: /保\s*存/ }).click();
+  const deptRow = page.locator('tr').filter({ hasText: 'E2E 临时部门' }).first();
+  await expect(deptRow).toBeVisible();
+  await deptRow.getByRole('button', { name: /删\s*除/ }).click();
+  await expect(page.locator('tr').filter({ hasText: 'E2E 临时部门' })).toHaveCount(0);
+
+  // 代理授权：新增（默认 u-1001 → u-6001，全部审批）→ 撤销
+  await page.getByRole('tab', { name: /代理授权/ }).click();
+  await page.getByRole('button', { name: '新增代理授权' }).click();
+  await expect(page.locator('.ant-message').getByText('代理授权已创建').first()).toBeVisible();
+  const activeRow = page.locator('tr').filter({ hasText: '生效中' }).first();
+  await expect(activeRow).toBeVisible();
+  await activeRow.getByRole('button', { name: /撤\s*销/ }).click();
+  await expect(page.locator('.ant-message').getByText('代理授权已撤销').first()).toBeVisible();
+});

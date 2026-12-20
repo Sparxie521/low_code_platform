@@ -115,6 +115,90 @@ export class AccountsService {
     return this.toPublicUser(user);
   }
 
+  /** R18：角色字典（供前端维护页/代理授权页下拉使用；此前调用角色列表 404） */
+  listRoles() {
+    return [
+      { value: 'user', label: '普通用户' },
+      { value: 'approver', label: '审批人' },
+      { value: 'admin', label: '系统管理员' },
+    ];
+  }
+
+  /**
+   * R18：删除用户。
+   * - 无任何业务引用 → 物理删除（不再以 DISABLED 留在列表里）；
+   * - 有历史任务/审批/审计/代理等引用 → 仅停用（DISABLED），保留审批追溯。
+   */
+  async removeUser(actorRef: string | undefined, id: number) {
+    const actor = await this.requireAdmin(actorRef);
+    const user = await this.prisma.user.findUnique({ where: { id } });
+    if (!user) throw new ApiError('RESOURCE_NOT_FOUND', '用户不存在');
+    if (user.username === actor.username) {
+      throw new ApiError('VALIDATION_ERROR', '不能删除当前登录的管理员账号', [
+        { field: 'id', reason: '不能删除自己' },
+      ]);
+    }
+    const u = user.username;
+    const [
+      tasks,
+      instances,
+      audits,
+      transfers,
+      delegations,
+      locks,
+      forms,
+      flows,
+      published,
+    ] = await Promise.all([
+      this.prisma.task.count({
+        where: { OR: [{ assignee: u }, { originAssignee: u }] },
+      }),
+      this.prisma.flowInstance.count({ where: { startedBy: u } }),
+      this.prisma.auditLog.count({ where: { actorId: u } }),
+      this.prisma.transferRequest.count({
+        where: { OR: [{ fromUser: u }, { toUser: u }] },
+      }),
+      this.prisma.delegation.count({
+        where: { OR: [{ principalId: u }, { agentId: u }] },
+      }),
+      this.prisma.editLock.count({ where: { ownerId: u } }),
+      this.prisma.formDefinition.count({ where: { createdBy: u } }),
+      this.prisma.flowDefinition.count({ where: { createdBy: u } }),
+      this.prisma.publishedVersion.count({ where: { publishedBy: u } }),
+    ]);
+    const references =
+      tasks +
+      instances +
+      audits +
+      transfers +
+      delegations +
+      locks +
+      forms +
+      flows +
+      published;
+    if (references > 0) {
+      const updated = await this.prisma.user.update({
+        where: { id },
+        data: { status: 'DISABLED' },
+        include: { department: true },
+      });
+      return {
+        ...this.toPublicUser(updated),
+        deleted: false,
+        references,
+        message: `用户有 ${references} 条历史记录，已改为停用（保留审批追溯）`,
+      };
+    }
+    await this.prisma.user.delete({ where: { id } });
+    return {
+      deleted: true,
+      id: user.id,
+      username: user.username,
+      references: 0,
+      message: '用户已删除',
+    };
+  }
+
   /** 用户有历史任务时不物理删除，改为停用，保证审批记录可追溯。 */
   async disableUser(actorRef: string | undefined, id: number) {
     await this.requireAdmin(actorRef);
