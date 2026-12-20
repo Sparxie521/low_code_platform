@@ -28,7 +28,17 @@ describe('AccountsService', () => {
         create: vi.fn(),
         update: vi.fn(),
         count: vi.fn(),
+        delete: vi.fn(),
       },
+      task: { count: vi.fn().mockResolvedValue(0) },
+      flowInstance: { count: vi.fn().mockResolvedValue(0) },
+      auditLog: { count: vi.fn().mockResolvedValue(0) },
+      transferRequest: { count: vi.fn().mockResolvedValue(0) },
+      delegation: { count: vi.fn().mockResolvedValue(0) },
+      editLock: { count: vi.fn().mockResolvedValue(0) },
+      formDefinition: { count: vi.fn().mockResolvedValue(0) },
+      flowDefinition: { count: vi.fn().mockResolvedValue(0) },
+      publishedVersion: { count: vi.fn().mockResolvedValue(0) },
       department: {
         findMany: vi.fn(),
         findUnique: vi.fn(),
@@ -237,6 +247,45 @@ describe('AccountsService', () => {
       const result = await service.disableUser('admin', 2);
       expect(result.status).toBe('DISABLED');
       expect(result.message).toContain('保留历史审批记录');
+    });
+  });
+
+  describe('removeUser / listRoles（R18）', () => {
+    beforeEach(() => {
+      prisma.user.findFirst.mockResolvedValue(adminRow());
+    });
+
+    it('未引用用户物理删除并从列表消失', async () => {
+      prisma.user.findUnique.mockResolvedValue(userRow());
+      const result = await service.removeUser('admin', 2);
+      expect(result.deleted).toBe(true);
+      expect(prisma.user.delete).toHaveBeenCalledWith({ where: { id: 2 } });
+      expect(prisma.user.update).not.toHaveBeenCalled();
+    });
+
+    it('有历史引用的用户改为停用并保留追溯', async () => {
+      prisma.user.findUnique.mockResolvedValue(userRow());
+      prisma.task.count.mockResolvedValue(2);
+      prisma.user.update.mockResolvedValue(userRow({ status: 'DISABLED' }));
+      const result = await service.removeUser('admin', 2);
+      expect(result.deleted).toBe(false);
+      expect(result.status).toBe('DISABLED');
+      expect(prisma.user.delete).not.toHaveBeenCalled();
+    });
+
+    it('非管理员不能删除用户', async () => {
+      prisma.user.findFirst.mockResolvedValue(userRow());
+      await expect(service.removeUser('u-1001', 2)).rejects.toMatchObject({
+        code: 'FORBIDDEN',
+      });
+    });
+
+    it('角色字典返回 user / approver / admin', () => {
+      expect(service.listRoles().map((r) => r.value)).toEqual([
+        'user',
+        'approver',
+        'admin',
+      ]);
     });
   });
 
