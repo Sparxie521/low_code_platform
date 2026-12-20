@@ -26,6 +26,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // LAN/classroom demo: listen on all interfaces (remote only hits 5173; /flow-designer and /platform-api are proxied on this machine)
+    host: true,
     // Playwright 会在 e2e 下生成临时文件；Windows 下被 Vite 监听会偶发 EBUSY。
     watch: {
       ignored: ['**/e2e/**', '**/test-results/**', '**/playwright-report/**'],
