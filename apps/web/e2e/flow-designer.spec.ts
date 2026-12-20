@@ -115,6 +115,63 @@ test('FT-08：主站单步调试不写正式实例或待办', async ({ page, req
   expect(await readCounts()).toEqual(before);
 });
 
+for (const publishSucceeds of [true, false]) {
+  test(`流程发布${publishSucceeds ? '成功' : '失败'}后通知表单历史`, async ({ page }) => {
+    await page.addInitScript(() => {
+      (window as Window & { publishedCount?: number }).publishedCount = 0;
+      window.addEventListener('message', (event) => {
+        if (event.data?.type === 'flow-designer:published') {
+          (window as Window & { publishedCount?: number }).publishedCount! += 1;
+        }
+      });
+    });
+    await page.route('**/platform-api/api/flow-definitions', (route) =>
+      route.fulfill({ status: 201, json: { id: 37, revision: 1, version: 1 } }),
+    );
+    await page.route('**/platform-api/api/forms', (route) =>
+      route.fulfill({ status: 201, json: { id: 23 } }),
+    );
+    await page.route('**/platform-api/api/publish', (route) =>
+      route.fulfill(
+        publishSucceeds
+          ? { status: 201, json: { id: 9 } }
+          : { status: 500, json: { error: { code: 'INTERNAL_ERROR', message: '测试发布失败' } } },
+      ),
+    );
+    await page.goto('/');
+    await page.getByRole('tab', { name: '流程设计器', exact: true }).click();
+    const flow = page.frameLocator('iframe[title="流程设计器"]');
+    await flow
+      .locator('input[type="file"]')
+      .first()
+      .setInputFiles({
+        name: 'flow.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(JSON.stringify(minimalFlow())),
+      });
+    await flow
+      .locator('input[type="file"]')
+      .nth(1)
+      .setInputFiles({
+        name: 'form.json',
+        mimeType: 'application/json',
+        buffer: Buffer.from(
+          JSON.stringify({
+            name: '测试表单',
+            fields: [{ name: 'reason', label: '原因', type: 'text' }],
+          }),
+        ),
+      });
+    await expect(flow.getByRole('button', { name: '测试表单', exact: true })).toBeVisible();
+    await flow.getByRole('button', { name: '发布', exact: true }).click();
+    await flow.getByRole('button', { name: /确认发布/ }).click();
+    await expect(flow.getByText(publishSucceeds ? /已发布/ : /应用发布失败/)).toBeVisible();
+    expect(
+      await page.evaluate(() => (window as Window & { publishedCount?: number }).publishedCount),
+    ).toBe(publishSucceeds ? 1 : 0);
+  });
+}
+
 test('流程设计器：导入最小流程 → 渲染 → 保存到后端', async ({ page }) => {
   await page.goto(FLOW);
   await expect(page.locator('.react-flow__pane')).toBeVisible();
