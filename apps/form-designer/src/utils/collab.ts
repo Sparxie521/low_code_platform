@@ -24,20 +24,76 @@ export interface UserInfo {
  */
 const MOCK_USERS: UserInfo[] = [
   // === 表单设计者 ===
-  { id: 'yuhe', username: 'yuhe', realName: '于贺', role: '设计者', status: 'active', departmentName: '软件学院' },
+  {
+    id: 'yuhe',
+    username: 'yuhe',
+    realName: '于贺',
+    role: '设计者',
+    status: 'active',
+    departmentName: '软件学院',
+  },
 
   // === 申请人（发起审批） ===
-  { id: 'chen', username: 'chen', realName: '陈同学', role: '申请人', status: 'active', departmentName: '软件学院' },
-  { id: 'liu', username: 'liu', realName: '刘同学', role: '申请人', status: 'active', departmentName: '计算机学院' },
+  {
+    id: 'chen',
+    username: 'chen',
+    realName: '陈同学',
+    role: '申请人',
+    status: 'active',
+    departmentName: '软件学院',
+  },
+  {
+    id: 'liu',
+    username: 'liu',
+    realName: '刘同学',
+    role: '申请人',
+    status: 'active',
+    departmentName: '计算机学院',
+  },
 
   // === 审批人 ===
-  { id: 'zhang', username: 'zhang', realName: '张老师', role: '审批人·导师', status: 'active', departmentName: '软件学院' },
-  { id: 'li', username: 'li', realName: '李主任', role: '审批人·院系领导', status: 'active', departmentName: '研究生院' },
-  { id: 'wang', username: 'wang', realName: '王管理员', role: '审批人·设备管理员', status: 'active', departmentName: '后勤处' },
-  { id: 'zhao', username: 'zhao', realName: '赵老师', role: '审批人·设备负责人', status: 'active', departmentName: '软件学院' },
+  {
+    id: 'zhang',
+    username: 'zhang',
+    realName: '张老师',
+    role: '审批人·导师',
+    status: 'active',
+    departmentName: '软件学院',
+  },
+  {
+    id: 'li',
+    username: 'li',
+    realName: '李主任',
+    role: '审批人·院系领导',
+    status: 'active',
+    departmentName: '研究生院',
+  },
+  {
+    id: 'wang',
+    username: 'wang',
+    realName: '王管理员',
+    role: '审批人·设备管理员',
+    status: 'active',
+    departmentName: '后勤处',
+  },
+  {
+    id: 'zhao',
+    username: 'zhao',
+    realName: '赵老师',
+    role: '审批人·设备负责人',
+    status: 'active',
+    departmentName: '软件学院',
+  },
 
   // === 管理员 ===
-  { id: 'admin', username: 'admin', realName: '系统管理员', role: '管理员', status: 'active', departmentName: '信息中心' },
+  {
+    id: 'admin',
+    username: 'admin',
+    realName: '系统管理员',
+    role: '管理员',
+    status: 'active',
+    departmentName: '信息中心',
+  },
 ];
 
 /** 尝试把任意 JSON 对象映射为 UserInfo，字段对不上就用默认值兜底 */
@@ -59,9 +115,7 @@ export async function fetchUsers(): Promise<UserInfo[]> {
     if (res.ok) {
       const data = await res.json().catch(() => []);
       if (Array.isArray(data) && data.length > 0) {
-        return data.map((item, idx) =>
-          normalizeUser(item as Record<string, unknown>, idx),
-        );
+        return data.map((item, idx) => normalizeUser(item as Record<string, unknown>, idx));
       }
     }
   } catch {
@@ -77,6 +131,18 @@ export async function fetchUsers(): Promise<UserInfo[]> {
  */
 export function getUsername(): string | null {
   return localStorage.getItem(USERNAME_KEY);
+}
+
+/**
+ * 表单写入/加锁使用的身份（R01/R02）：设计器身份 → 工作台当前身份 → admin。
+ * 统一工作台里没有单独设置 form_designer_username 时也能带上合法 x-user-id。
+ */
+export function getFormActor(): string {
+  try {
+    return getUsername() || localStorage.getItem('workspace_current_user') || 'admin';
+  } catch {
+    return 'admin';
+  }
 }
 
 export function setUsername(name: string | null): void {

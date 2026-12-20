@@ -17,6 +17,8 @@ interface UpdateFormInput {
   name?: string;
   dslJson?: Record<string, unknown>;
   lockToken?: string;
+  /** 与 baseRevision 等价（前端旧字段名，R02 兼容） */
+  revision?: number;
   baseRevision?: number;
   clientMutationId?: string;
 }
@@ -27,6 +29,8 @@ interface SaveDraftInput {
   formId?: number;
   clientMutationId?: string;
   lockToken?: string;
+  /** 与 baseRevision 等价（前端旧字段名，R02 兼容） */
+  revision?: number;
   baseRevision?: number;
 }
 
@@ -134,19 +138,34 @@ export class FormsService {
     if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
     this.assertCanEdit(actor, existing.createdBy);
 
-    if (data.lockToken)
-      await this.locks.assertHeld('form', id, actor.username, data.lockToken);
-    if (
-      data.baseRevision !== undefined &&
-      data.baseRevision !== existing.version
-    ) {
+    // R02：保存链路强制校验编辑锁与版本号（不再“带 token 才查”）
+    if (!data.lockToken?.trim()) {
+      throw new ApiError('EDIT_LOCK_INVALID', '未持有编辑锁，不能保存', [
+        {
+          field: 'lockToken',
+          reason:
+            '保存必须携带当前持有的编辑锁 token（POST /api/forms/:id/lock 获取）',
+        },
+      ]);
+    }
+    await this.locks.assertHeld('form', id, actor.username, data.lockToken);
+    const baseRevision = data.baseRevision ?? data.revision;
+    if (baseRevision === undefined) {
+      throw new ApiError('VALIDATION_ERROR', '保存必须携带 baseRevision', [
+        {
+          field: 'baseRevision',
+          reason: '缺少版本号，无法判断是否基于最新版本保存',
+        },
+      ]);
+    }
+    if (baseRevision !== existing.version) {
       throw new ApiError(
         'REVISION_CONFLICT',
         '版本已过期，请基于最新版本重新保存',
         [
           {
             field: 'baseRevision',
-            reason: `提交版本 ${data.baseRevision}，当前版本 ${existing.version}`,
+            reason: `提交版本 ${baseRevision}，当前版本 ${existing.version}`,
             suggestion: '请刷新取回最新版本后重试',
           },
         ],
@@ -163,7 +182,7 @@ export class FormsService {
     return this.idempotency.run({
       key: data.clientMutationId,
       scope: 'forms.update',
-      body: { id, name: data.name, dsl, baseRevision: data.baseRevision },
+      body: { id, name: data.name, dsl, baseRevision },
       execute: async (tx) => {
         const updated = await tx.formDefinition.update({
           where: { id },
@@ -223,29 +242,41 @@ export class FormsService {
     assertValidFormDsl(dsl);
     const checksum = checksumOf(dsl);
 
-    let actorName: string | undefined;
-    if (data.lockToken) {
-      const actor = await this.accounts.requireUser(actorRef);
-      actorName = actor.username;
-      await this.locks.assertHeld(
-        'form',
-        form.id,
-        actor.username,
-        data.lockToken,
-      );
+    // R02：草稿保存必须带身份 + 有效编辑锁 + 基于最新版本号
+    const actor = await this.accounts.requireUser(actorRef);
+    const lockToken = data.lockToken?.trim();
+    if (!lockToken) {
+      throw new ApiError('EDIT_LOCK_INVALID', '未持有编辑锁，不能保存草稿', [
+        {
+          field: 'lockToken',
+          reason:
+            '草稿保存必须携带当前持有的编辑锁 token（POST /api/forms/:id/lock 获取）',
+        },
+      ]);
     }
-    if (data.baseRevision !== undefined && data.baseRevision !== form.version) {
+    await this.locks.assertHeld('form', form.id, actor.username, lockToken);
+    const baseRevision = data.baseRevision ?? data.revision;
+    if (baseRevision === undefined) {
+      throw new ApiError('VALIDATION_ERROR', '草稿保存必须携带 baseRevision', [
+        {
+          field: 'baseRevision',
+          reason: '缺少版本号，无法判断是否基于最新版本保存',
+        },
+      ]);
+    }
+    if (baseRevision !== form.version) {
       throw new ApiError(
         'REVISION_CONFLICT',
         '版本已过期，请基于最新版本重新保存',
         [
           {
             field: 'baseRevision',
-            reason: `提交版本 ${data.baseRevision}，当前版本 ${form.version}`,
+            reason: `提交版本 ${baseRevision}，当前版本 ${form.version}`,
           },
         ],
       );
     }
+    const actorName = actor.username;
 
     // 内容没变就不涨 revision，避免 10 秒自动同步把版本号刷爆。
     const previousFields = (form.dslJson as { fields?: unknown } | null)
@@ -272,7 +303,7 @@ export class FormsService {
         formId: form.id,
         fields: data.fields,
         timestamp: data.timestamp,
-        baseRevision: data.baseRevision,
+        baseRevision,
       },
       execute: async (tx) => {
         const updated = await tx.formDefinition.update({
