@@ -18,9 +18,10 @@ export interface UserInput {
 export class AccountsService {
   constructor(private readonly prisma: PrismaService) {}
 
-  /** 解析身份：支持用户名或数字 id；未提供时按演示账号 u-1001 处理。 */
+  /** 解析身份：支持用户名或数字 id；未提供身份时返回 null（R01：不再默认演示账号 u-1001）。 */
   async resolveActor(actorRef?: string) {
-    const ref = (actorRef || 'u-1001').trim();
+    const ref = actorRef?.trim();
+    if (!ref) return null;
     const numeric = /^\d+$/.test(ref) ? Number(ref) : undefined;
     const user = await this.prisma.user.findFirst({
       where: { OR: [{ username: ref }, ...(numeric ? [{ id: numeric }] : [])] },

@@ -279,8 +279,124 @@ export function validateFormDsl(dsl: unknown): DslValidationResult {
       errors,
       new Set<string>(),
     );
+    // R05：computed 表达式保存/发布前做安全校验（只放行算术/比较/逻辑/字段引用/白名单函数）
+    collectComputedExpressions(
+      (dsl as { fields: unknown[] }).fields,
+      '/fields',
+      errors,
+      index,
+    );
   }
   return { valid: errors.length === 0, errors };
+}
+
+/** R05：computed 静态安全校验（同 apps/api 的 expression-check 规则） */
+const COMPUTED_ALLOWED_FUNCTIONS = new Set(['dateDiff', 'days', 'len', 'now']);
+const COMPUTED_BANNED_IDENTIFIERS = new Set([
+  'eval',
+  'Function',
+  'constructor',
+  'prototype',
+  '__proto__',
+  'this',
+  'window',
+  'document',
+  'globalThis',
+  'global',
+  'process',
+  'require',
+  'import',
+  'alert',
+  'confirm',
+  'prompt',
+  'fetch',
+  'XMLHttpRequest',
+  'setTimeout',
+  'setInterval',
+  'localStorage',
+  'sessionStorage',
+  'cookie',
+  'location',
+]);
+const COMPUTED_ALLOWED_CHAR = /^[\w\s.+\-*/%()<>=!&|,?:'"]+$/;
+
+function computedExpressionError(source: string): string | undefined {
+  const expr = source.trim();
+  if (!expr) return undefined;
+  if (expr.length > 300) return '计算表达式过长（超过 300 字符）';
+  if (!COMPUTED_ALLOWED_CHAR.test(expr))
+    return '计算表达式包含不允许的字符（只允许算术 / 比较 / 逻辑运算和字段引用）';
+  const withoutOps = expr
+    .replace(/===|!==|==|!=|>=|<=|&&|\|\|/g, ' ')
+    .replace(/[!<>]/g, ' ');
+  if (/(^|[^=])=/.test(withoutOps)) return '计算表达式不能包含赋值操作';
+  let depth = 0;
+  for (const ch of expr) {
+    if (ch === '(') depth += 1;
+    if (ch === ')') depth -= 1;
+    if (depth < 0) return '括号不匹配';
+  }
+  if (depth !== 0) return '括号不匹配';
+  for (const name of expr.match(/[A-Za-z_$][\w$]*/g) ?? []) {
+    if (COMPUTED_BANNED_IDENTIFIERS.has(name))
+      return `计算表达式不允许访问 ${name}`;
+    const after = expr.slice(expr.indexOf(name) + name.length).trimStart();
+    if (after.startsWith('(') && !COMPUTED_ALLOWED_FUNCTIONS.has(name))
+      return `计算表达式不支持函数 ${name}()`;
+  }
+  if (/[+\-*/%<>=!&|,?:]\s*$/.test(expr))
+    return '计算表达式不完整（末尾缺少操作数）';
+  try {
+    evaluate(expr);
+  } catch {
+    return '计算表达式语法无效或使用了不支持的函数';
+  }
+  return undefined;
+}
+
+function locateJsonPointer(index: SourceIndex, pointer: string) {
+  const offset = index.pointerToOffset.get(pointer);
+  if (offset === undefined) return {};
+  const pos = index.offsetToLineCol(offset);
+  return { line: pos.line, column: pos.column };
+}
+
+function collectComputedExpressions(
+  fields: unknown[],
+  pointerBase: string,
+  errors: ErrorDetail[],
+  index: SourceIndex,
+) {
+  fields.forEach((raw, i) => {
+    const pointer = `${pointerBase}/${i}/computed`;
+    if (!raw || typeof raw !== 'object') return;
+    const node = raw as { computed?: unknown; children?: unknown };
+    if (node.computed !== undefined && node.computed !== null) {
+      const where = locateJsonPointer(index, pointer);
+      if (typeof node.computed !== 'string') {
+        errors.push({
+          field: pointer,
+          reason: '计算表达式必须是字符串',
+          ...where,
+        });
+      } else if (node.computed.trim()) {
+        const reason = computedExpressionError(node.computed);
+        if (reason)
+          errors.push({
+            field: pointer,
+            reason,
+            ...where,
+          });
+      }
+    }
+    if (Array.isArray(node.children))
+      collectComputedExpressions(
+        node.children,
+        `${pointerBase}/${i}/children`,
+        errors,
+        index,
+      );
+  });
 }
 
 interface RawNode {
