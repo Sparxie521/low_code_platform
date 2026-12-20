@@ -51,9 +51,21 @@ class MaterialRegistry {
     return deleted;
   }
 
-  /** 获取物料 */
+  /**
+   * 获取物料。
+   * - 指定 version 时精确匹配 type@version；
+   * - 未指定 version 时先找无版本注册，再退回该 type 下最近注册的版本化插件
+   *   （R19/RT-04：带 version 注册的插件也要能被预览/属性面板按 type 查到）。
+   */
   get(type: string, version?: string): FormMaterial | undefined {
-    return this.materials.get(this.getKey(type, version));
+    if (version) return this.materials.get(this.getKey(type, version));
+    const exact = this.materials.get(type);
+    if (exact) return exact;
+    let fallback: FormMaterial | undefined;
+    for (const material of this.materials.values()) {
+      if (material.type === type) fallback = material;
+    }
+    return fallback;
   }
 
   /** 获取所有已注册物料 */

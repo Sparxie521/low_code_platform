@@ -3,6 +3,8 @@ import { Button, Form, Typography } from 'antd';
 
 import type { FormSchema } from '@lowcode/dsl-schema';
 
+import { materialRegistry } from '@lowcode/form-designer/utils/materialRegistry';
+import type { MaterialNode } from '@lowcode/form-designer/types/designer';
 import { FIELD_MATERIAL_MAP } from '../materials';
 import type { SelectOption } from '../materials/types';
 import { computeValue } from './compute';
@@ -143,6 +145,23 @@ export function FormRenderer({
       {visibleFields.map((field) => {
         const material = FIELD_MATERIAL_MAP[field.type];
         if (!material) {
+          // RT-04：动态注册的插件物料（带 Runtime）在运行页/审批详情同样按插件组件渲染
+          const plugin = materialRegistry.get(field.type);
+          if (plugin?.Runtime) {
+            const PluginRuntime = plugin.Runtime;
+            const pluginNode = {
+              id: field.name,
+              type: field.type,
+              name: field.name,
+              label: field.label,
+              props: (field.props ?? {}) as MaterialNode['props'],
+            } as MaterialNode;
+            return (
+              <Form.Item key={field.name} name={field.name} label={field.label}>
+                <PluginRuntime node={pluginNode} isMobile={false} />
+              </Form.Item>
+            );
+          }
           return (
             <Typography.Text key={field.name} type="danger">
               未注册的组件：{field.type}

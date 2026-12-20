@@ -32,11 +32,33 @@ interface RawField {
   type?: string;
   required?: boolean;
   visibleWhen?: string;
+  defaultValue?: unknown;
   /** 字段联动规则（show/hide/required/readonly），R26：导出工程必须保留 */
   rules?: RawRule[];
   props?: Record<string, unknown>;
   children?: RawField[];
 }
+
+/** RT-04：导出代码生成支持的内置字段类型（其余视为动态插件字段，降级只读展示） */
+const CODEGEN_KNOWN_TYPES = new Set([
+  'input',
+  'text',
+  'textarea',
+  'number',
+  'inputNumber',
+  'select',
+  'date',
+  'datePicker',
+  'dateRange',
+  'switch',
+  'radio',
+  'checkbox',
+  'slider',
+  'upload',
+  'computed',
+  'group',
+  'grid',
+]);
 
 export interface CodegenResult {
   buffer: Buffer;
@@ -357,6 +379,22 @@ export class CodegenService {
         items.push(`${pad}</Card>`);
         return;
       }
+      // RT-04：动态插件字段（非内置类型）——导出的 React 工程无法携带插件 Runtime，
+      // 降级为只读展示其最新值（如评分 4），且不绑定 Form.Item name（避免被表单值覆盖）
+      if (!CODEGEN_KNOWN_TYPES.has(type)) {
+        const rawProps = (field.props ?? {}) as Record<string, unknown>;
+        const rawValue = rawProps.value ?? field.defaultValue;
+        const valueAttr =
+          rawValue !== undefined && rawValue !== null
+            ? ` value={${JSON.stringify(String(rawValue))}}`
+            : '';
+        items.push(`${pad}<Form.Item label="${labelAttr}">`);
+        items.push(
+          `${pad}  <Input readOnly${valueAttr} placeholder="插件字段 ${escapeJs(type)}（导出降级只读）" />`,
+        );
+        items.push(`${pad}</Form.Item>`);
+        return;
+      }
       // R26：字段联动规则（show/hide → 显隐；required → 动态必填）
       const fieldRules =
         Array.isArray(field.rules) && field.rules.length > 0
@@ -438,6 +476,15 @@ export class CodegenService {
     }
     if (type === 'switch') {
       return '<Switch />';
+    }
+    // RT-04：动态插件字段在导出工程里无法序列化 Runtime，降级为只读展示其 props.value（如评分 4）
+    if (!['input', 'text'].includes(type)) {
+      const rawProps = (field.props ?? {}) as Record<string, unknown>;
+      const pluginValue = rawProps.value ?? field.defaultValue ?? undefined;
+      if (pluginValue !== undefined && pluginValue !== null) {
+        return `<Input readOnly value={${JSON.stringify(String(pluginValue))}} placeholder="插件字段 ${escapeJs(type)}（导出降级只读）" />`;
+      }
+      return `<Input readOnly placeholder="插件字段 ${escapeJs(type)}（导出降级只读）" />`;
     }
     return `<Input placeholder="请输入${label}" />`;
   }

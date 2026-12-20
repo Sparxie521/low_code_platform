@@ -58,6 +58,30 @@ describe('CodegenService', () => {
     expect(nodeTsconfig).toContain('"include": ["vite.config.ts"]');
   });
 
+  it('RT-04：动态插件字段导出降级为只读展示 props.value（不绑定表单 name）', async () => {
+    const service = new CodegenService({} as PrismaService);
+    const result = await service.generateProject({
+      formDsl: {
+        fields: [
+          {
+            type: 'rating-proof',
+            name: 'rating',
+            label: '评分',
+            props: { value: 4 },
+          },
+        ],
+      },
+      flowDsl: inlineFlow,
+    });
+    const JSZip = (await import('jszip')).default;
+    const zip = await JSZip.loadAsync(result.buffer);
+    const formPage = await zip.file('src/FormPage.tsx')!.async('string');
+    expect(formPage).toContain('插件字段 rating-proof');
+    expect(formPage).toContain("value={'4'}");
+    expect(formPage).toContain('readOnly');
+    expect(formPage).not.toContain('name="rating"');
+  });
+
   it('缺少数据源时返回 VALIDATION_ERROR', async () => {
     const service = new CodegenService({} as PrismaService);
     await expect(service.generateProject({})).rejects.toMatchObject({
