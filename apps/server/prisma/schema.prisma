@@ -22,9 +22,29 @@ model User {
   status       String      @default("ACTIVE") // ACTIVE / DISABLED
   departmentId Int?
   department   Department? @relation(fields: [departmentId], references: [id])
+  roleRecord   Role        @relation(fields: [role], references: [code], onDelete: Restrict)
+  assigneeSources AssigneeSource[]
   createdAt    DateTime    @default(now())
 
   @@index([departmentId])
+  @@index([role])
+}
+
+model Role {
+  id    Int    @id @default(autoincrement())
+  code  String @unique
+  name  String
+  users User[]
+}
+
+model AssigneeSource {
+  id     Int    @id @default(autoincrement())
+  code   String @unique
+  name   String
+  userId Int
+  user   User   @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@index([userId])
 }
 
 model FormDefinition {
@@ -67,10 +87,12 @@ model FlowInstance {
   clientMutationId String?  @unique
   startedBy       String?
   archivedAt      DateTime?
+  finishedAt      DateTime?
   createdAt       DateTime  @default(now())
 
   @@index([flowDefId])
   @@index([createdAt])
+  @@index([finishedAt])
 }
 
 model Task {

@@ -8,6 +8,7 @@ import {
   getPendingSyncs,
   clearPendingSyncs,
   type DraftMeta,
+  type PendingSyncRecord,
 } from '../utils/indexeddb';
 
 /** localStorage 草稿恢复键名 */
@@ -145,8 +146,8 @@ export async function clearDraftFull() {
 }
 
 /** 离线时添加待同步记录（clientMutationId 复用，保证补传幂等） */
-export async function queueOfflineSync(fields: unknown[], clientMutationId: string) {
-  await addPendingSync(fields, clientMutationId);
+export async function queueOfflineSync(record: Omit<PendingSyncRecord, 'id' | 'localSeq'>) {
+  await addPendingSync(record);
 }
 
 /** 获取待同步记录 */

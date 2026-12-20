@@ -50,13 +50,15 @@ export interface DraftRecord extends DraftMeta {
   synced: boolean;
 }
 
-export interface PendingSyncRecord {
+export interface PendingSyncRecord extends Pick<DraftMeta, 'formId' | 'revision'> {
   id?: number;
   fields: unknown[];
   timestamp: number;
   localSeq: number;
   /** 幂等键：补传重试必须复用同一个，服务端按键去重（V10） */
   clientMutationId: string;
+  actor?: string;
+  attempted?: boolean;
 }
 
 /** 保存草稿到 IndexedDB */
@@ -100,14 +102,14 @@ export async function clearDraftFromIDB(): Promise<void> {
 }
 
 /** 添加待同步记录（离线编辑时调用），clientMutationId 由调用方生成并持久化 */
-export async function addPendingSync(fields: unknown[], clientMutationId: string): Promise<void> {
+export async function addPendingSync(
+  record: Omit<PendingSyncRecord, 'id' | 'localSeq'>,
+): Promise<void> {
   const store = await getStore(STORE_PENDING, 'readwrite');
   await new Promise<void>((resolve, reject) => {
     const req = store.add({
-      fields,
-      timestamp: Date.now(),
-      localSeq: Date.now(),
-      clientMutationId,
+      ...record,
+      localSeq: record.timestamp,
     });
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);

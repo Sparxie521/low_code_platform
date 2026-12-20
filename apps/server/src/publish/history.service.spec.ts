@@ -19,6 +19,7 @@ describe('HistoryService（R10：六自然月归档 / R25 覆盖）', () => {
       task: { findMany: vi.fn().mockResolvedValue([]) },
       publishedVersion: { findUnique: vi.fn().mockResolvedValue(null) },
       auditLog: { create: vi.fn().mockResolvedValue({}) },
+      $transaction: vi.fn((run: (tx: unknown) => unknown) => run(prisma)),
     };
     accounts = {
       requireAdmin: vi
@@ -40,7 +41,7 @@ describe('HistoryService（R10：六自然月归档 / R25 覆盖）', () => {
     vi.setSystemTime(new Date('2026-12-20T06:00:00.000Z'));
     const result = await service.listInstances({});
     const args = prisma.flowInstance.findMany.mock.calls[0][0];
-    const cutoff = args.where.createdAt.gte as Date;
+    const cutoff = args.where.NOT.OR[0].OR[0].finishedAt.lte as Date;
     expect(cutoff.toISOString()).toBe('2026-06-20T06:00:00.000Z');
     // 180 天会算到 06-23；六自然月是 06-20
     expect(result.cutoff).toBe('2026-06-20T06:00:00.000Z');
@@ -54,7 +55,7 @@ describe('HistoryService（R10：六自然月归档 / R25 覆盖）', () => {
     vi.setSystemTime(new Date('2026-12-01T09:59:59.000Z'));
     await service.listInstances({ scope: 'expired' });
     const args = prisma.flowInstance.findMany.mock.calls[0][0];
-    const cutoff = args.where.createdAt.lt as Date;
+    const cutoff = args.where.OR[0].OR[0].finishedAt.lte as Date;
     expect(cutoff.toISOString()).toBe('2026-06-01T09:59:59.000Z');
     const recordAt = new Date('2026-06-01T10:00:00.000Z');
     expect(recordAt < cutoff).toBe(false); // 尚未满六个月 → 不归档
@@ -84,13 +85,13 @@ describe('HistoryService（R10：六自然月归档 / R25 覆盖）', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-20T06:00:00.000Z'));
     prisma.flowInstance.findMany.mockResolvedValue([{ id: 3 }, { id: 7 }]);
-    prisma.flowInstance.updateMany.mockResolvedValue({ count: 2 });
+    prisma.flowInstance.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await service.archiveExpired('admin');
 
     expect(accounts.requireAdmin).toHaveBeenCalledWith('admin');
     const where = prisma.flowInstance.updateMany.mock.calls[0][0].where;
-    expect((where.createdAt.lt as Date).toISOString()).toBe(
+    expect((where.OR[0].OR[0].finishedAt.lte as Date).toISOString()).toBe(
       '2026-06-20T06:00:00.000Z',
     );
     expect(where.status).toEqual({ not: 'RUNNING' });

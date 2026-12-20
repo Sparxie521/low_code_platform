@@ -23,6 +23,7 @@ export interface PlatformFlow {
   formRef: number;
   version?: number;
   status?: string;
+  createdBy?: string | null;
   dslJson: {
     id?: string;
     name?: string;
@@ -34,8 +35,10 @@ export interface PlatformFlow {
 export interface PlatformForm {
   id: number;
   name: string;
+  revision?: number;
   dslJson: {
     fields?: unknown[];
+    description?: string;
     rules?: unknown[];
     schemaVersion?: string;
   };
@@ -53,6 +56,7 @@ export interface PlatformInstance {
   startedBy?: string | null;
   ccRecords?: unknown[];
   createdAt?: string;
+  finishedAt?: string | null;
   updatedAt?: string;
 }
 

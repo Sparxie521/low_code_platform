@@ -8,6 +8,7 @@ export interface FormTemplate {
   name: string;
   description: string;
   schema: FormSchema;
+  workflow?: 'leave' | 'expense' | 'equipment';
   builtin?: boolean;
   updatedAt?: string;
 }
@@ -127,6 +128,7 @@ export const BUILTIN_TEMPLATES: FormTemplate[] = [
     name: '请假申请',
     description: '请假类型、起止日期、自动计算天数；超过 3 天要求填写工作交接人。',
     schema: LEAVE_SCHEMA,
+    workflow: 'leave',
     builtin: true,
   },
   {
@@ -134,6 +136,7 @@ export const BUILTIN_TEMPLATES: FormTemplate[] = [
     name: '费用报销',
     description: '费用类型、金额、发票张数；金额 ≥ 5000 元时要求填写大额说明。',
     schema: EXPENSE_SCHEMA,
+    workflow: 'expense',
     builtin: true,
   },
   {
@@ -141,6 +144,7 @@ export const BUILTIN_TEMPLATES: FormTemplate[] = [
     name: '设备借用',
     description: '借用时间、设备类型、单价×数量自动算总价；超过 7 天要求填写延期理由。',
     schema: DEVICE_BORROW_SCHEMA,
+    workflow: 'equipment',
     builtin: true,
   },
 ];
@@ -210,6 +214,7 @@ export function duplicateTemplate(
     id,
     name,
     description: source.description,
+    workflow: source.workflow,
     schema: {
       ...(JSON.parse(JSON.stringify(source.schema)) as FormSchema),
       id,

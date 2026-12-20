@@ -1,4 +1,4 @@
-import type { Prisma } from '@prisma/client';
+import type { Prisma, TransferRequest } from '@prisma/client';
 import {
   Injectable,
   type OnModuleDestroy,
@@ -143,8 +143,9 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
         '该转交已处理，不能重复接受',
       );
     }
-    if (request.expiresAt <= new Date()) {
-      await this.expireOne(request.id, request.taskId, request.fromUser);
+    const now = new Date();
+    if (request.expiresAt <= now) {
+      await this.expireOne(request, now);
       throw new ApiError('TRANSFER_EXPIRED', '转交已超时，任务已退回原审批人');
     }
 
@@ -164,7 +165,7 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
 
     const result = await this.mutateTransfer(async (tx) => {
       await tx.transferRequest.update({
-        where: { id: request.id, status: 'PENDING' },
+        where: { id: request.id, status: 'PENDING', expiresAt: { gt: now } },
         data: { status: 'ACCEPTED', respondedAt: new Date() },
       });
       return tx.task.update({
@@ -245,33 +246,44 @@ export class TransfersService implements OnModuleInit, OnModuleDestroy {
   }
 
   async expireOverdue() {
+    const now = new Date();
     const overdue = await this.prisma.transferRequest.findMany({
-      where: { status: 'PENDING', expiresAt: { lt: new Date() } },
+      where: { status: 'PENDING', expiresAt: { lte: now } },
     });
+    let expired = 0;
     for (const request of overdue) {
-      await this.expireOne(request.id, request.taskId, request.fromUser);
+      expired += await this.expireOne(request, now);
     }
-    return { expired: overdue.length };
+    return { expired };
   }
 
-  private async expireOne(
-    transferId: number,
-    taskId: number,
-    fromUser: string,
-  ) {
-    await this.prisma.$transaction(async (tx) => {
-      const current = await tx.transferRequest.findUnique({
-        where: { id: transferId },
+  private async expireOne(request: TransferRequest, now: Date) {
+    return this.prisma.$transaction(async (tx) => {
+      const result = await tx.transferRequest.updateMany({
+        where: { id: request.id, status: 'PENDING', expiresAt: { lte: now } },
+        data: { status: 'EXPIRED', respondedAt: now },
       });
-      if (!current || current.status !== 'PENDING') return;
-      await tx.transferRequest.update({
-        where: { id: transferId },
-        data: { status: 'EXPIRED', respondedAt: new Date() },
-      });
+      if (result.count === 0) return 0;
+
       await tx.task.updateMany({
-        where: { id: taskId, status: 'PENDING_TRANSFER' },
-        data: { assignee: fromUser, status: 'PENDING' },
+        where: { id: request.taskId, status: 'PENDING_TRANSFER' },
+        data: { assignee: request.fromUser, status: 'PENDING' },
       });
+      await tx.auditLog.create({
+        data: {
+          actorId: 'system',
+          action: 'TRANSFER_EXPIRED',
+          objectType: 'task',
+          objectId: String(request.taskId),
+          detail: {
+            fromUser: request.fromUser,
+            toUser: request.toUser,
+            expiresAt: request.expiresAt.toISOString(),
+          },
+          createdAt: now,
+        },
+      });
+      return result.count;
     });
   }
 

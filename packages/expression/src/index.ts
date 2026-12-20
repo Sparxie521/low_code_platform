@@ -120,6 +120,19 @@ function tokenize(source: string): Token[] {
   return tokens;
 }
 
+/** 返回表达式中引用的顶层字段名，忽略字面量和函数名。 */
+export function getExpressionReferences(source: string): string[] {
+  const tokens = tokenize(source);
+  const references = new Set<string>();
+  tokens.forEach((token, index) => {
+    if (token.kind !== 'ident' || token.value === 'true' || token.value === 'false') return;
+    const next = tokens[index + 1];
+    if (next?.kind === 'op' && next.value === '(') return;
+    references.add(token.value.split('.', 1)[0]!);
+  });
+  return [...references];
+}
+
 const BUILT_INS: Record<string, (...args: unknown[]) => unknown> = {
   dateDiff: (a, b) => {
     const start = Date.parse(String(a ?? ''));
@@ -279,8 +292,10 @@ class Parser {
           } while (this.matchOp(','));
           if (!this.matchOp(')')) throw new ExpressionError('函数调用缺少右括号');
         }
-        const fn = BUILT_INS[token.value];
-        if (!fn) throw new ExpressionError(`未知函数：${token.value}`);
+        if (!Object.hasOwn(BUILT_INS, token.value)) {
+          throw new ExpressionError(`未知函数：${token.value}`);
+        }
+        const fn = BUILT_INS[token.value]!;
         return fn(...args);
       }
 

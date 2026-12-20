@@ -38,12 +38,13 @@ describe('TransfersService', () => {
       transferRequest: {
         create: vi.fn(),
         update: vi.fn(),
-        findUnique: vi.fn().mockResolvedValue(transfer()),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       task: {
         update: vi.fn(),
         updateMany: vi.fn(),
       },
+      auditLog: { create: vi.fn() },
     };
     prisma = {
       task: {
@@ -247,12 +248,18 @@ describe('TransfersService', () => {
         code: 'TRANSFER_EXPIRED',
       });
       // expireOne 会把申请置为 EXPIRED 并把任务退回原审批人
-      expect(tx.transferRequest.update).toHaveBeenCalledWith(
+      expect(tx.transferRequest.updateMany).toHaveBeenCalledWith(
         expect.objectContaining({
           data: expect.objectContaining({ status: 'EXPIRED' }),
         }),
       );
       expect(tx.task.updateMany).toHaveBeenCalled();
+      expect(tx.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          action: 'TRANSFER_EXPIRED',
+          objectId: '1',
+        }),
+      });
     });
 
     it('原任务状态已变化时返回 TRANSFER_STATE_CONFLICT', async () => {
@@ -352,28 +359,17 @@ describe('TransfersService', () => {
       const result = await service.expireOverdue();
       expect(result.expired).toBe(2);
       expect(tx.task.updateMany).toHaveBeenCalledTimes(2);
-      expect(tx.transferRequest.update).toHaveBeenCalledTimes(2);
+      expect(tx.transferRequest.updateMany).toHaveBeenCalledTimes(2);
     });
 
     it('并发下已被处理（非 PENDING）时不重复退回', async () => {
       prisma.transferRequest.findMany.mockResolvedValue([transfer({ id: 9 })]);
-      tx.transferRequest.findUnique.mockResolvedValue(
-        transfer({ id: 9, status: 'ACCEPTED' }),
-      );
+      tx.transferRequest.updateMany.mockResolvedValue({ count: 0 });
 
       const result = await service.expireOverdue();
-      expect(result.expired).toBe(1);
-      expect(tx.transferRequest.update).not.toHaveBeenCalled();
+      expect(result.expired).toBe(0);
       expect(tx.task.updateMany).not.toHaveBeenCalled();
-    });
-
-    it('申请已被删除时安全跳过', async () => {
-      prisma.transferRequest.findMany.mockResolvedValue([transfer({ id: 9 })]);
-      tx.transferRequest.findUnique.mockResolvedValue(null);
-
-      const result = await service.expireOverdue();
-      expect(result.expired).toBe(1);
-      expect(tx.task.updateMany).not.toHaveBeenCalled();
+      expect(tx.auditLog.create).not.toHaveBeenCalled();
     });
   });
 });

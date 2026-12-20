@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 
 import { AccountsService } from '../accounts/accounts.service';
 import { ApiError } from '../common/api-error';
@@ -34,6 +35,28 @@ interface SaveDraftInput {
   baseRevision?: number;
 }
 
+export async function insertFormDraft(
+  tx: Prisma.TransactionClient,
+  name: string,
+  dsl: Prisma.InputJsonObject,
+  createdBy: string,
+  checksum: string,
+) {
+  const form = await tx.formDefinition.create({
+    data: { name, dslJson: dsl, createdBy },
+  });
+  await tx.formVersion.create({
+    data: {
+      formId: form.id,
+      version: form.version,
+      dslJson: dsl,
+      checksum,
+      createdBy,
+    },
+  });
+  return form;
+}
+
 @Injectable()
 export class FormsService {
   constructor(
@@ -64,22 +87,13 @@ export class FormsService {
       scope: 'forms.create',
       body: { name: data.name, dsl, checksum, createdBy: actor.username },
       execute: async (tx) => {
-        const form = await tx.formDefinition.create({
-          data: {
-            name: data.name.trim(),
-            dslJson: dsl as never,
-            createdBy: actor.username,
-          },
-        });
-        await tx.formVersion.create({
-          data: {
-            formId: form.id,
-            version: form.version,
-            dslJson: dsl as never,
-            checksum,
-            createdBy: actor.username,
-          },
-        });
+        const form = await insertFormDraft(
+          tx,
+          data.name.trim(),
+          dsl,
+          actor.username,
+          checksum,
+        );
         return {
           id: form.id,
           revision: form.version,

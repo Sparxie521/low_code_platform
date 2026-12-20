@@ -24,7 +24,7 @@ interface DslNode {
   type: string;
   name?: string;
   assignees?: string[];
-  assignee?: { value?: string };
+  assignee?: { source?: string; value?: string };
   countersign?: {
     policy?: {
       mode?: string;
@@ -110,10 +110,19 @@ export class EngineService {
       ? (dsl.nodes || []).find((n) => n.id === nextNodeId)
       : undefined;
 
-    if (!nextNodeId || nextNodeId === 'end' || !nextNode) {
+    if (
+      !nextNodeId ||
+      !nextNode ||
+      nextNode.type === 'end' ||
+      nextNodeId === 'end'
+    ) {
       return tx.flowInstance.update({
         where: { id: instanceId },
-        data: { currentNode: 'end', status: 'COMPLETED' },
+        data: {
+          currentNode: nextNode?.id ?? 'end',
+          status: 'COMPLETED',
+          finishedAt: new Date(),
+        },
       });
     }
 
@@ -160,13 +169,25 @@ export class EngineService {
   }
 
   private async openApprovalNode(
-    tx: Pick<PrismaService, 'flowInstance' | 'task'>,
+    tx: Pick<
+      PrismaService,
+      'flowInstance' | 'task' | 'user' | 'assigneeSource'
+    >,
     instanceId: number,
     node: DslNode,
     nodeBatches: Record<string, number>,
   ) {
     const nextNodeId = node.id;
-    const rawAssignees = node.assignees || node.assignee?.value || ['admin'];
+    const configured = node.assignee;
+    const rawAssignees =
+      configured?.value &&
+      ['role', 'department', 'catalog'].includes(configured.source ?? '')
+        ? await this.resolveApprovalAssignee(
+            tx,
+            configured.source!,
+            configured.value,
+          )
+        : node.assignees || configured?.value || ['admin'];
     const assignees = [
       ...new Set(Array.isArray(rawAssignees) ? rawAssignees : [rawAssignees]),
     ];
@@ -195,6 +216,36 @@ export class EngineService {
     }
 
     return { message: '流转成功', nextNodeId };
+  }
+
+  private async resolveApprovalAssignee(
+    tx: Pick<PrismaService, 'user' | 'assigneeSource'>,
+    source: string,
+    value: string,
+  ) {
+    const user =
+      source === 'catalog'
+        ? (
+            await tx.assigneeSource.findUnique({
+              where: { code: value },
+              include: { user: true },
+            })
+          )?.user
+        : await tx.user.findFirst({
+            where: {
+              status: 'ACTIVE',
+              ...(source === 'role'
+                ? { role: value }
+                : { department: { code: value } }),
+            },
+            orderBy: { id: 'asc' },
+          });
+    if (user?.status !== 'ACTIVE') {
+      throw new ApiError('VALIDATION_ERROR', '审批人来源没有匹配到有效用户', [
+        { field: 'assignee', reason: value },
+      ]);
+    }
+    return user.username;
   }
 
   // ==========================================
@@ -385,7 +436,11 @@ export class EngineService {
       });
       const withdrawn = await tx.flowInstance.update({
         where: { id },
-        data: { status: 'WITHDRAWN', currentNode: null },
+        data: {
+          status: 'WITHDRAWN',
+          currentNode: null,
+          finishedAt: new Date(),
+        },
       });
       await tx.auditLog.create({
         data: {
@@ -817,6 +872,7 @@ export class EngineService {
               data: {
                 status: 'REJECTED',
                 closedBatches: closedBatches as never,
+                finishedAt: new Date(),
               },
             });
           }

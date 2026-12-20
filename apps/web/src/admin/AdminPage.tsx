@@ -15,6 +15,7 @@ import {
   message,
 } from 'antd';
 import type { TableProps } from 'antd';
+import { CatalogPanel } from './CatalogPanel';
 
 import { ApiClientError } from '../api/errors';
 import {
@@ -541,6 +542,25 @@ export function AdminPage() {
                     pagination={false}
                   />
                 </Space>
+              ),
+            },
+            {
+              key: 'roles',
+              label: '角色管理',
+              children: (
+                <CatalogPanel kind="roles" actor={adminUser} users={users} onChange={refresh} />
+              ),
+            },
+            {
+              key: 'assignee-sources',
+              label: '审批人来源',
+              children: (
+                <CatalogPanel
+                  kind="assignee-sources"
+                  actor={adminUser}
+                  users={users}
+                  onChange={refresh}
+                />
               ),
             },
             {

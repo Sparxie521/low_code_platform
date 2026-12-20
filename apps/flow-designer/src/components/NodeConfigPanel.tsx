@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   APPROVAL_NODE_TYPES,
   ASSIGNEE_SOURCE_META,
@@ -16,13 +16,9 @@ import {
   type RejectConfig,
   type RejectTargetType,
 } from '../dsl';
-import {
-  DEPARTMENTS,
-  ROLES,
-  USERS,
-  describeAssignee,
-} from '../data/orgMock';
-import { getFormFields } from '../config';
+import { DEPARTMENTS, ROLES, USERS, describeAssignee } from '../data/orgMock';
+import { getApiBase, getFormFields } from '../config';
+import { requestJSON } from '../api/errors';
 
 interface Props {
   node: FlowCanvasNode;
@@ -36,6 +32,9 @@ const ASSIGNEE_SOURCES = Object.entries(ASSIGNEE_SOURCE_META) as [
   AssigneeSource,
   { label: string; hint: string },
 ][];
+const STATIC_SOURCES = ASSIGNEE_SOURCES.filter(
+  ([source]) => source !== 'department' && source !== 'catalog',
+);
 
 const DEFAULT_COUNTERSIGN: CountersignConfig = {
   assignees: [],
@@ -64,13 +63,7 @@ const FIELD_TYPE_LABEL: Record<string, string> = {
  * - 会签节点：会签模式 + 多个会签来源 + 字段权限
  * - 排他网关：展示出线与默认分支状态，分支条件在连线上配置
  */
-export default function NodeConfigPanel({
-  node,
-  nodes,
-  edges,
-  onChange,
-  onClose,
-}: Props) {
+export default function NodeConfigPanel({ node, nodes, edges, onChange, onClose }: Props) {
   const { nodeType, label, assignee, fieldPermissions = [] } = node.data;
   const meta = NODE_TYPE_META[nodeType];
   const isUserTask = nodeType === 'userTask';
@@ -83,6 +76,38 @@ export default function NodeConfigPanel({
   const [csValue, setCsValue] = useState('');
   const [ccSource, setCcSource] = useState<AssigneeSource>('user');
   const [ccValue, setCcValue] = useState('');
+  const [catalog, setCatalog] = useState<{
+    roles: { value: string; label: string }[];
+    departments: { code: string | null; name: string }[];
+    sources: { code: string; name: string }[];
+    users: { username: string; realName?: string; status: string }[];
+  }>();
+
+  useEffect(() => {
+    if (!isUserTask) return;
+    const api = getApiBase();
+    const controller = new AbortController();
+    const get = <T,>(route: string) =>
+      requestJSON<T>(`${api}/api/${route}`, { signal: controller.signal });
+    void Promise.all([
+      get<{ value: string; label: string }[]>('roles'),
+      get<{ code: string | null; name: string }[]>('departments'),
+      get<{ code: string; name: string }[]>('assignee-sources'),
+      get<{ username: string; realName?: string; status: string }[]>('users'),
+    ])
+      .then(([roles, departments, sources, users]) => {
+        if (!controller.signal.aborted) setCatalog({ roles, departments, sources, users });
+      })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [isUserTask]);
+
+  const sourceChoices =
+    assignee?.source === 'department'
+      ? catalog?.departments
+      : assignee?.source === 'catalog'
+        ? catalog?.sources
+        : undefined;
 
   const readonlyFields = new Map(fieldPermissions.map((p) => [p.field, p.readonly]));
 
@@ -167,10 +192,7 @@ export default function NodeConfigPanel({
 
   const ancestorIds = getAncestorIds(node.id, edges);
   const upstreamNodes = nodes.filter(
-    (n) =>
-      ancestorIds.has(n.id) &&
-      n.data.nodeType !== 'start' &&
-      n.data.nodeType !== 'end',
+    (n) => ancestorIds.has(n.id) && n.data.nodeType !== 'start' && n.data.nodeType !== 'end',
   );
   const hasPrevious = edges.some((e) => e.target === node.id);
 
@@ -191,10 +213,7 @@ export default function NodeConfigPanel({
 
       <label className="config-field">
         <span className="config-label">节点名称</span>
-        <input
-          value={label}
-          onChange={(e) => onChange(node.id, { label: e.target.value })}
-        />
+        <input value={label} onChange={(e) => onChange(node.id, { label: e.target.value })} />
       </label>
 
       {isApproval ? (
@@ -265,9 +284,14 @@ export default function NodeConfigPanel({
                     <div key={`${a.source}-${a.value ?? ''}-${index}`} className="cs-assignee-row">
                       <span>
                         {index + 1}. {describeAssignee(a)}
-                        <span className="cs-source-tag">{ASSIGNEE_SOURCE_META[a.source].label}</span>
+                        <span className="cs-source-tag">
+                          {ASSIGNEE_SOURCE_META[a.source].label}
+                        </span>
                       </span>
-                      <button className="link danger" onClick={() => removeCountersignAssignee(index)}>
+                      <button
+                        className="link danger"
+                        onClick={() => removeCountersignAssignee(index)}
+                      >
                         移除
                       </button>
                     </div>
@@ -283,7 +307,7 @@ export default function NodeConfigPanel({
                     setCsValue('');
                   }}
                 >
-                  {ASSIGNEE_SOURCES.map(([source, m]) => (
+                  {STATIC_SOURCES.map(([source, m]) => (
                     <option key={source} value={source}>
                       {m.label}
                     </option>
@@ -347,7 +371,7 @@ export default function NodeConfigPanel({
             <>
               <div className="config-section-title">审批人</div>
               <div className="assignee-source-list">
-                {ASSIGNEE_SOURCES.map(([source, m]) => (
+                {(catalog ? ASSIGNEE_SOURCES : STATIC_SOURCES).map(([source, m]) => (
                   <label key={source} className="assignee-source">
                     <input
                       type="radio"
@@ -364,17 +388,28 @@ export default function NodeConfigPanel({
               {assignee?.source === 'user' && (
                 <label className="config-field">
                   <span className="config-label">选择用户</span>
-                  <select value={assignee.value ?? ''} onChange={(e) => setAssigneeValue(e.target.value)}>
+                  <select
+                    value={assignee.value ?? ''}
+                    onChange={(e) => setAssigneeValue(e.target.value)}
+                  >
                     <option value="">-- 请选择 --</option>
-                    {DEPARTMENTS.map((d) => (
-                      <optgroup key={d.id} label={d.name}>
-                        {USERS.filter((u) => u.deptId === d.id).map((u) => (
-                          <option key={u.id} value={u.id}>
-                            {u.name}
-                          </option>
+                    {catalog
+                      ? catalog.users
+                          .filter((user) => user.status === 'ACTIVE')
+                          .map((user) => (
+                            <option key={user.username} value={user.username}>
+                              {user.realName ?? user.username}
+                            </option>
+                          ))
+                      : DEPARTMENTS.map((d) => (
+                          <optgroup key={d.id} label={d.name}>
+                            {USERS.filter((u) => u.deptId === d.id).map((u) => (
+                              <option key={u.id} value={u.id}>
+                                {u.name}
+                              </option>
+                            ))}
+                          </optgroup>
                         ))}
-                      </optgroup>
-                    ))}
                   </select>
                 </label>
               )}
@@ -382,13 +417,44 @@ export default function NodeConfigPanel({
               {assignee?.source === 'role' && (
                 <label className="config-field">
                   <span className="config-label">选择角色</span>
-                  <select value={assignee.value ?? ''} onChange={(e) => setAssigneeValue(e.target.value)}>
+                  <select
+                    value={assignee.value ?? ''}
+                    onChange={(e) => setAssigneeValue(e.target.value)}
+                  >
                     <option value="">-- 请选择 --</option>
-                    {ROLES.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}（{r.id}）
-                      </option>
-                    ))}
+                    {catalog
+                      ? catalog.roles.map((r) => (
+                          <option key={r.value} value={r.value}>
+                            {r.label}（{r.value}）
+                          </option>
+                        ))
+                      : ROLES.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}（{r.id}）
+                          </option>
+                        ))}
+                  </select>
+                </label>
+              )}
+
+              {sourceChoices && (
+                <label className="config-field">
+                  <span className="config-label">
+                    {assignee?.source === 'department' ? '选择部门' : '选择审批人来源'}
+                  </span>
+                  <select
+                    value={assignee?.value ?? ''}
+                    onChange={(event) => setAssigneeValue(event.target.value)}
+                  >
+                    <option value="">-- 请选择 --</option>
+                    {sourceChoices.map(
+                      (option) =>
+                        option.code && (
+                          <option key={option.code} value={option.code}>
+                            {option.name}（{option.code}）
+                          </option>
+                        ),
+                    )}
                   </select>
                 </label>
               )}
@@ -452,9 +518,7 @@ export default function NodeConfigPanel({
                       checked={readonly}
                       onChange={(e) => toggleField(f.name, e.target.checked)}
                     />
-                    <span className={readonly ? 'ro' : 'rw'}>
-                      {readonly ? '只读' : '可编辑'}
-                    </span>
+                    <span className={readonly ? 'ro' : 'rw'}>{readonly ? '只读' : '可编辑'}</span>
                   </label>
                 </div>
               );
@@ -496,7 +560,7 @@ export default function NodeConfigPanel({
                                 target,
                                 nodeId:
                                   target === 'node'
-                                    ? reject.nodeId ?? upstreamNodes[0]?.id
+                                    ? (reject.nodeId ?? upstreamNodes[0]?.id)
                                     : undefined,
                               })
                             }
@@ -526,7 +590,8 @@ export default function NodeConfigPanel({
                   )}
 
                   <div className="assignee-resolved">
-                    驳回后实例回到 RUNNING，发起人可修改后重新提交。驳回目标只能选当前节点上游路径上的节点。
+                    驳回后实例回到
+                    RUNNING，发起人可修改后重新提交。驳回目标只能选当前节点上游路径上的节点。
                   </div>
                 </>
               )}
@@ -543,9 +608,7 @@ export default function NodeConfigPanel({
           </div>
 
           {ccTo.length === 0 ? (
-            <div className="assignee-resolved warning">
-              尚未配置抄送人，导出校验会失败。
-            </div>
+            <div className="assignee-resolved warning">尚未配置抄送人，导出校验会失败。</div>
           ) : (
             <div className="cs-assignee-list">
               {ccTo.map((a, index) => (
@@ -570,7 +633,7 @@ export default function NodeConfigPanel({
                 setCcValue('');
               }}
             >
-              {ASSIGNEE_SOURCES.map(([source, m]) => (
+              {STATIC_SOURCES.map(([source, m]) => (
                 <option key={source} value={source}>
                   {m.label}
                 </option>
@@ -633,7 +696,8 @@ export default function NodeConfigPanel({
           <div className="config-section-title">分支配置</div>
           <div className="assignee-resolved">
             当前出线 {gatewayOuts.length} 条，默认分支 {gatewayDefaults.length} 条。
-            点击画布上的连线配置条件表达式或设为默认分支；排他网关按出线顺序匹配，必须且只能有 1 条默认分支。
+            点击画布上的连线配置条件表达式或设为默认分支；排他网关按出线顺序匹配，必须且只能有 1
+            条默认分支。
           </div>
         </>
       ) : (
