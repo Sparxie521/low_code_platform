@@ -138,7 +138,13 @@ function toFormSchema(form: PlatformForm): FormSchema {
  */
 export function MySQLRuntimePage() {
   const [users, setUsers] = useState<PlatformUser[]>([]);
-  const [currentUser, setCurrentUser] = useState('u-1001');
+  const [currentUser, setCurrentUser] = useState<string>(() => {
+    try {
+      return localStorage.getItem('workspace_current_user') || 'u-1001';
+    } catch {
+      return 'u-1001';
+    }
+  });
   const [flows, setFlows] = useState<PlatformFlow[]>([]);
   const [forms, setForms] = useState<Record<number, PlatformForm>>({});
   const [flowId, setFlowId] = useState<number | undefined>(undefined);
@@ -589,6 +595,11 @@ export function MySQLRuntimePage() {
                 label: user.realName ? `${user.realName}（${user.username}）` : user.username,
               }))}
               onChange={(value) => {
+                try {
+                  localStorage.setItem('workspace_current_user', value);
+                } catch {
+                  // 忽略本地存储失败
+                }
                 setCurrentUser(value);
                 setDetail(null);
               }}

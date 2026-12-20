@@ -1,299 +1,533 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Button,
   Card,
   Col,
   Descriptions,
+  Empty,
   Input,
   List,
   Row,
   Select,
   Space,
+  Spin,
   Tag,
   Timeline,
   Typography,
   message,
-  Empty,
 } from 'antd';
+import type { FormSchema } from '@lowcode/dsl-schema';
 
-import { DEVICE_BORROW_SCHEMA } from '../model/examples';
+import { ApiClientError } from '../api/errors';
+import {
+  actPlatformTask,
+  getPlatformDetail,
+  getPlatformForm,
+  getPlatformTodo,
+  listPlatformFlows,
+  listPlatformUsers,
+  type PlatformAction,
+  type PlatformDetail,
+  type PlatformFlow,
+  type PlatformForm,
+  type PlatformTodoTask,
+  type PlatformUser,
+} from '../api/platform';
 import { FormRenderer } from '../renderer/FormRenderer';
 
 const { Text } = Typography;
 
-interface PublishedApp {
-  id: string;
-  name: string;
-  description?: string;
-}
+const DEFAULT_USER = 'u-1001';
+/** 与「申请与审批」页签共用当前身份（localStorage），两个页签默认都从 u-1001 开始 */
+const STORAGE_USER_KEY = 'workspace_current_user';
 
-interface TodoItem {
-  id: string;
-  title: string;
-  applicant: string;
-  node: string;
-  countersign?: { approved: number; total: number };
-  submittedAt: string;
-  status: 'pending' | 'approved' | 'rejected';
-}
-
-const DEFAULT_APPS: PublishedApp[] = [
-  { id: 'device-borrow', name: '设备借用审批', description: '价值 5 万以下导师审批，5 万以上走院系领导' },
-  { id: 'leave', name: '请假审批', description: '3 天以内导师批，超过 3 天需要院系领导' },
-  { id: 'expense', name: '费用报销', description: '500 以内导师，500-2000 财务主管，2000+ 院长' },
-];
-
-const INITIAL_TODOS: TodoItem[] = [
-  {
-    id: 'INS-2026-001',
-    title: '设备借用申请 · 投影仪',
-    applicant: '尉贺',
-    node: '导师审批',
-    submittedAt: '11-08 10:24',
-    status: 'pending',
-  },
-  {
-    id: 'INS-2026-002',
-    title: '设备借用申请 · 示波器',
-    applicant: '宗美旭',
-    node: '会签（管理员 + 设备负责人）',
-    countersign: { approved: 2, total: 3 },
-    submittedAt: '11-08 09:12',
-    status: 'pending',
-  },
-  {
-    id: 'INS-2026-003',
-    title: '设备借用申请 · 3D 打印机',
-    applicant: '于宏越',
-    node: '院系审批',
-    submittedAt: '11-07 16:40',
-    status: 'approved',
-  },
-];
-
-const STATUS_TAG: Record<TodoItem['status'], { color: string; text: string }> = {
-  pending: { color: 'gold', text: '待审批' },
-  approved: { color: 'green', text: '已通过' },
-  rejected: { color: 'red', text: '已驳回' },
+const INSTANCE_STATUS: Record<string, { color: string; text: string }> = {
+  RUNNING: { color: 'gold', text: '审批中' },
+  COMPLETED: { color: 'green', text: '已完成' },
+  REJECTED: { color: 'red', text: '已驳回' },
+  WITHDRAWN: { color: 'default', text: '已撤销' },
 };
 
-/** 待办中心 + 审批详情 */
-export function TodoPage() {
-  const [apps] = useState<PublishedApp[]>(DEFAULT_APPS);
-  const [todos, setTodos] = useState<TodoItem[]>(INITIAL_TODOS);
-  const [activeId, setActiveId] = useState<string | null>(INITIAL_TODOS[1]?.id ?? null);
-  const [loading, setLoading] = useState(false);
-  const [launching, setLaunching] = useState(false);
-  const active = todos.find((item) => item.id === activeId) ?? null;
+const TASK_STATUS: Record<string, { color: string; text: string }> = {
+  PENDING: { color: 'gold', text: '待处理' },
+  PENDING_TRANSFER: { color: 'purple', text: '转交中' },
+  APPROVED: { color: 'green', text: '已同意' },
+  REJECTED: { color: 'red', text: '已驳回' },
+  ABSTAINED: { color: 'blue', text: '已弃权' },
+  CANCELLED: { color: 'default', text: '已取消' },
+};
 
-  const refreshTodo = async () => {
-    setLoading(true);
-    await new Promise((r) => setTimeout(r, 400));
-    // 随机打乱待办顺序模拟"刷新"
-    setTodos([...todos].sort(() => Math.random() - 0.5));
-    setLoading(false);
-    message.success('已从后端同步最新待办');
-  };
+const ACTION_TEXT: Record<PlatformAction, string> = {
+  APPROVED: '同意',
+  REJECTED: '驳回',
+  ABSTAINED: '弃权',
+};
 
-  const handleLaunchInstance = async (appId: string) => {
-    const app = apps.find((a) => a.id === appId);
-    if (!app) return;
-    setLaunching(true);
-    await new Promise((r) => setTimeout(r, 300));
-    const fresh: TodoItem = {
-      id: `INS-${Date.now().toString().slice(-8)}`,
-      title: `${app.name} · 新申请`,
-      applicant: '当前用户',
-      node: '导师审批',
-      submittedAt: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-      status: 'pending',
-    };
-    setTodos([fresh, ...todos]);
-    setActiveId(fresh.id);
-    setLaunching(false);
-    message.success(`已发起 ${app.name}，可在列表顶部查看`);
-  };
-
-  return (
-    <Row gutter={16}>
-      {/* 左侧：待办列表 */}
-      <Col xs={24} lg={10}>
-        <Card
-          size="small"
-          title="我的待办"
-          extra={
-            <Space size={8}>
-              <Space.Compact style={{ width: 280 }}>
-                <Select
-                  size="small"
-                  placeholder="选择应用发起申请"
-                  style={{ flex: 1 }}
-                  options={apps.map((a) => ({ value: a.id, label: a.name }))}
-                  onChange={(id) => {
-                    if (id) void handleLaunchInstance(id);
-                  }}
-                  loading={launching}
-                />
-                <Button
-                  size="small"
-                  title="用第一个应用快速发起"
-                  onClick={() => {
-                    const first = apps[0];
-                    if (first) void handleLaunchInstance(first.id);
-                  }}
-                  loading={launching}
-                >
-                  发起
-                </Button>
-              </Space.Compact>
-              <Button
-                size="small"
-                onClick={() => void refreshTodo()}
-                loading={loading}
-                title="从后端刷新"
-              >
-                刷新
-              </Button>
-            </Space>
-          }
-        >
-          {todos.length === 0 ? (
-            <Empty description="暂无待办" image={Empty.PRESENTED_IMAGE_SIMPLE} />
-          ) : (
-            <List
-              size="small"
-              dataSource={todos}
-              renderItem={(item) => {
-                const status = STATUS_TAG[item.status];
-                return (
-                  <List.Item
-                    style={{
-                      cursor: 'pointer',
-                      background: item.id === activeId ? '#f0f7ff' : undefined,
-                    }}
-                    onClick={() => setActiveId(item.id)}
-                  >
-                    <List.Item.Meta
-                      title={
-                        <Space size={8}>
-                          <Text strong>{item.title}</Text>
-                          <Tag color={status.color}>{status.text}</Tag>
-                          {item.countersign ? (
-                            <Tag color="blue">
-                              会签 {item.countersign.approved}/{item.countersign.total} 已同意
-                            </Tag>
-                          ) : null}
-                        </Space>
-                      }
-                      description={`${item.applicant} · ${item.node} · ${item.submittedAt}`}
-                    />
-                  </List.Item>
-                );
-              }}
-            />
-          )}
-        </Card>
-      </Col>
-
-      {/* 右侧：审批详情 */}
-      <Col xs={24} lg={14}>
-        {active ? (
-          <ApprovalDetail todo={active} />
-        ) : (
-          <Card size="small">
-            <Text type="secondary">左边选一条待办看详情</Text>
-          </Card>
-        )}
-      </Col>
-    </Row>
-  );
+function errorText(error: unknown): string {
+  return error instanceof ApiClientError ? error.toDisplay() : String(error);
 }
 
-function ApprovalDetail({ todo }: { todo: TodoItem }) {
+function taskKey(task: PlatformTodoTask): string {
+  return task.taskId ?? String(task.id);
+}
+
+function formatTime(value?: string | null): string {
+  if (!value) return '—';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString('zh-CN', { hour12: false });
+}
+
+/** MySQL 返回的表单 DSL 只有 fields / rules，补上 FormRenderer 需要的壳 */
+function toFormSchema(form: PlatformForm): FormSchema {
+  const dsl = form.dslJson ?? {};
+  const schema = {
+    schemaVersion: dsl.schemaVersion ?? 'v1-draft',
+    id: `platform-form-${form.id}`,
+    name: form.name,
+    fields: Array.isArray(dsl.fields) ? dsl.fields : [],
+    ...(Array.isArray(dsl.rules) && dsl.rules.length ? { rules: dsl.rules } : {}),
+  };
+  return schema as unknown as FormSchema;
+}
+
+/**
+ * 待办中心 + 审批详情（真实 MySQL 待办）
+ *
+ * 数据全部来自 MySQL 后端（经 Web 代理 /platform-api）：
+ * - 待办：GET /api/my-todo?assignee=<当前身份>（含有效代理范围内的代理待办 delegated=true）
+ * - 详情：GET /api/instances/:id（实例、任务、表单快照、发布版本）
+ * - 审批：POST /api/tasks/:id/act（同意 / 驳回 / 弃权 + 审批意见，写入审计）
+ */
+export function TodoPage() {
+  const [users, setUsers] = useState<PlatformUser[]>([]);
+  const [currentUser, setCurrentUser] = useState<string>(() => {
+    try {
+      return localStorage.getItem(STORAGE_USER_KEY) || DEFAULT_USER;
+    } catch {
+      return DEFAULT_USER;
+    }
+  });
+  const [todos, setTodos] = useState<PlatformTodoTask[]>([]);
+  const [flows, setFlows] = useState<PlatformFlow[]>([]);
+  const [forms, setForms] = useState<Record<number, PlatformForm>>({});
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [detail, setDetail] = useState<PlatformDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [comment, setComment] = useState('');
+  const [offline, setOffline] = useState<string | null>(null);
+
+  const seqRef = useRef(0);
+  const detailSeqRef = useRef(0);
+
+  const userLabel = useCallback(
+    (username?: string | null) => {
+      if (!username) return '—';
+      const user = users.find((item) => item.username === username);
+      return user?.realName ? `${user.realName}（${username}）` : username;
+    },
+    [users],
+  );
+
+  const loadDetail = useCallback(async (instanceId: number) => {
+    const seq = detailSeqRef.current + 1;
+    detailSeqRef.current = seq;
+    setDetailLoading(true);
+    try {
+      const next = await getPlatformDetail(instanceId);
+      if (seq === detailSeqRef.current) setDetail(next);
+    } catch (error) {
+      if (seq === detailSeqRef.current) {
+        message.error(errorText(error));
+        setDetail(null);
+      }
+    } finally {
+      if (seq === detailSeqRef.current) setDetailLoading(false);
+    }
+  }, []);
+
+  const refresh = useCallback(async (user: string) => {
+    const seq = seqRef.current + 1;
+    seqRef.current = seq;
+    setLoading(true);
+    try {
+      // 真实 MySQL 待办：taskId / title / nodeName / applicant / formData / delegated
+      const rows = await getPlatformTodo(user);
+      if (seq !== seqRef.current) return;
+      setTodos(
+        rows.map((task) => ({
+          ...task,
+          title: task.title ?? `申请 #${task.instanceId}`,
+          nodeName: task.nodeName ?? task.nodeId,
+        })),
+      );
+      setOffline(null);
+    } catch (error) {
+      if (seq !== seqRef.current) return;
+      setTodos([]);
+      setSelectedKey(null);
+      setDetail(null);
+      setOffline(errorText(error));
+    } finally {
+      if (seq === seqRef.current) setLoading(false);
+    }
+  }, []);
+
+  // 挂载：加载身份列表 + 流程/表单元数据（用于详情只读回显）
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const [userList, flowList] = await Promise.all([listPlatformUsers(), listPlatformFlows()]);
+        if (cancelled) return;
+        setUsers(userList);
+        setFlows(flowList);
+        setCurrentUser((previous) =>
+          userList.length > 0 && !userList.some((user) => user.username === previous)
+            ? userList[0]!.username
+            : previous,
+        );
+        const loaded: Record<number, PlatformForm> = {};
+        await Promise.all(
+          [...new Set(flowList.map((flow) => flow.formRef))].map(async (formRef) => {
+            try {
+              loaded[formRef] = await getPlatformForm(formRef);
+            } catch {
+              // 元数据读不到时详情退化为 JSON 展示
+            }
+          }),
+        );
+        if (!cancelled) setForms(loaded);
+      } catch (error) {
+        if (!cancelled) setOffline(errorText(error));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    void refresh(currentUser);
+  }, [currentUser, refresh]);
+
+  // 选中的待办被处理后自动选下一条；首次加载自动选第一条
+  useEffect(() => {
+    if (todos.length === 0) {
+      if (selectedKey !== null) {
+        setSelectedKey(null);
+        setDetail(null);
+      }
+      return;
+    }
+    if (selectedKey && todos.some((item) => taskKey(item) === selectedKey)) return;
+    if (selectedKey) {
+      setSelectedKey(null);
+      setDetail(null);
+      return;
+    }
+    const first = todos[0]!;
+    setSelectedKey(taskKey(first));
+    void loadDetail(first.instanceId);
+  }, [todos, selectedKey, loadDetail]);
+
+  const activeTodo = useMemo(
+    () => todos.find((item) => taskKey(item) === selectedKey) ?? null,
+    [todos, selectedKey],
+  );
+
+  const detailSchema = useMemo(() => {
+    if (!detail) return undefined;
+    const flow = flows.find((item) => item.id === detail.instance.flowDefId);
+    const form = flow ? forms[flow.formRef] : undefined;
+    return form ? toFormSchema(form) : undefined;
+  }, [detail, flows, forms]);
+
+  const nodeNameOf = useCallback(
+    (nodeId?: string | null): string => {
+      if (!nodeId) return '—';
+      const snapshot = detail?.flowSnapshot ?? detail?.instance.flowSnapshot;
+      return snapshot?.nodes?.find((node) => node.id === nodeId)?.name ?? nodeId;
+    },
+    [detail],
+  );
+
+  const selectTask = (task: PlatformTodoTask) => {
+    setSelectedKey(taskKey(task));
+    setComment('');
+    void loadDetail(task.instanceId);
+  };
+
+  const handleUserChange = (value: string) => {
+    try {
+      localStorage.setItem(STORAGE_USER_KEY, value);
+    } catch {
+      // 忽略本地存储失败
+    }
+    detailSeqRef.current += 1;
+    setSelectedKey(null);
+    setDetail(null);
+    setDetailLoading(false);
+    setTodos([]);
+    setComment('');
+    setCurrentUser(value);
+  };
+
+  const handleAct = async (action: PlatformAction) => {
+    if (!activeTodo) return;
+    setBusy(true);
+    try {
+      await actPlatformTask({
+        taskId: activeTodo.taskId ?? activeTodo.id,
+        actor: currentUser,
+        action,
+        comment: comment.trim() || undefined,
+      });
+      message.success(`已${ACTION_TEXT[action]}`);
+      setComment('');
+      // 已处理的待办立即从列表移除，刷新后自动选下一条
+      setTodos((previous) => previous.filter((item) => taskKey(item) !== taskKey(activeTodo)));
+      setSelectedKey(null);
+      setDetail(null);
+      await refresh(currentUser);
+    } catch (error) {
+      message.error(errorText(error));
+      // 冲突/越权等错误后以服务端为准重新拉取
+      await refresh(currentUser);
+    } finally {
+      setBusy(false);
+    }
+  };
 
   return (
     <Space direction="vertical" size={12} style={{ width: '100%' }}>
-      <Card
-        size="small"
-        title={`${todo.title}（${todo.id}）`}
-        extra={
-          todo.countersign ? (
-            <Tag color="blue">会签中</Tag>
-          ) : todo.status === 'pending' ? (
-            <Tag color="gold">待审批</Tag>
-          ) : todo.status === 'approved' ? (
-            <Tag color="green">已通过</Tag>
-          ) : (
-            <Tag color="red">已驳回</Tag>
-          )
-        }
-      >
-        <Descriptions
-          size="small"
-          column={2}
-          items={[
-            { key: 'applicant', label: '发起人', children: todo.applicant },
-            { key: 'node', label: '当前节点', children: todo.node },
-            { key: 'time', label: '提交时间', children: todo.submittedAt },
-            {
-              key: 'progress',
-              label: '会签进度',
-              children: todo.countersign
-                ? `${todo.countersign.approved} / ${todo.countersign.total} 已同意`
-                : '—',
-            },
-          ]}
+      {offline ? (
+        <Alert
+          type="warning"
+          showIcon
+          message="没连上 MySQL 后端（/platform-api）"
+          description={`请确认 apps/server（3001）与 MySQL 已启动；待办数据来自真实数据库，不再展示静态演示数据。${offline}`}
         />
-      </Card>
+      ) : null}
 
-      <Card size="small" title="申请内容（只读）">
-        <FormRenderer schema={DEVICE_BORROW_SCHEMA} readOnly />
-      </Card>
+      <Row gutter={16}>
+        {/* 左侧：真实 MySQL 待办列表 */}
+        <Col xs={24} lg={10}>
+          <Card
+            size="small"
+            title="我的待办"
+            extra={
+              <Space size={8} wrap>
+                <Select
+                  size="small"
+                  style={{ width: 190 }}
+                  value={currentUser}
+                  options={users.map((user) => ({
+                    value: user.username,
+                    label: user.realName ? `${user.realName}（${user.username}）` : user.username,
+                  }))}
+                  onChange={handleUserChange}
+                  aria-label="当前身份"
+                />
+                <Button
+                  size="small"
+                  onClick={() => void refresh(currentUser)}
+                  loading={loading}
+                  title="从 MySQL 重新拉取待办"
+                >
+                  刷新
+                </Button>
+              </Space>
+            }
+          >
+            <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
+              {userLabel(currentUser)} 的 MySQL 待办（GET /platform-api/api/my-todo）·
+              发起申请请到「申请与审批」页签
+            </Text>
+            {todos.length === 0 ? (
+              <Empty
+                description={loading ? '正在加载待办…' : '当前身份暂无待办'}
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+              />
+            ) : (
+              <List
+                size="small"
+                dataSource={todos}
+                renderItem={(task) => (
+                  <List.Item
+                    style={{
+                      cursor: 'pointer',
+                      background: taskKey(task) === selectedKey ? '#f0f7ff' : undefined,
+                    }}
+                    onClick={() => selectTask(task)}
+                  >
+                    <List.Item.Meta
+                      title={
+                        <Space size={8} wrap>
+                          <Text strong>{task.title}</Text>
+                          <Tag color="gold">{task.nodeName}</Tag>
+                          <Tag>实例 #{task.instanceId}</Tag>
+                          {task.delegated ? <Tag color="purple">代理待办</Tag> : null}
+                        </Space>
+                      }
+                      description={`发起人 ${userLabel(task.applicant)} · 提交 ${formatTime(task.createdAt)} · 任务 #${taskKey(task)}${
+                        task.batch > 1 ? ` · 第 ${task.batch} 批` : ''
+                      }`}
+                    />
+                  </List.Item>
+                )}
+              />
+            )}
+          </Card>
+        </Col>
 
-      <Card size="small" title="审批流转">
-        <Timeline
-          items={[
-            { color: 'green', children: `${todo.applicant} 提交申请 · ${todo.submittedAt}` },
-            {
-              color: todo.countersign ? 'blue' : 'gray',
-              children: todo.countersign
-                ? `会签节点 · 已同意 ${todo.countersign.approved} / ${todo.countersign.total}`
-                : '导师审批 · 待处理',
-            },
-            { color: 'gray', children: '结束' },
-          ]}
-        />
-      </Card>
+        {/* 右侧：真实实例详情 + 审批操作 */}
+        <Col xs={24} lg={14}>
+          {detailLoading && !detail ? (
+            <Card size="small">
+              <Space>
+                <Spin size="small" />
+                <Text type="secondary">正在加载详情…</Text>
+              </Space>
+            </Card>
+          ) : null}
+          {detail ? (
+            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              <Card
+                size="small"
+                title={`实例 #${detail.instance.id} · ${detail.flowSnapshot?.name ?? '申请详情'}`}
+                extra={
+                  <Space size={6}>
+                    {activeTodo ? <Tag color="gold">待我审批</Tag> : null}
+                    <Tag color={INSTANCE_STATUS[detail.instance.status]?.color ?? 'default'}>
+                      {INSTANCE_STATUS[detail.instance.status]?.text ?? detail.instance.status}
+                    </Tag>
+                  </Space>
+                }
+              >
+                <Descriptions
+                  size="small"
+                  column={2}
+                  items={[
+                    {
+                      key: 'applicant',
+                      label: '发起人',
+                      children: userLabel(detail.instance.startedBy),
+                    },
+                    {
+                      key: 'node',
+                      label: '当前节点',
+                      children: nodeNameOf(detail.instance.currentNode),
+                    },
+                    {
+                      key: 'time',
+                      label: '提交时间',
+                      children: formatTime(detail.instance.createdAt),
+                    },
+                    {
+                      key: 'version',
+                      label: '发布版本',
+                      children:
+                        detail.publishedVersion?.version ?? detail.instance.flowVersion ?? '—',
+                    },
+                    { key: 'flow', label: '流程', children: `#${detail.instance.flowDefId}` },
+                    {
+                      key: 'mytask',
+                      label: '我的任务',
+                      children: activeTodo
+                        ? `#${taskKey(activeTodo)} · ${userLabel(activeTodo.assignee)}${
+                            activeTodo.delegated
+                              ? `（代理，委托人 ${userLabel(activeTodo.assignee)}）`
+                              : ''
+                          }`
+                        : '—',
+                    },
+                  ]}
+                />
+              </Card>
 
-      {todo.status === 'pending' && (
-        <Card size="small" title="审批操作">
-          <Input.TextArea
-            rows={3}
-            placeholder="审批意见（可空）"
-            value={comment}
-            onChange={(event) => setComment(event.target.value)}
-          />
-          <Space style={{ marginTop: 12 }}>
-            <Button
-              type="primary"
-              onClick={() => {
-                message.success('已同意');
-              }}
-            >
-              同意
-            </Button>
-            <Button
-              danger
-              onClick={() => {
-                message.warning('已驳回');
-              }}
-            >
-              驳回
-            </Button>
-          </Space>
-        </Card>
-      )}
+              <Card size="small" title="申请内容（只读）">
+                {detailSchema ? (
+                  <FormRenderer
+                    key={detail.instance.id}
+                    schema={detailSchema}
+                    readOnly
+                    hideSubmit
+                    initialValues={detail.instance.formSnapshot ?? {}}
+                  />
+                ) : (
+                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap' }}>
+                    {JSON.stringify(detail.instance.formSnapshot ?? {}, null, 2)}
+                  </pre>
+                )}
+              </Card>
+
+              <Card size="small" title="审批流转">
+                <Timeline
+                  items={detail.tasks.map((task) => ({
+                    key: task.id,
+                    color:
+                      task.status === 'REJECTED'
+                        ? 'red'
+                        : task.status === 'APPROVED'
+                          ? 'green'
+                          : task.status === 'PENDING'
+                            ? 'blue'
+                            : 'gray',
+                    children: `${nodeNameOf(task.nodeId)} · ${userLabel(task.assignee)} · ${
+                      TASK_STATUS[task.status]?.text ?? task.status
+                    }${task.comment ? ` · 意见：${task.comment}` : ''} · 第 ${task.batch} 批`,
+                  }))}
+                />
+              </Card>
+
+              {activeTodo ? (
+                <Card
+                  size="small"
+                  title={
+                    activeTodo.delegated
+                      ? `审批操作（代理 ${userLabel(activeTodo.assignee)}）`
+                      : '审批操作'
+                  }
+                >
+                  <Input.TextArea
+                    rows={3}
+                    placeholder="审批意见（可空）"
+                    value={comment}
+                    onChange={(event) => setComment(event.target.value)}
+                  />
+                  <Space style={{ marginTop: 12 }} wrap>
+                    <Button
+                      type="primary"
+                      loading={busy}
+                      onClick={() => void handleAct('APPROVED')}
+                    >
+                      同意
+                    </Button>
+                    <Button danger loading={busy} onClick={() => void handleAct('REJECTED')}>
+                      驳回
+                    </Button>
+                    <Button loading={busy} onClick={() => void handleAct('ABSTAINED')}>
+                      弃权
+                    </Button>
+                  </Space>
+                  <Text type="secondary" style={{ display: 'block', marginTop: 8 }}>
+                    同意 / 驳回 / 弃权会真实调用 MySQL 后端 act 接口（x-user-id: {currentUser}
+                    ），成功后自动刷新待办。
+                  </Text>
+                </Card>
+              ) : null}
+            </Space>
+          ) : !detailLoading ? (
+            <Card size="small">
+              <Text type="secondary">左边选一条待办看详情</Text>
+            </Card>
+          ) : null}
+        </Col>
+      </Row>
     </Space>
   );
 }
