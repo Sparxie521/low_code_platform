@@ -625,3 +625,119 @@ test('运行页（MySQL）：发起人撤销申请', async ({ page }) => {
     page.locator('.ant-list-item').filter({ hasText: `实例 #${instance.id}` }),
   ).toHaveCount(0);
 });
+
+test('待办事项（R07）：真实 MySQL 待办 → 详情只读 → 页面同意 → 状态回写', async ({
+  page,
+  request,
+}) => {
+  // 先通过 API 造一笔真实待办：u-4001 发起 → u-1001 的待办
+  const reason = `R07 待办验收 ${Date.now()}`;
+  const started = await request.post('/platform-api/api/instances', {
+    headers: { 'x-user-id': 'u-4001' },
+    data: { flowDefId: 1, formData: { days: 2, reason }, clientMutationId: randomUUID() },
+  });
+  expect(started.status()).toBe(201);
+  const instance = (await started.json()) as { id: number };
+
+  // 打开主站「待办事项」：必须真的请求 /platform-api/api/my-todo
+  await page.goto('/');
+  const todoResp = page.waitForResponse(
+    (response) =>
+      response.url().includes('/platform-api/api/my-todo?assignee=') &&
+      response.request().method() === 'GET',
+  );
+  await page.getByRole('tab', { name: '待办事项', exact: true }).click();
+  const todoResponse = await todoResp;
+  expect(todoResponse.status()).toBe(200);
+  expect(new URL(todoResponse.url()).searchParams.get('assignee')).toBe('u-1001');
+
+  const listCard = page.locator('.ant-card').filter({ hasText: '我的待办' }).first();
+  await expect(listCard).toBeVisible();
+  const row = page
+    .locator('.ant-list-item')
+    .filter({ hasText: `实例 #${instance.id}` })
+    .first();
+  await expect(row).toBeVisible();
+  await expect(row).toContainText('主管审批');
+  await expect(row).toContainText('u-4001');
+  // 不再出现旧静态演示数据
+  await expect(page.getByText('INS-2026-001')).toHaveCount(0);
+  await expect(page.getByText(/示波器/)).toHaveCount(0);
+
+  // 点开 → 详情来自 MySQL：只读表单回显 + 流转时间轴 + 审批按钮
+  const detailResp = page.waitForResponse(
+    (response) =>
+      response.url().endsWith(`/platform-api/api/instances/${instance.id}`) &&
+      response.request().method() === 'GET',
+  );
+  await row.click();
+  expect((await detailResp).status()).toBe(200);
+  await expect(page.getByText('申请内容（只读）')).toBeVisible();
+  await expect(page.getByText('审批流转')).toBeVisible();
+  await expect(
+    page.locator('.ant-form-item').filter({ hasText: '请假原因' }).locator('textarea'),
+  ).toHaveValue(reason);
+  const contentCard = page.locator('.ant-card').filter({ hasText: '申请内容（只读）' });
+  await expect(contentCard.getByRole('button', { name: /提\s*交/ })).toHaveCount(0);
+
+  // 页面同意：走真实 act 接口 + 审批意见
+  const actionCard = page.locator('.ant-card').filter({ hasText: '审批操作' }).last();
+  await actionCard.locator('textarea').fill('R07 页面同意');
+  await expect(actionCard.getByRole('button', { name: /同\s*意/ })).toBeVisible();
+  await expect(actionCard.getByRole('button', { name: /驳\s*回/ })).toBeVisible();
+  const acted = page.waitForResponse(
+    (response) =>
+      response.url().includes('/platform-api/api/tasks/') &&
+      response.url().endsWith('/act') &&
+      response.request().method() === 'POST',
+  );
+  await actionCard.getByRole('button', { name: /同\s*意/ }).click();
+  expect((await acted).status()).toBe(201);
+
+  // 服务端状态回写：实例完成、意见落库、待办从列表消失
+  await expect
+    .poll(
+      async () => {
+        const res = await page.request.get(`/platform-api/api/instances/${instance.id}`);
+        return ((await res.json()) as { instance: { status: string } }).instance.status;
+      },
+      { timeout: 10000 },
+    )
+    .toBe('COMPLETED');
+  const detail = (await (
+    await page.request.get(`/platform-api/api/instances/${instance.id}`)
+  ).json()) as {
+    tasks: { comment?: string; status: string }[];
+    logs: { action?: string; detail?: { comment?: string } }[];
+  };
+  expect(detail.tasks[0]?.status).toBe('APPROVED');
+  expect(detail.tasks[0]?.comment).toBe('R07 页面同意');
+  expect(
+    detail.logs.some(
+      (log) => log.action === 'TASK_APPROVAL' && log.detail?.comment === 'R07 页面同意',
+    ),
+  ).toBe(true);
+  await expect(
+    page.locator('.ant-list-item').filter({ hasText: `实例 #${instance.id}` }),
+  ).toHaveCount(0);
+
+  // 切换身份：u-4001（申请人）没有待办 → 空状态，证明列表随身份来自 MySQL
+  const identitySelect = page
+    .locator('.ant-card')
+    .filter({ hasText: '我的待办' })
+    .first()
+    .locator('.ant-select')
+    .first();
+  await identitySelect.click();
+  const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  await expect(dropdown).toBeVisible();
+  const switched = page.waitForResponse(
+    (response) =>
+      response.url().includes('/platform-api/api/my-todo?assignee=u-4001') &&
+      response.request().method() === 'GET',
+  );
+  await dropdown.locator('.ant-select-item-option').filter({ hasText: 'u-4001' }).first().click();
+  await expect(dropdown).toBeHidden();
+  expect((await switched).status()).toBe(200);
+  await expect(page.getByText('当前身份暂无待办')).toBeVisible();
+});
