@@ -17,7 +17,7 @@ import { isContainerType } from '../utils/tree';
 
 const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
   const dispatch = useDispatch();
-  const { selectedId } = useSelector((s: RootState) => s.designer);
+  const selected = useSelector((s: RootState) => s.designer.selectedId === field.id);
   const isContainer = isContainerType(field.type);
   const children = field.children ?? [];
 
@@ -59,7 +59,7 @@ const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
       }}
       style={{
         position: 'relative',
-        border: selectedId === field.id ? '2px solid #1890ff' : '1px dashed #e0e0e0',
+        border: selected ? '2px solid #1890ff' : '1px dashed #e0e0e0',
         padding: 8,
         marginBottom: 8,
         background: isContainer ? (isOver ? '#e6f7ff' : '#fafafa') : '#fff',
@@ -95,7 +95,7 @@ const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
         <FormRenderer node={field} disabled />
       )}
 
-      {selectedId === field.id && (
+      {selected && (
         <div
           style={{
             position: 'absolute',

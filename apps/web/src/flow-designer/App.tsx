@@ -248,6 +248,9 @@ export default function App() {
           method: 'POST',
           body: { name: next.name, form: boundForm, flow: { ...next, version: newVersion } },
         });
+        if (window.parent !== window) {
+          window.parent.postMessage({ type: 'flow-designer:published' }, window.location.origin);
+        }
         setSaveMsg(`已发布「${next.name}」`);
         setPublishOpen(false);
         return;
@@ -265,6 +268,9 @@ export default function App() {
         method: 'POST',
         body: { formId, flowId: newId, appKey: `flow:${newId}` },
       });
+      if (window.parent !== window) {
+        window.parent.postMessage({ type: 'flow-designer:published' }, window.location.origin);
+      }
       setSaveMsg(`已发布「${next.name}」`);
       setPublishOpen(false);
     } catch (e) {

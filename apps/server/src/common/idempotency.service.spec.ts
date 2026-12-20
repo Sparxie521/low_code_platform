@@ -13,8 +13,8 @@ describe('IdempotencyService', () => {
     tx = {
       idempotencyRecord: {
         findUnique: vi.fn(),
-        create: vi.fn().mockResolvedValue({}),
-        update: vi.fn().mockResolvedValue({}),
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
     };
     prisma = {
@@ -37,7 +37,7 @@ describe('IdempotencyService', () => {
 
     expect(result).toEqual({ ok: true });
     expect(execute).toHaveBeenCalledTimes(1);
-    expect(tx.idempotencyRecord.create).not.toHaveBeenCalled();
+    expect(tx.idempotencyRecord.createMany).not.toHaveBeenCalled();
   });
 
   it('首次请求创建幂等记录并回写响应', async () => {
@@ -52,10 +52,10 @@ describe('IdempotencyService', () => {
     });
 
     expect(result).toEqual({ id: 5, version: 1 });
-    expect(tx.idempotencyRecord.create).toHaveBeenCalledWith({
+    expect(tx.idempotencyRecord.createMany).toHaveBeenCalledWith({
       data: expect.objectContaining({ key: 'mut-1', scope: 'forms.create' }),
     });
-    expect(tx.idempotencyRecord.update).toHaveBeenCalledWith({
+    expect(tx.idempotencyRecord.updateMany).toHaveBeenCalledWith({
       where: { key: 'mut-1' },
       data: { response: { id: 5, version: 1 } },
     });
@@ -90,12 +90,21 @@ describe('IdempotencyService', () => {
       body: { name: 'same' },
       execute: vi.fn().mockResolvedValue(first),
     });
-    const storedHash = tx.idempotencyRecord.create.mock.calls[0][0].data
+    const storedHash = tx.idempotencyRecord.createMany.mock.calls[0][0].data
       .requestHash as string;
     expect(storedHash).not.toBe(hash);
 
-    tx.idempotencyRecord.findUnique.mockResolvedValue({
+    tx.idempotencyRecord.createMany.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: {
+        driverAdapterError: {
+          cause: { constraint: { index: 'IdempotencyRecord_key_key' } },
+        },
+      },
+    });
+    prisma.idempotencyRecord.findUnique.mockResolvedValue({
       key: 'mut-2',
+      scope: 'forms.update',
       requestHash: storedHash,
       response: first,
     });
@@ -113,8 +122,13 @@ describe('IdempotencyService', () => {
   });
 
   it('同键不同体返回 IDEMPOTENCY_CONFLICT（H10）', async () => {
-    tx.idempotencyRecord.findUnique.mockResolvedValue({
+    tx.idempotencyRecord.createMany.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: 'key' },
+    });
+    prisma.idempotencyRecord.findUnique.mockResolvedValue({
       key: 'mut-3',
+      scope: 'publish',
       requestHash: 'other-hash',
       response: { id: 1 },
     });
@@ -139,15 +153,16 @@ describe('IdempotencyService', () => {
       body: { taskId: 1, action: 'APPROVED' },
       execute: vi.fn().mockResolvedValue(winner),
     });
-    const realHash = tx.idempotencyRecord.create.mock.calls[0][0].data
+    const realHash = tx.idempotencyRecord.createMany.mock.calls[0][0].data
       .requestHash as string;
 
-    prisma.$transaction.mockRejectedValueOnce({
+    tx.idempotencyRecord.createMany.mockRejectedValueOnce({
       code: 'P2002',
       meta: { target: 'IdempotencyRecord_key_key' },
     });
     prisma.idempotencyRecord.findUnique.mockResolvedValue({
       key: 'mut-4',
+      scope: 'task.act',
       requestHash: realHash,
       response: winner,
     });
@@ -163,7 +178,7 @@ describe('IdempotencyService', () => {
   });
 
   it('并发冲突但先到者请求体不同时返回 IDEMPOTENCY_CONFLICT', async () => {
-    prisma.$transaction.mockRejectedValueOnce({
+    tx.idempotencyRecord.createMany.mockRejectedValueOnce({
       code: 'P2002',
       meta: { target: 'IdempotencyRecord_key_key' },
     });
@@ -183,16 +198,15 @@ describe('IdempotencyService', () => {
     ).rejects.toMatchObject({ code: 'IDEMPOTENCY_CONFLICT' });
   });
 
-  it('P2002 但冲突字段不是 key 时原样抛出', async () => {
+  it('业务执行期间的 P2002 原样抛出', async () => {
     const error = { code: 'P2002', meta: { target: 'other_unique' } };
-    prisma.$transaction.mockRejectedValueOnce(error);
 
     await expect(
       service.run({
         key: 'mut-6',
         scope: 'publish',
         body: {},
-        execute: vi.fn(),
+        execute: vi.fn().mockRejectedValue(error),
       }),
     ).rejects.toBe(error);
     expect(prisma.idempotencyRecord.findUnique).not.toHaveBeenCalled();
@@ -200,7 +214,7 @@ describe('IdempotencyService', () => {
 
   it('P2002 但查不到先到者时原样抛出', async () => {
     const error = { code: 'P2002', meta: { target: 'key' } };
-    prisma.$transaction.mockRejectedValueOnce(error);
+    tx.idempotencyRecord.createMany.mockRejectedValueOnce(error);
     prisma.idempotencyRecord.findUnique.mockResolvedValue(null);
 
     await expect(
@@ -235,11 +249,16 @@ describe('IdempotencyService', () => {
       body: { a: 1 },
       execute: vi.fn().mockResolvedValue({}),
     });
-    const realHash = tx.idempotencyRecord.create.mock.calls[0][0].data
+    const realHash = tx.idempotencyRecord.createMany.mock.calls[0][0].data
       .requestHash as string;
 
-    tx.idempotencyRecord.findUnique.mockResolvedValue({
+    tx.idempotencyRecord.createMany.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: 'key' },
+    });
+    prisma.idempotencyRecord.findUnique.mockResolvedValue({
       key: 'mut-9',
+      scope: 'publish',
       requestHash: realHash,
       response: null,
     });

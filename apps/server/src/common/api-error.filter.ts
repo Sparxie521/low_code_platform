@@ -5,6 +5,7 @@ import {
   Catch,
   type ExceptionFilter,
   HttpException,
+  Logger,
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 
@@ -53,6 +54,8 @@ function isDependencyUnavailable(err: unknown): boolean {
  */
 @Catch()
 export class ApiExceptionFilter implements ExceptionFilter {
+  private readonly logger = new Logger(ApiExceptionFilter.name);
+
   catch(exception: unknown, host: ArgumentsHost): void {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
@@ -98,8 +101,8 @@ export class ApiExceptionFilter implements ExceptionFilter {
       status = 503;
       code = 'SERVICE_UNAVAILABLE';
       message = ERROR_DEFS.SERVICE_UNAVAILABLE.message;
-    } else if (exception instanceof Error) {
-      message = exception.message || ERROR_DEFS.INTERNAL_ERROR.message;
+    } else {
+      this.logger.error(`Unhandled error for request ${requestId}`, exception);
     }
 
     if (code === 'RATE_LIMITED') {

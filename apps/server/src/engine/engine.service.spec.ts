@@ -62,7 +62,7 @@ describe('EngineService', () => {
         findUnique: vi.fn(),
         findMany: vi.fn().mockResolvedValue([]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
-        create: vi.fn().mockResolvedValue({ id: 1 }),
+        createMany: vi.fn().mockResolvedValue({ count: 1 }),
       },
       flowInstance: {
         create: vi.fn(),
@@ -78,6 +78,7 @@ describe('EngineService', () => {
       auditLog: { create: vi.fn().mockResolvedValue({}) },
     };
     prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       delegation: { findMany: vi.fn().mockResolvedValue([]) },
       auditLog: { findMany: vi.fn().mockResolvedValue([]) },
       task: { findMany: vi.fn(), findUnique: vi.fn() },
@@ -211,8 +212,10 @@ describe('EngineService', () => {
       expect(created.status).toBe('RUNNING');
       expect(created.startedBy).toBe('u-1001');
       // 会签两人 → 两条任务
-      expect(tx.task.create).toHaveBeenCalledTimes(2);
-      expect(tx.task.create.mock.calls[0][0].data.assignee).toBe('u-1001');
+      expect(tx.task.createMany.mock.calls[0][0].data).toHaveLength(2);
+      expect(tx.task.createMany.mock.calls[0][0].data[0].assignee).toBe(
+        'u-1001',
+      );
     });
 
     it('有发布指针时使用发布快照并固定版本号', async () => {
@@ -338,7 +341,9 @@ describe('EngineService', () => {
       tx.flowInstance.findUnique.mockResolvedValue(runningInstance());
 
       await service.startProcess(6, { days: 5 });
-      expect(tx.task.create.mock.calls[0][0].data.assignee).toBe('u-1001');
+      expect(tx.task.createMany.mock.calls[0][0].data[0].assignee).toBe(
+        'u-1001',
+      );
     });
 
     it('条件都不命中时走默认出口', async () => {
@@ -364,7 +369,9 @@ describe('EngineService', () => {
       tx.flowInstance.findUnique.mockResolvedValue(runningInstance());
 
       await service.startProcess(6, { days: 1 });
-      expect(tx.task.create.mock.calls[0][0].data.assignee).toBe('u-2001');
+      expect(tx.task.createMany.mock.calls[0][0].data[0].assignee).toBe(
+        'u-2001',
+      );
     });
 
     it('条件表达式求值异常时降级为默认出口', async () => {
@@ -390,7 +397,9 @@ describe('EngineService', () => {
       tx.flowInstance.findUnique.mockResolvedValue(runningInstance());
 
       await service.startProcess(6, { days: 1 });
-      expect(tx.task.create.mock.calls[0][0].data.assignee).toBe('u-2001');
+      expect(tx.task.createMany.mock.calls[0][0].data[0].assignee).toBe(
+        'u-2001',
+      );
     });
 
     it('排他网关自动透传（递归跳过）', async () => {
@@ -420,7 +429,7 @@ describe('EngineService', () => {
           tx.flowInstance.update.mock.calls.length - 1
         ][0];
       expect(lastUpdate.data.currentNode).toBe('t1');
-      expect(tx.task.create).toHaveBeenCalledTimes(1);
+      expect(tx.task.createMany).toHaveBeenCalledTimes(1);
     });
 
     it('抄送节点写入 ccRecords 后继续流转', async () => {
@@ -477,7 +486,9 @@ describe('EngineService', () => {
       tx.flowInstance.findUnique.mockResolvedValue(runningInstance());
 
       await service.startProcess(6, { days: 1 });
-      expect(tx.task.create.mock.calls[0][0].data.assignee).toBe('u-3001');
+      expect(tx.task.createMany.mock.calls[0][0].data[0].assignee).toBe(
+        'u-3001',
+      );
     });
 
     it('直接连到 end 时实例标记为 COMPLETED', async () => {
@@ -499,40 +510,31 @@ describe('EngineService', () => {
       const update = tx.flowInstance.update.mock.calls[0][0];
       expect(update.data.status).toBe('COMPLETED');
       expect(update.data.currentNode).toBe('end');
-      expect(tx.task.create).not.toHaveBeenCalled();
+      expect(tx.task.createMany).not.toHaveBeenCalled();
     });
   });
 
   describe('getMyTodo', () => {
     it('指定审批人时按 assignee 过滤', async () => {
-      prisma.task.findMany.mockResolvedValue([{ id: 1 }]);
       await service.getMyTodo('u-1001');
-      expect(prisma.task.findMany.mock.calls[0][0].where).toEqual({
-        status: 'PENDING',
-        assignee: { in: ['u-1001'] },
-      });
+      const ownership = prisma.$queryRaw.mock.calls[0][1];
+      expect(ownership.sql).toContain('t.assignee IN');
+      expect(ownership.values).toContain('u-1001');
     });
 
     it('all 表示全部待办', async () => {
-      prisma.task.findMany.mockResolvedValue([]);
       await service.getMyTodo('all');
-      expect(prisma.task.findMany.mock.calls[0][0].where).toEqual({
-        status: 'PENDING',
-      });
+      expect(prisma.$queryRaw.mock.calls[0][1].values).toEqual([]);
     });
   });
 
   it('代理待办只包含匹配的流程范围并附带展示字段', async () => {
-    prisma.delegation.findMany.mockResolvedValue([
-      { principalId: 'u-1002', scope: 'flow:6' },
-    ]);
-    prisma.task.findMany.mockResolvedValue([
-      pendingTask({ assignee: 'u-1002' }),
-      pendingTask({ id: 2, assignee: 'u-1002', instanceId: 200 }),
-    ]);
-    prisma.flowInstance.findMany.mockResolvedValue([
-      runningInstance(),
-      runningInstance({ id: 200, flowDefId: 7 }),
+    prisma.$queryRaw.mockResolvedValue([
+      {
+        ...pendingTask({ assignee: 'u-1002' }),
+        flowJson: JSON.stringify(baseFlow()),
+        formJson: JSON.stringify({ days: 5 }),
+      },
     ]);
     expect(await service.getMyTodo('u-1001')).toEqual([
       expect.objectContaining({
@@ -542,6 +544,9 @@ describe('EngineService', () => {
         delegated: true,
       }),
     ]);
+    expect(prisma.$queryRaw.mock.calls[0][1].sql).toContain(
+      "CONCAT('flow:', i.flowDefId)",
+    );
   });
 
   it('仅发起人可撤销，撤销关闭待办和转交并写审计', async () => {
@@ -827,16 +832,21 @@ describe('EngineService', () => {
         });
         const nextNodeId = target === 'initiator' ? 'start' : 'earlier';
         expect(result).toMatchObject({ nextNodeId });
-        expect(tx.task.create).toHaveBeenCalledWith({
-          data: expect.objectContaining({
-            nodeId: nextNodeId,
-            assignee: target === 'initiator' ? 'u-3001' : 'u-1002',
-            batch: target === 'initiator' ? 2 : 4,
-          }),
+        expect(tx.task.createMany).toHaveBeenCalledWith({
+          data: [
+            expect.objectContaining({
+              nodeId: nextNodeId,
+              assignee: target === 'initiator' ? 'u-3001' : 'u-1002',
+              batch: target === 'initiator' ? 2 : 4,
+            }),
+          ],
         });
         expect(tx.flowInstance.update).toHaveBeenCalledWith({
           where: { id: 100 },
-          data: { closedBatches: { t1: [2] } },
+          data: expect.objectContaining({
+            closedBatches: { t1: [2] },
+            currentNode: nextNodeId,
+          }),
         });
       },
     );

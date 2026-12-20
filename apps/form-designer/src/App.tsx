@@ -5,7 +5,7 @@ import { HTML5Backend } from 'react-dnd-html5-backend';
 import { Layout, Tabs, message } from 'antd';
 import { useSelector } from 'react-redux';
 import { store, type RootState, loadDraftFull } from './store';
-import { loadFields } from './store/designerSlice';
+import { clearHistory, loadFields } from './store/designerSlice';
 import type { MaterialNode } from './types/designer';
 import { Toolbar } from './components/Toolbar';
 import { ComponentPanel } from './components/ComponentPanel';
@@ -81,8 +81,11 @@ function FlowDesignerTab() {
   useEffect(() => {
     const handler = (event: MessageEvent) => {
       if (event.origin !== flowOrigin) return;
+      if (event.source !== iframeRef.current?.contentWindow) return;
       if (event.data?.type === 'flow-designer:ready') {
         setFlowReady(true);
+      } else if (event.data?.type === 'flow-designer:published') {
+        store.dispatch(clearHistory());
       }
     };
     window.addEventListener('message', handler);
@@ -244,7 +247,7 @@ export default function App() {
 
   return (
     <Provider store={store}>
-      <DndProvider backend={HTML5Backend}>
+      <DndProvider backend={HTML5Backend} context={window}>
         <Layout style={{ height: '100vh' }}>
           {activeTab === 'form' && <Toolbar />}
           <div style={{ background: '#fff', padding: '0 24px', borderBottom: '1px solid #f0f0f0' }}>

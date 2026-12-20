@@ -117,7 +117,8 @@ export function FormDesignerWidget() {
 
   return (
     <Provider store={store}>
-      <DndProvider backend={HTML5Backend}>
+      {/* Keep one manager for this window across StrictMode effect replays and autosave renders. */}
+      <DndProvider backend={HTML5Backend} context={window}>
         <div style={{ height: '100%', display: 'flex', flexDirection: 'column' }}>
           <Toolbar />
           <Layout style={{ flex: 1, minHeight: 0 }}>

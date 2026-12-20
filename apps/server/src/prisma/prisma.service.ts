@@ -32,9 +32,16 @@ function connectionFromEnv() {
 export class PrismaService extends PrismaClient implements OnModuleInit {
   constructor() {
     const connection = connectionFromEnv();
+    const configuredLimit = Number(process.env.DB_POOL_SIZE);
+    const connectionLimit =
+      Number.isSafeInteger(configuredLimit) && configuredLimit > 0
+        ? configuredLimit
+        : 10;
     const adapter = new PrismaMariaDb({
       ...connection,
       allowPublicKeyRetrieval: true,
+      connectionLimit,
+      minimumIdle: Math.min(connectionLimit, 8),
     });
     super({ adapter });
   }

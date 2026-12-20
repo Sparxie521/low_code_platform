@@ -61,6 +61,10 @@ describe('A02 H13–H15 isolated HTTP error contract', () => {
     });
     expect(Number.isNaN(Date.parse(response.body.error.timestamp))).toBe(false);
     expect(response.headers['x-request-id']).toBe(`a02-${path}`);
+    if (status === 500)
+      expect(response.body.error.message).not.toContain(
+        'A02 internal error fixture',
+      );
     if (status === 429)
       expect(Number(response.headers['retry-after'])).toBeGreaterThan(0);
   });

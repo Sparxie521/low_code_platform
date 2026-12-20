@@ -133,6 +133,14 @@ function toFormSchema(form: PlatformForm): FormSchema {
   return schema as unknown as FormSchema;
 }
 
+async function loadFlowForm(flow: PlatformFlow): Promise<PlatformForm> {
+  const published = await getPlatformPublishedCurrent(flow.id);
+  if (published?.formSnapshot && Array.isArray(published.formSnapshot.fields)) {
+    return { id: flow.formRef, name: flow.name, dslJson: published.formSnapshot };
+  }
+  return getPlatformForm(flow.formRef);
+}
+
 /**
  * 运行页（MySQL / Prisma 版）：发起、待办、已办、详情、审批、转交全部走 /platform-api。
  * 身份通过 x-user-id 传给 apps/server（3001），数据落 MySQL。
@@ -147,9 +155,8 @@ export function MySQLRuntimePage() {
     }
   });
   const [flows, setFlows] = useState<PlatformFlow[]>([]);
-  const [forms, setForms] = useState<Record<number, PlatformForm>>({});
-  /** 已发布快照（key=flowId）：填报页/详情优先用它而不是草稿字段（R22） */
-  const [publishedForms, setPublishedForms] = useState<Record<number, PlatformForm>>({});
+  const [applyForm, setApplyForm] = useState<{ flowId: number; form: PlatformForm }>();
+  const [detailForm, setDetailForm] = useState<{ flowId: number; form: PlatformForm }>();
   const [flowId, setFlowId] = useState<number | undefined>(undefined);
   const [todos, setTodos] = useState<PlatformTodoTask[]>([]);
   const [done, setDone] = useState<PlatformDoneRow[]>([]);
@@ -205,34 +212,6 @@ export function MySQLRuntimePage() {
         if (userList.length > 0 && !userList.some((user) => user.username === currentUser)) {
           setCurrentUser(userList[0]!.username);
         }
-        const loaded: Record<number, PlatformForm> = {};
-        await Promise.all(
-          [...new Set(flowList.map((flow) => flow.formRef))].map(async (formRef) => {
-            try {
-              loaded[formRef] = await getPlatformForm(formRef);
-            } catch {
-              // 表单读不到时该应用暂不可发起
-            }
-          }),
-        );
-        // R22：填报页按已发布快照渲染，草稿里未发布的字段改动不能出现在表单上
-        const published: Record<number, PlatformForm> = {};
-        await Promise.all(
-          flowList.map(async (flow) => {
-            const current = await getPlatformPublishedCurrent(flow.id);
-            const snapshot = current?.formSnapshot;
-            if (snapshot && Array.isArray(snapshot.fields)) {
-              published[flow.id] = {
-                id: flow.id,
-                name: flow.name,
-                dslJson: snapshot as PlatformForm['dslJson'],
-              };
-            }
-          }),
-        );
-        if (cancelled) return;
-        setForms(loaded);
-        setPublishedForms(published);
         if (flowList.length > 0) setFlowId(flowList[0]!.id);
       } catch (error) {
         if (!cancelled) setOffline(errorText(error));
@@ -293,13 +272,45 @@ export function MySQLRuntimePage() {
     [detail, canActOnTask],
   );
 
-  const detailSchema = useMemo(() => {
-    if (!detail) return undefined;
-    const flow = flows.find((item) => item.id === detail.instance.flowDefId);
-    // 已发布快照优先（R22）；未发布过的流程退回当前表单定义
-    const form = flow ? (publishedForms[flow.id] ?? forms[flow.formRef]) : undefined;
-    return form ? toFormSchema(form) : undefined;
-  }, [detail, flows, forms, publishedForms]);
+  const detailFlow = flows.find((item) => item.id === detail?.instance.flowDefId);
+  const selectedFlow = flows.find((flow) => flow.id === flowId);
+  useEffect(() => {
+    setDetailForm(undefined);
+    if (!detailFlow) return;
+    let cancelled = false;
+    void loadFlowForm(detailFlow).then(
+      (form) => {
+        if (!cancelled) setDetailForm({ flowId: detailFlow.id, form });
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [detailFlow]);
+
+  useEffect(() => {
+    setApplyForm(undefined);
+    if (tab !== 'apply' || !selectedFlow) return;
+    let cancelled = false;
+    void loadFlowForm(selectedFlow).then(
+      (form) => {
+        if (!cancelled) setApplyForm({ flowId: selectedFlow.id, form });
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedFlow, tab]);
+
+  const detailSchema = useMemo(
+    () =>
+      detailForm && detailForm.flowId === detailFlow?.id
+        ? toFormSchema(detailForm.form)
+        : undefined,
+    [detailForm, detailFlow],
+  );
 
   const act = async (action: PlatformAction) => {
     if (!detail || !activeTask) {
@@ -439,13 +450,8 @@ export function MySQLRuntimePage() {
     }
   };
 
-  const selectedFlow = flows.find((flow) => flow.id === flowId);
-  const applyForm = selectedFlow
-    ? (publishedForms[selectedFlow.id] ?? forms[selectedFlow.formRef])
-    : undefined;
-  const applySchema = selectedFlow
-    ? toFormSchema(applyForm ?? { id: 0, name: selectedFlow.name, dslJson: {} })
-    : undefined;
+  const applySchema =
+    applyForm && applyForm.flowId === selectedFlow?.id ? toFormSchema(applyForm.form) : undefined;
 
   const todoList = (
     <>

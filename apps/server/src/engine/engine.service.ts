@@ -1,5 +1,6 @@
 import { safeEvaluate } from '@lowcode/expression';
 import { Injectable } from '@nestjs/common';
+import { Prisma, type Task } from '@prisma/client';
 
 import { AccountsService } from '../accounts/accounts.service';
 import { DelegationsService } from '../accounts/delegations.service';
@@ -88,6 +89,7 @@ export class EngineService {
     dsl: Dsl,
     formData: Record<string, unknown>,
     nodeBatches: Record<string, number>,
+    closedBatches?: Record<string, number[]>,
   ) {
     const outEdges = (dsl.edges || []).filter(
       (e) => this.edgeFrom(e) === currentNodeId,
@@ -122,6 +124,7 @@ export class EngineService {
           currentNode: nextNode?.id ?? 'end',
           status: 'COMPLETED',
           finishedAt: new Date(),
+          closedBatches,
         },
       });
     }
@@ -134,6 +137,7 @@ export class EngineService {
         dsl,
         formData,
         nodeBatches,
+        closedBatches,
       );
     }
 
@@ -162,10 +166,17 @@ export class EngineService {
         dsl,
         formData,
         nodeBatches,
+        closedBatches,
       );
     }
 
-    return this.openApprovalNode(tx, instanceId, nextNode, nodeBatches);
+    return this.openApprovalNode(
+      tx,
+      instanceId,
+      nextNode,
+      nodeBatches,
+      closedBatches,
+    );
   }
 
   private async openApprovalNode(
@@ -176,6 +187,7 @@ export class EngineService {
     instanceId: number,
     node: DslNode,
     nodeBatches: Record<string, number>,
+    closedBatches?: Record<string, number[]>,
   ) {
     const nextNodeId = node.id;
     const configured = node.assignee;
@@ -201,17 +213,18 @@ export class EngineService {
         currentNode: nextNodeId,
         status: 'RUNNING',
         nodeBatches: nextBatches,
+        closedBatches,
       },
     });
 
-    for (const person of assignees) {
-      await tx.task.create({
-        data: {
+    if (assignees.length) {
+      await tx.task.createMany({
+        data: assignees.map((assignee) => ({
           instanceId,
           nodeId: nextNodeId,
-          assignee: person,
           batch: newBatch,
-        },
+          assignee,
+        })),
       });
     }
 
@@ -285,6 +298,20 @@ export class EngineService {
         const firstNodeId =
           (dsl.edges || []).find((e) => this.edgeFrom(e) === 'start')?.to ||
           't1';
+        const firstEdges = dsl.edges.filter(
+          (edge) => this.edgeFrom(edge) === 'start',
+        );
+        const firstTask =
+          firstEdges.length === 1 && !firstEdges[0]?.condition
+            ? dsl.nodes.find(
+                (node) => node.id === firstNodeId && node.type === 'userTask',
+              )
+            : undefined;
+        const initialUsers =
+          firstTask?.assignee?.source && firstTask.assignee.source !== 'user'
+            ? []
+            : (firstTask?.assignees ??
+              (firstTask?.assignee?.value ? [firstTask.assignee.value] : []));
         const formVersionRow = published
           ? await tx.formVersion.findFirst({
               where: {
@@ -306,20 +333,31 @@ export class EngineService {
             formSnapshot: (formData || {}) as never,
             status: 'RUNNING',
             currentNode: firstNodeId,
-            nodeBatches: {},
+            nodeBatches: initialUsers.length ? { [firstNodeId]: 1 } : {},
             clientMutationId: options.clientMutationId ?? null,
             startedBy: actor.username,
           },
         });
 
-        await this.moveToNextNode(
-          tx,
-          instance.id,
-          'start',
-          dsl,
-          formData ?? {},
-          {},
-        );
+        if (initialUsers.length) {
+          await tx.task.createMany({
+            data: [...new Set(initialUsers)].map((assignee) => ({
+              instanceId: instance.id,
+              nodeId: firstNodeId,
+              assignee,
+              batch: 1,
+            })),
+          });
+        } else {
+          await this.moveToNextNode(
+            tx,
+            instance.id,
+            'start',
+            dsl,
+            formData ?? {},
+            {},
+          );
+        }
         return instance;
       },
     });
@@ -334,73 +372,58 @@ export class EngineService {
         ? undefined
         : (await this.accounts.requireUser(assignee)).username;
     const now = new Date();
-    const grants = username
-      ? await this.prisma.delegation.findMany({
-          where: {
-            agentId: username,
-            status: 'ACTIVE',
-            startAt: { lte: now },
-            endAt: { gt: now },
-          },
-        })
-      : [];
-    const tasks = await this.prisma.task.findMany({
-      where: {
-        status: 'PENDING',
-        ...(username
-          ? {
-              assignee: {
-                in: [username, ...grants.map((grant) => grant.principalId)],
-              },
-            }
-          : {}),
-      },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-    });
-    if (!tasks.length) return [];
-    const instances = await this.prisma.flowInstance.findMany({
-      where: {
-        id: { in: [...new Set(tasks.map((task) => task.instanceId))] },
-        status: 'RUNNING',
-      },
-    });
-    const byId = new Map(instances.map((instance) => [instance.id, instance]));
-    return tasks.flatMap((task) => {
-      const instance = byId.get(task.instanceId);
-      if (!instance) return [];
-      const delegated = Boolean(username && task.assignee !== username);
-      if (
-        delegated &&
-        !grants.some(
-          (grant) =>
-            grant.principalId === task.assignee &&
-            [
-              'ALL',
-              `flow:${instance.flowDefId}`,
-              `node:${task.nodeId}`,
-            ].includes(grant.scope),
-        )
+    const ownership = username
+      ? Prisma.sql`
+      AND t.assignee IN (
+        SELECT ${username}
+        UNION ALL
+        SELECT d.principalId
+        FROM Delegation AS d
+        WHERE d.agentId = ${username} AND d.status = 'ACTIVE'
+          AND d.startAt <= ${now} AND d.endAt > ${now}
       )
-        return [];
-      const snapshot = instance.flowSnapshot as unknown as Dsl & {
-        name?: string;
-      };
-      const formData = (instance.formSnapshot ?? {}) as Record<string, unknown>;
+      AND (
+        t.assignee = ${username}
+        OR EXISTS (
+          SELECT 1 FROM Delegation AS d
+          WHERE d.agentId = ${username} AND d.principalId = t.assignee
+            AND d.status = 'ACTIVE' AND d.startAt <= ${now} AND d.endAt > ${now}
+            AND d.scope IN ('ALL', CONCAT('flow:', i.flowDefId), CONCAT('node:', t.nodeId))
+        )
+      )`
+      : Prisma.empty;
+    const tasks = await this.prisma.$queryRaw<
+      Array<
+        Task & {
+          startedBy: string | null;
+          flowJson: string;
+          formJson: string;
+        }
+      >
+    >`
+      SELECT t.*, i.startedBy, CAST(i.flowSnapshot AS CHAR) AS flowJson,
+             CAST(i.formSnapshot AS CHAR) AS formJson
+      FROM Task AS t
+      INNER JOIN FlowInstance AS i ON i.id = t.instanceId AND i.status = 'RUNNING'
+      WHERE t.status = 'PENDING' ${ownership}
+      ORDER BY t.createdAt DESC, t.id DESC
+    `;
+    return tasks.map(({ flowJson, formJson, startedBy, ...task }) => {
+      const snapshot = JSON.parse(flowJson) as Dsl & { name?: string };
+      const formData = (JSON.parse(formJson) ?? {}) as Record<string, unknown>;
       const title =
         typeof formData.title === 'string' ? formData.title : snapshot?.name;
-      return [
-        {
-          ...task,
-          taskId: String(task.id),
-          title: title || `申请 #${instance.id}`,
-          nodeName:
-            snapshot?.nodes?.find((node) => node.id === task.nodeId)?.name ||
-            task.nodeId,
-          applicant: instance.startedBy,
-          formData,
-          delegated,
-        },
-      ];
+      return {
+        ...task,
+        taskId: String(task.id),
+        title: title || `申请 #${task.instanceId}`,
+        nodeName:
+          snapshot?.nodes?.find((node) => node.id === task.nodeId)?.name ||
+          task.nodeId,
+        applicant: startedBy,
+        formData,
+        delegated: Boolean(username && task.assignee !== username),
+      };
     });
   }
 
@@ -876,22 +899,14 @@ export class EngineService {
               },
             });
           }
-          await tx.flowInstance.update({
-            where: { id: instance.id },
-            data: { closedBatches: closedBatches as never },
-          });
           return this.openApprovalNode(
             tx,
             instance.id,
             target,
             (instance.nodeBatches ?? {}) as Record<string, number>,
+            closedBatches,
           );
         }
-        await tx.flowInstance.update({
-          where: { id: instance.id },
-          data: { closedBatches: closedBatches as never },
-        });
-
         let dsl = instance.flowSnapshot as unknown as Dsl;
         if (!dsl || !Array.isArray(dsl.nodes) || dsl.nodes.length === 0) {
           const flowDef = await tx.flowDefinition.findUnique({
@@ -909,6 +924,7 @@ export class EngineService {
           dsl,
           formData,
           (instance.nodeBatches ?? {}) as Record<string, number>,
+          closedBatches,
         );
       },
     });

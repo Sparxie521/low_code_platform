@@ -9,7 +9,7 @@ import type { MaterialDragItem } from '../types/designer';
 
 export const Canvas: React.FC = () => {
   const dispatch = useDispatch();
-  const { fields } = useSelector((s: RootState) => s.designer);
+  const fields = useSelector((s: RootState) => s.designer.fields);
 
   const [visibleCount, setVisibleCount] = useState(20);
 

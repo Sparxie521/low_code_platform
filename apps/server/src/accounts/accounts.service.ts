@@ -26,19 +26,19 @@ export class AccountsService {
   constructor(private readonly prisma: PrismaService) {}
 
   /** 解析身份：支持用户名或数字 id；未提供身份时返回 null（R01：不再默认演示账号 u-1001）。 */
-  async resolveActor(actorRef?: string) {
+  async resolveActor(actorRef?: string, includeDepartment = false) {
     const ref = actorRef?.trim();
     if (!ref) return null;
     const numeric = /^\d+$/.test(ref) ? Number(ref) : undefined;
     const user = await this.prisma.user.findFirst({
       where: { OR: [{ username: ref }, ...(numeric ? [{ id: numeric }] : [])] },
-      include: { department: true },
+      include: { department: includeDepartment },
     });
     return user;
   }
 
-  async requireUser(actorRef?: string) {
-    const user = await this.resolveActor(actorRef);
+  async requireUser(actorRef?: string, includeDepartment = false) {
+    const user = await this.resolveActor(actorRef, includeDepartment);
     if (!user) throw new ApiError('UNAUTHENTICATED', '当前用户不存在或未登录');
     if (user.status !== 'ACTIVE')
       throw new ApiError('UNAUTHENTICATED', '当前账号已停用');
@@ -53,7 +53,7 @@ export class AccountsService {
   }
 
   async getMe(actorRef?: string) {
-    const user = await this.requireUser(actorRef);
+    const user = await this.requireUser(actorRef, true);
     return this.toPublicUser(user);
   }
 

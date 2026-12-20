@@ -5,6 +5,7 @@ import { TodoPage } from './runtime/TodoPage';
 import { RuntimePage } from './runtime/RuntimePage';
 import { FormDesignerWidget } from '@lowcode/form-designer/widget';
 import { store as formDesignerStore } from '@lowcode/form-designer/store';
+import { clearHistory } from '@lowcode/form-designer/store/designerSlice';
 import type { MaterialNode } from '@lowcode/form-designer/types/designer';
 import { getFormActor } from '@lowcode/form-designer/utils/collab';
 
@@ -72,6 +73,8 @@ function FlowDesignerTab({ application }: { application: TemplateApplication | n
       if (event.source !== iframeRef.current?.contentWindow) return;
       if (event.data?.type === 'flow-designer:ready') {
         setReady(true);
+      } else if (event.data?.type === 'flow-designer:published') {
+        formDesignerStore.dispatch(clearHistory());
       }
     };
     window.addEventListener('message', onMessage);

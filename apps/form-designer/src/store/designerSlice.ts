@@ -283,6 +283,7 @@ const designerSlice = createSlice({
     },
     undo: (state) => {
       if (state.historyIndex > 0) {
+        resetMergeKey();
         state.historyIndex--;
         state.fields = JSON.parse(JSON.stringify(state.history[state.historyIndex]));
         updateLastValid(state);
@@ -290,6 +291,7 @@ const designerSlice = createSlice({
     },
     redo: (state) => {
       if (state.historyIndex < state.history.length - 1) {
+        resetMergeKey();
         state.historyIndex++;
         state.fields = JSON.parse(JSON.stringify(state.history[state.historyIndex]));
         updateLastValid(state);

@@ -38,7 +38,6 @@ import {
   setRevision,
   setFormId,
   breakHistoryMerge,
-  clearHistory,
 } from '../store/designerSlice';
 import { PreviewPanel } from './PreviewPanel';
 import { DslEditorPanel } from './DslEditorPanel';
@@ -59,8 +58,20 @@ function formWriteHeaders(): Record<string, string> {
 
 export const Toolbar: React.FC = () => {
   const dispatch = useDispatch();
-  const { fields, selectedId, isOffline, lastSyncTime, pendingSync, revision, formId, dslError } =
-    useSelector((s: RootState) => s.designer);
+  const {
+    fields,
+    selectedId,
+    isOffline,
+    lastSyncTime,
+    pendingSync,
+    revision,
+    formId,
+    dslError,
+    history,
+    historyIndex,
+  } = useSelector((s: RootState) => s.designer);
+  const canUndo = historyIndex > 0;
+  const canRedo = historyIndex < history.length - 1;
   const [previewVisible, setPreviewVisible] = useState(false);
   const [dslVisible, setDslVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
@@ -151,19 +162,6 @@ export const Toolbar: React.FC = () => {
     },
     [draftMeta],
   );
-
-  // 发布成功后清空撤销/重做双栈：流转由流程设计器 postMessage 通知
-  useEffect(() => {
-    const handlePublished = (event: MessageEvent) => {
-      const data = event.data as { type?: string } | null;
-      if (data?.type === 'flow-designer:published') {
-        dispatch(clearHistory());
-        message.success('发布成功，撤销/重做历史已重置');
-      }
-    };
-    window.addEventListener('message', handlePublished);
-    return () => window.removeEventListener('message', handlePublished);
-  }, [dispatch]);
 
   /**
    * 确保有真实表单 id（后端锁/draft 都要求正整数 id，"default" 会 400/500）。
@@ -843,12 +841,14 @@ export const Toolbar: React.FC = () => {
           size="small"
           icon={<UndoOutlined />}
           title="撤销 (Ctrl+Z)"
+          disabled={!canUndo}
           onClick={() => dispatch(undo())}
         />
         <Button
           size="small"
           icon={<RedoOutlined />}
           title="重做 (Ctrl+Y)"
+          disabled={!canRedo}
           onClick={() => dispatch(redo())}
         />
         <Button

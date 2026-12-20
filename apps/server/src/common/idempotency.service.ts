@@ -34,33 +34,22 @@ export class IdempotencyService {
     }
 
     const requestHash = checksumOf(body);
+    let claimCollision = false;
     try {
       return await this.prisma.$transaction(
         async (tx) => {
-          const existing = await tx.idempotencyRecord.findUnique({
-            where: { key },
-          });
-          if (existing) {
-            if (existing.requestHash !== requestHash) {
-              throw new ApiError(
-                'IDEMPOTENCY_CONFLICT',
-                '幂等键重复但请求体不同，请使用新的 clientMutationId',
-                [
-                  {
-                    field: 'clientMutationId',
-                    reason: `键 ${key} 已用于另一次请求`,
-                  },
-                ],
-              );
-            }
-            return this.readResponse<T>(existing.response);
+          // 由唯一索引认领请求，正常的新请求无需先查询同一个键。
+          try {
+            await tx.idempotencyRecord.createMany({
+              data: { key, scope, requestHash },
+            });
+          } catch (error) {
+            claimCollision =
+              (error as { code?: string } | null)?.code === 'P2002';
+            throw error;
           }
-
-          await tx.idempotencyRecord.create({
-            data: { key, scope, requestHash },
-          });
           const result = await execute(tx);
-          await tx.idempotencyRecord.update({
+          await tx.idempotencyRecord.updateMany({
             where: { key },
             data: { response: this.toJson(result) },
           });
@@ -73,12 +62,12 @@ export class IdempotencyService {
       );
     } catch (error) {
       // 并发同键：后到的事务会在唯一索引上失败，读取先到者结果即可。
-      if (this.isIdempotencyDuplicate(error)) {
+      if (claimCollision) {
         const winner = await this.prisma.idempotencyRecord.findUnique({
           where: { key },
         });
         if (winner) {
-          if (winner.requestHash !== requestHash) {
+          if (winner.requestHash !== requestHash || winner.scope !== scope) {
             throw new ApiError(
               'IDEMPOTENCY_CONFLICT',
               '幂等键重复但请求体不同，请使用新的 clientMutationId',
@@ -130,12 +119,5 @@ export class IdempotencyService {
 
   private toJson(value: unknown): Prisma.InputJsonValue {
     return JSON.parse(JSON.stringify(value)) as Prisma.InputJsonValue;
-  }
-
-  private isIdempotencyDuplicate(error: unknown): boolean {
-    const code = (error as { code?: string }).code;
-    if (code !== 'P2002') return false;
-    const target = (error as { meta?: { target?: unknown } }).meta?.target;
-    return String(target ?? '').includes('key');
   }
 }
