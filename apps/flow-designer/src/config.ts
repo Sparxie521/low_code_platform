@@ -210,7 +210,7 @@ function isOriginAllowed(origin: string | null): boolean {
  *     '*',
  *   );
  *
- * 设计器收到后写入 localStorage 并回执 { type: 'flow-designer:ready' }。
+ * 设计器加载完成后发送一次 ready；收到 init 后更新配置，不再次发送 ready。
  * 返回清理函数。
  */
 export function initRuntimeConfigBridge(): () => void {
@@ -262,17 +262,6 @@ export function initRuntimeConfigBridge(): () => void {
       }
       window.history.replaceState(null, '', url.toString());
       window.dispatchEvent(new Event(RUNTIME_CONFIG_EVENT));
-    }
-
-    const source = event.source as Window | null;
-    if (source) {
-      source.postMessage(
-        {
-          type: 'flow-designer:ready',
-          payload: { api: getApiBase(), fieldCount: getFormFields().length },
-        },
-        event.origin && event.origin !== 'null' ? event.origin : '*',
-      );
     }
   };
 

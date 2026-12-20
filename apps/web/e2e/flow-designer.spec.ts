@@ -100,6 +100,59 @@ test('FT-07：点击发布错误可定位到对应流程节点', async ({ page }
   await expect(page.locator('.modal-mask')).toHaveCount(0);
 });
 
+test('主站流程初始化不会循环发送 ready', async ({ page }) => {
+  await page.addInitScript(() => {
+    (window as Window & { flowReadyCount?: number }).flowReadyCount = 0;
+    window.addEventListener('message', (event) => {
+      if (event.data?.type === 'flow-designer:ready') {
+        (window as Window & { flowReadyCount?: number }).flowReadyCount! += 1;
+      }
+    });
+  });
+  await page.goto('/');
+  await page.getByRole('tab', { name: '流程设计器', exact: true }).click();
+  await expect(
+    page.frameLocator('iframe[title="流程设计器"]').locator('.react-flow__pane'),
+  ).toBeVisible();
+  await page.waitForTimeout(1200);
+  const count = await page.evaluate(
+    () => (window as Window & { flowReadyCount?: number }).flowReadyCount ?? 0,
+  );
+  expect(count).toBeGreaterThan(0);
+  expect(count).toBeLessThanOrEqual(2); // 开发模式 StrictMode 可能挂载两次
+  await page.waitForTimeout(1200);
+  expect(
+    await page.evaluate(() => (window as Window & { flowReadyCount?: number }).flowReadyCount),
+  ).toBe(count);
+});
+
+test('MySQL 单步调试使用 flowDefId 发起并从详情读取待办', async ({ page }) => {
+  const requests: Array<Record<string, unknown>> = [];
+  await page.route('**/api/flow-definitions', async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { id: 37, revision: 1 } });
+  });
+  await page.route('**/api/instances', async (route) => {
+    requests.push(route.request().postDataJSON());
+    await route.fulfill({ json: { id: 42, status: 'RUNNING' } });
+  });
+  await page.route('**/api/instances/42', async (route) => {
+    await route.fulfill({
+      json: {
+        instance: { id: 42, status: 'RUNNING', currentNode: 'approve', formSnapshot: { days: 10 } },
+        tasks: [{ id: 7, nodeId: 'approve', assignee: 'u-1001', status: 'PENDING' }],
+      },
+    });
+  });
+  await page.goto(FLOW);
+  await importFlow(page, minimalFlow());
+  await page.getByRole('button', { name: '单步调试' }).click();
+  await page.getByRole('button', { name: '发起调试' }).click();
+  await expect(page.getByText('实例 42')).toBeVisible();
+  expect(requests[1]).toMatchObject({ flowDefId: 37, actorId: 'u-1001' });
+  expect(requests[1]).not.toHaveProperty('flow');
+});
+
 test('流程设计器：从空白流程拖入审批节点并连通主链路', async ({ page }) => {
   await page.goto(FLOW);
   await expect(page.locator('.react-flow__node')).toHaveCount(2);
