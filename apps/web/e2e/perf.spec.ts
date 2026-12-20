@@ -54,7 +54,7 @@ async function measure(
 
 async function createInstance(request: APIRequestContext, title: string) {
   const response = await request.post(`${API}/instances`, {
-    data: { title, applicant: 'yuhe', formData: { days: 10, device: '示波器' } },
+    data: { title, applicant: 'applicant', formData: { days: 10, device: '示波器' } },
   });
   expect(response.ok()).toBeTruthy();
   return (await response.json()) as {

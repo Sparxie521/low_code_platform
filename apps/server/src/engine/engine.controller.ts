@@ -16,7 +16,7 @@ import { ApiError } from '../common/api-error';
 export class EngineController {
   constructor(private readonly engineService: EngineService) {}
 
-  // 单数为主，复数作为兼容别名（于宏越前端历史上两种都写过）
+  // 单数为主，复数作为兼容别名（前端历史上两种都写过）
   @Post(['instance', 'instances'])
   @ApiBody({
     schema: {

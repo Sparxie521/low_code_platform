@@ -46,7 +46,7 @@ function extractFormFields(nodes: MaterialNode[]): { name: string; label: string
   return result;
 }
 
-/** 流程设计器 iframe 子组件：postMessage 通信（契约由于宏越定义） */
+/** 流程设计器 iframe 子组件：postMessage 通信（契约与流程设计器约定） */
 function FlowDesignerTab() {
   const fields = useSelector((state: RootState) => state.designer.fields);
   const iframeRef = useRef<HTMLIFrameElement>(null);

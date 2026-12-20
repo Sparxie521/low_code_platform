@@ -69,7 +69,7 @@ test('借用天数 = 3 时延期理由隐藏，验证通过', async ({ page }) =
   const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
   const applicantSelect = field(page, '申请人').locator('.ant-select');
   await applicantSelect.click();
-  await dropdown.locator('.ant-select-item-option').filter({ hasText: '尉贺' }).first().click();
+  await dropdown.locator('.ant-select-item-option').filter({ hasText: '成员甲' }).first().click();
   // 选设备类型（必填）——同一套下拉：点开 → 在展开的 dropdown 里选 "投影仪"
   const deviceTypeSelect = field(page, '设备类型').locator('.ant-select');
   await deviceTypeSelect.click();

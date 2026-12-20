@@ -42,7 +42,7 @@ async function createInstance(
   formData: Record<string, unknown>,
 ): Promise<Instance> {
   const response = await request.post(`${API}/instances`, {
-    data: { title: `设备借用-${flow.id}`, applicant: 'yuhe', formData, flow },
+    data: { title: `设备借用-${flow.id}`, applicant: 'applicant', formData, flow },
   });
   expect(response.ok()).toBeTruthy();
   return (await response.json()) as Instance;

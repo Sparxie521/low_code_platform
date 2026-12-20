@@ -355,7 +355,7 @@ export class FormsService {
     return { message: '删除成功' };
   }
 
-  // ---------- 编辑锁兼容接口（宗美旭前端已在用 /api/forms/:id/lock） ----------
+  // ---------- 编辑锁兼容接口（表单设计器前端已在用 /api/forms/:id/lock） ----------
   async lockForm(actorRef: string | undefined, id: number, sessionId?: string) {
     const actor = await this.accounts.requireUser(actorRef);
     return this.locks.acquire('form', id, actor.username, sessionId);

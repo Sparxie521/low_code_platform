@@ -161,7 +161,7 @@ export class WorkflowService implements OnModuleInit {
   }
 
   private createUncached(dto: CreateInstanceDto): WorkflowInstance {
-    const applicant = dto.applicant ?? 'yuhe';
+    const applicant = dto.applicant ?? 'applicant';
     const formData = dto.formData ?? {};
     // 优先用 dto.flow → 再查注册表 → 兜底 DEMO_FLOW
     let flow: FlowDSL = DEMO_FLOW;

@@ -423,9 +423,9 @@ export function generateSampleDsl(): string {
               props: {
                 placeholder: '请选择申请人',
                 options: [
-                  { label: '尉贺', value: 'yuhe' },
-                  { label: '宗美旭', value: 'zongmeixu' },
-                  { label: '于宏越', value: 'yuhongyue' },
+                  { label: '成员甲', value: 'member-a' },
+                  { label: '成员乙', value: 'member-b' },
+                  { label: '成员丙', value: 'member-c' },
                 ],
               },
               required: true,

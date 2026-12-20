@@ -2,7 +2,7 @@ import type { AssigneeConfig } from '../dsl';
 
 /**
  * 用户 / 角色 / 部门 mock 数据
- * 结构与后端约定一致（张馨悦第 3 周接口：User(id, 姓名, 部门 id)、Role(id, 名称)、
+ * 结构与后端约定一致（后端第 3 周接口：User(id, 姓名, 部门 id)、Role(id, 名称)、
  * Department(id, 名称, 上级 id)），后端接口就绪后替换为真实请求即可。
  */
 
