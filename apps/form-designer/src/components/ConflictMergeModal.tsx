@@ -108,8 +108,8 @@ export const ConflictMergeModal: React.FC<Props> = ({
       <Alert
         type="warning"
         showIcon
-        message={`检测到服务器版本已更新：本地基于 v${localRevision ?? '?'}，服务器当前为 v${server.revision}`}
-        description="系统不会自动覆盖服务器内容。请比较下面的差异后选择处理方式：采用服务器版本、保留本地并另存为副本，或编辑「合并结果」后保存。"
+        message={`本地版本已过期：本地基于 v${localRevision ?? '?'}，服务器当前为 v${server.revision}`}
+        description="检测到服务器版本已更新。系统不会自动覆盖服务器内容，请比较下面的差异后选择处理方式：采用服务器版本、保留本地并另存为副本，或编辑「合并结果」后保存。"
       />
 
       <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', margin: '12px 0' }}>
