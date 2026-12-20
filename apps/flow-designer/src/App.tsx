@@ -584,13 +584,7 @@ export default function App() {
           <MetaModal meta={meta} onChange={setMeta} onClose={() => setMetaOpen(false)} />
         )}
         {debugOpen && (
-          <DebugModal
-            nodes={nodes}
-            edges={edges}
-            meta={meta}
-            apiBase={apiBase}
-            onClose={() => setDebugOpen(false)}
-          />
+          <DebugModal nodes={nodes} edges={edges} meta={meta} onClose={() => setDebugOpen(false)} />
         )}
         {publishOpen && (
           <PublishModal

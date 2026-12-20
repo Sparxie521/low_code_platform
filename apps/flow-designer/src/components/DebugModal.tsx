@@ -3,10 +3,9 @@ import { useMemo, useState } from 'react';
 import { ApiClientError, requestJSON } from '../api/errors';
 import { toFlowDSL, type FlowCanvasEdge, type FlowCanvasNode, type FlowMeta } from '../dsl';
 import { USERS } from '../data/orgMock';
-import { getUserId } from '../config';
 
 /**
- * 流程单步调试：直接调后端真实引擎，不在前端复制一套流转逻辑。
+ * 流程单步调试：通过隔离调试接口运行流程，不在前端复制一套流转逻辑。
  *
  * 调试能力（对应分工表 P1）：
  * - 换身份：从当前待办的实际审批人里选，或手动填账号
@@ -25,7 +24,7 @@ interface DebugTask {
 }
 
 interface DebugInstance {
-  id: number;
+  id: string;
   status: string;
   currentNodeId?: string | null;
   tasks?: DebugTask[];
@@ -38,14 +37,12 @@ interface Props {
   nodes: FlowCanvasNode[];
   edges: FlowCanvasEdge[];
   meta: FlowMeta;
-  apiBase: string;
   onClose: () => void;
 }
 
-export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Props) {
-  const [baseUrl, setBaseUrl] = useState(apiBase);
+export default function DebugModal({ nodes, edges, meta, onClose }: Props) {
   const [formRaw, setFormRaw] = useState('{\n  "days": 10,\n  "value": 60000\n}');
-  const [actor, setActor] = useState(getUserId);
+  const [actor, setActor] = useState('yuhe');
   const [tokenId, setTokenId] = useState('');
   const [comment, setComment] = useState('');
   const [instance, setInstance] = useState<DebugInstance | null>(null);
@@ -71,38 +68,6 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
     if (first) setActor(first.assignee);
   };
 
-  const base = () => baseUrl.replace(/\/+$/, '');
-
-  const loadInstance = async (id: number): Promise<DebugInstance> => {
-    const detail = await requestJSON<{
-      instance: {
-        id: number;
-        status: string;
-        currentNode?: string;
-        formSnapshot?: Record<string, unknown>;
-      };
-      tasks: Array<{
-        id: number;
-        nodeId: string;
-        assignee: string;
-        status: string;
-        batch?: number;
-      }>;
-    }>(`${base()}/api/instances/${id}`);
-    const names = new Map(nodes.map((node) => [node.id, node.data.label]));
-    return {
-      id: detail.instance.id,
-      status: detail.instance.status,
-      currentNodeId: detail.instance.currentNode,
-      formData: detail.instance.formSnapshot ?? {},
-      tasks: detail.tasks.map((task) => ({
-        ...task,
-        id: String(task.id),
-        nodeName: names.get(task.nodeId) ?? task.nodeId,
-      })),
-    };
-  };
-
   const start = async () => {
     setLoading(true);
     setError('');
@@ -114,22 +79,18 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
         throw new Error('变量 JSON 解析失败');
       }
       const flow = toFlowDSL(nodes, edges, meta);
-      // 每次使用独立的流程草稿，避免调试时覆盖当前正在编辑或已发布的流程定义。
-      const saved = await requestJSON<{ id: number }>(`${base()}/api/flow-definitions`, {
+      const created = await requestJSON<DebugInstance>('/api/debug/instances', {
         method: 'POST',
-        body: flow,
-      });
-      const created = await requestJSON<{ id: number }>(`${base()}/api/instances`, {
-        method: 'POST',
-        body: {
-          flowDefId: saved.id,
-          actorId: actor,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `调试-${meta.name}`,
+          applicant: actor || 'debug',
           formData,
-        },
+          flow,
+        }),
       });
-      const detail = await loadInstance(created.id);
-      setInstance(detail);
-      focusToken(detail);
+      setInstance(created);
+      focusToken(created);
     } catch (e) {
       setError(describe(e));
     } finally {
@@ -145,11 +106,14 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
     setLoading(true);
     setError('');
     try {
-      await requestJSON(`${base()}/api/tasks/${encodeURIComponent(tokenId)}/act`, {
-        method: 'POST',
-        body: { actorId: actor, action, comment: comment || undefined },
-      });
-      const next = await loadInstance(instance.id);
+      const next = await requestJSON<DebugInstance>(
+        `/api/debug/tasks/${encodeURIComponent(tokenId)}/act`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ actor, action, comment: comment || undefined }),
+        },
+      );
       setInstance(next);
       focusToken(next);
       setComment('');
@@ -175,12 +139,6 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
         </div>
 
         <div className="progress-toolbar">
-          <input
-            className="progress-input"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="后端地址"
-          />
           <select value={actor} onChange={(e) => setActor(e.target.value)}>
             {users.map((id) => (
               <option key={id} value={id}>
@@ -194,10 +152,6 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
         </div>
 
         {error && <div className="progress-error">{error}</div>}
-
-        <p className="progress-error">
-          当前 MySQL 接口会创建真实实例和待办。请连接测试库进行单步调试。
-        </p>
 
         <label className="config-field">
           <span className="config-label">表单变量（formData，JSON）</span>

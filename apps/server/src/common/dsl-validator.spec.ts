@@ -331,6 +331,30 @@ describe('跨 DSL 字段引用校验（H01）', () => {
   });
 });
 
+it.each([
+  [
+    { id: 'orphan', type: 'userTask', assignees: ['u-1001'] },
+    [],
+    'unreachableNode',
+  ],
+  [
+    { id: 'dead', type: 'userTask', assignees: ['u-1001'] },
+    [{ from: 'start', to: 'dead' }],
+    'noPathToEnd',
+  ],
+] as const)('禁止发布孤立或不能到达结束的节点', (node, extraEdges, keyword) => {
+  const flow = {
+    nodes: [{ id: 'start', type: 'start' }, { id: 'end', type: 'end' }, node],
+    edges: [{ from: 'start', to: 'end' }, ...extraEdges],
+  };
+  expect(validateFlowForPublish(flow).errors).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ keyword, field: 'nodes[2]' }),
+    ]),
+  );
+  expect(() => assertPublishableFlowDsl(flow)).toThrow(ApiError);
+});
+
 describe('DSL 断言函数', () => {
   it('assertValidFormDsl 对非法表单抛 VALIDATION_ERROR', () => {
     expect(() => assertValidFormDsl({ fields: [{ label: 'x' }] })).toThrow(

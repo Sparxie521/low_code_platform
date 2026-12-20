@@ -527,8 +527,21 @@ export class EngineService {
         edges: [],
       }) as unknown as Dsl;
     }
+    const fieldPermissions =
+      flowSnapshot.nodes.find((node) => node.id === instance.currentNode)
+        ?.fieldPermissions ?? [];
+    const hidden = new Set(
+      fieldPermissions
+        .filter((item) => item.hidden === true)
+        .map((item) => item.field),
+    );
+    const formSnapshot = Object.fromEntries(
+      Object.entries(
+        (instance.formSnapshot ?? {}) as Record<string, unknown>,
+      ).filter(([field]) => !hidden.has(field)),
+    );
     return {
-      instance,
+      instance: hidden.size ? { ...instance, formSnapshot } : instance,
       tasks: tasks.map((task) =>
         taskComments.has(String(task.id))
           ? { ...task, comment: taskComments.get(String(task.id)) }
@@ -536,9 +549,7 @@ export class EngineService {
       ),
       logs,
       flowSnapshot,
-      fieldPermissions:
-        flowSnapshot.nodes.find((node) => node.id === instance.currentNode)
-          ?.fieldPermissions ?? [],
+      fieldPermissions,
       ccRecords: instance.ccRecords,
       publishedVersion: published
         ? {

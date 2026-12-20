@@ -9,6 +9,10 @@ export default defineConfig({
     port: 5174,
     host: true,
     proxy: {
+      '/api/debug': {
+        target: process.env.DEMO_API_TARGET ?? 'http://127.0.0.1:3000',
+        changeOrigin: true,
+      },
       '/platform-api': {
         target: process.env.PLATFORM_API_TARGET ?? 'http://127.0.0.1:3001',
         changeOrigin: true,

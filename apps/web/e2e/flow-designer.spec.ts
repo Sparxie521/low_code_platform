@@ -75,6 +75,46 @@ async function importFlow(page: Page, flow: unknown) {
     });
 }
 
+test('FT-08：主站单步调试不写正式实例或待办', async ({ page, request }) => {
+  const readCounts = async () => {
+    const instances = await request.get('/api/instances');
+    const todos = await request.get('/api/my-todo?assignee=zhang');
+    expect(instances.ok()).toBe(true);
+    expect(todos.ok()).toBe(true);
+    return [(await instances.json()).length, (await todos.json()).length];
+  };
+  const before = await readCounts();
+  await page.goto('/');
+  await page.getByRole('tab', { name: '流程设计器', exact: true }).click();
+  const flow = page.frameLocator('iframe[title="流程设计器"]');
+  await flow
+    .locator('input[type="file"]')
+    .first()
+    .setInputFiles({
+      name: 'flow.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(minimalFlow())),
+    });
+  await expect(flow.locator('.react-flow__node')).toHaveCount(3);
+  await flow.getByRole('button', { name: '单步调试', exact: true }).click();
+  const started = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/api/debug/instances') && response.request().method() === 'POST',
+  );
+  await flow.getByRole('button', { name: '发起调试' }).click();
+  expect((await started).status()).toBe(201);
+  await expect(flow.locator('.progress-summary')).toContainText('RUNNING');
+  const acted = page.waitForResponse(
+    (response) =>
+      /\/api\/debug\/tasks\/[^/]+\/act$/.test(response.url()) &&
+      response.request().method() === 'POST',
+  );
+  await flow.getByRole('button', { name: '同意（单步）' }).click();
+  expect((await acted).status()).toBe(201);
+  await expect(flow.locator('.progress-summary')).toContainText('COMPLETED');
+  expect(await readCounts()).toEqual(before);
+});
+
 test('流程设计器：导入最小流程 → 渲染 → 保存到后端', async ({ page }) => {
   await page.goto(FLOW);
   await expect(page.locator('.react-flow__pane')).toBeVisible();
@@ -124,33 +164,6 @@ test('主站流程初始化不会循环发送 ready', async ({ page }) => {
   expect(
     await page.evaluate(() => (window as Window & { flowReadyCount?: number }).flowReadyCount),
   ).toBe(count);
-});
-
-test('MySQL 单步调试使用 flowDefId 发起并从详情读取待办', async ({ page }) => {
-  const requests: Array<Record<string, unknown>> = [];
-  await page.route('**/api/flow-definitions', async (route) => {
-    requests.push(route.request().postDataJSON());
-    await route.fulfill({ json: { id: 37, revision: 1 } });
-  });
-  await page.route('**/api/instances', async (route) => {
-    requests.push(route.request().postDataJSON());
-    await route.fulfill({ json: { id: 42, status: 'RUNNING' } });
-  });
-  await page.route('**/api/instances/42', async (route) => {
-    await route.fulfill({
-      json: {
-        instance: { id: 42, status: 'RUNNING', currentNode: 'approve', formSnapshot: { days: 10 } },
-        tasks: [{ id: 7, nodeId: 'approve', assignee: 'u-1001', status: 'PENDING' }],
-      },
-    });
-  });
-  await page.goto(FLOW);
-  await importFlow(page, minimalFlow());
-  await page.getByRole('button', { name: '单步调试' }).click();
-  await page.getByRole('button', { name: '发起调试' }).click();
-  await expect(page.getByText('实例 42')).toBeVisible();
-  expect(requests[1]).toMatchObject({ flowDefId: 37, actorId: 'u-1001' });
-  expect(requests[1]).not.toHaveProperty('flow');
 });
 
 test('流程设计器：从空白流程拖入审批节点并连通主链路', async ({ page }) => {
