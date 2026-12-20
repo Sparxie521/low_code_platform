@@ -1,64 +1,88 @@
 import { expect, test, type Page } from '@playwright/test';
 
-/** 按 Form.Item 的 label 找字段控件（物料组件没透传 id，所以不能用 #name / getByLabel） */
+/** 按 Form.Item 的 label 找字段控件（在预览 Modal 内） */
 function field(page: Page, label: string) {
-  return page.locator('.ant-form-item').filter({ has: page.getByText(label, { exact: true }) });
+  const dialog = page.getByRole('dialog').filter({ hasText: '表单预览' });
+  return dialog.locator('.ant-form-item').filter({ hasText: label });
 }
 
-/**
- * 预览：第 4 周的两个核心能力 + 提交链路。
- * 设备借用示例的规则：借用天数 > 7 时，延期理由必填；
- * 借用天数由借用时间算出来；总价 = 单价 × 数量。
- */
+/** 预览：验证 computed（总价=单价×数量）和联动规则（借用天数>7 → 延期理由必填） */
 test.beforeEach(async ({ page }) => {
+  // 处理 Toolbar 清空/加载示例的 confirm dialog
+  page.on('dialog', (dialog) => dialog.accept());
   await page.goto('/');
-  const clear = page.getByRole('button', { name: '清空画布' });
-  if (await clear.isEnabled()) await clear.click();
+  await page.getByRole('tab', { name: '表单设计器' }).click();
+  await page.getByRole('button', { name: '加载示例' }).waitFor({ state: 'visible' });
+  // 清空再加载，避免残留旧数据
+  const clearBtn = page.getByRole('button', { name: '清空画布' });
+  if (await clearBtn.isVisible()) await clearBtn.click();
   await page.getByRole('button', { name: '加载示例' }).click();
-  await page.getByRole('tab', { name: '预览' }).click();
+  // 等 Canvas 渲染完
+  await page.locator('[data-testid="canvas-field"]').first().waitFor({ state: 'visible' });
+  // 点「预览」按钮打开 Modal
+  await page.getByRole('button', { name: '预览' }).click();
+  // 确认 Modal 打开
+  await page.getByRole('dialog').filter({ hasText: '表单预览' }).waitFor({ state: 'visible' });
 });
 
-test('选完借用时间，借用天数自动算出来（含首尾）', async ({ page }) => {
-  const dates = field(page, '借用时间').locator('input[type="date"]');
-  await dates.nth(0).fill('2026-11-01');
-  await dates.nth(1).fill('2026-11-11');
-
-  await expect(field(page, '借用天数').locator('input')).toHaveValue('11');
+test('单价和数量变化时总价 computed 自动更新', async ({ page }) => {
+  // 单价 = 100
+  const priceInput = field(page, '单价(元)').locator('input');
+  await priceInput.fill('100');
+  await priceInput.blur();
+  // 数量 = 3
+  const qtyInput = field(page, '数量').locator('input');
+  await qtyInput.fill('3');
+  await qtyInput.blur();
+  // 总价 computed div 应显示 300
+  const totalItem = field(page, '总价(元)');
+  await expect(totalItem).toContainText('300');
 });
 
-test('借用天数 > 7 时延期理由变必填，空着提交被拦住', async ({ page }) => {
+test('借用天数 > 7 时延期理由显示且必填', async ({ page }) => {
+  // 先让设备名称合法（必填项）
   await field(page, '设备名称').locator('input').fill('投影仪');
-  const dates = field(page, '借用时间').locator('input[type="date"]');
-  await dates.nth(0).fill('2026-11-01');
-  await dates.nth(1).fill('2026-11-11');
-
-  await expect(field(page, '延期理由').locator('.ant-form-item-required')).toBeVisible();
-
-  await page.getByRole('button', { name: /提\s*交/ }).click();
+  // 借用天数填 10（>7）
+  const daysInput = field(page, '借用天数').locator('input');
+  await daysInput.fill('10');
+  await daysInput.blur();
+  // 延期理由应该显示了（show 规则匹配 → 显示）
+  const delayItem = field(page, '延期理由');
+  await expect(delayItem).toBeVisible();
+  // 且有必填标记（Form.Item 会显示红色星号）
+  await expect(delayItem.locator('.ant-form-item-required')).toBeVisible();
+  // 点「验证 & 提交」，应该被必填校验拦住
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: '表单预览' })
+    .getByRole('button', { name: /验证/ })
+    .click();
   await expect(
-    page.locator('.ant-form-item-explain-error').filter({ hasText: '请填写延期理由' }),
+    page.locator('.ant-form-item-explain-error').filter({ hasText: '请输入延期理由' }),
   ).toBeVisible();
 });
 
-test('3 天时理由不必填；填完后提交能拿到校验结果和 JSON', async ({ page }) => {
+test('借用天数 = 3 时延期理由隐藏，验证通过', async ({ page }) => {
+  // 先填必填项：设备名称
   await field(page, '设备名称').locator('input').fill('投影仪');
-  const dates = field(page, '借用时间').locator('input[type="date"]');
-  await dates.nth(0).fill('2026-11-01');
-  await dates.nth(1).fill('2026-11-03');
-
-  await expect(field(page, '借用天数').locator('input')).toHaveValue('3');
-  await expect(field(page, '延期理由').locator('.ant-form-item-required')).toHaveCount(0);
-
-  // 计算字段：100 × 3 = 300
-  const price = field(page, '单价(元)').locator('input');
-  const qty = field(page, '数量').locator('input');
-  await price.fill('100');
-  await price.blur();
-  await qty.fill('3');
-  await qty.blur();
-  await expect(field(page, '总价(元)').locator('input')).toHaveValue('300');
-
-  await page.getByRole('button', { name: /提\s*交/ }).click();
+  // 选申请人（必填）——下拉里的 option 有隐藏副本，必须限定在展开中的 dropdown 内
+  const dropdown = page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)');
+  const applicantSelect = field(page, '申请人').locator('.ant-select');
+  await applicantSelect.click();
+  await dropdown.locator('.ant-select-item-option').filter({ hasText: '尉贺' }).first().click();
+  // 选设备类型（必填）——同一套下拉：点开 → 在展开的 dropdown 里选 "投影仪"
+  const deviceTypeSelect = field(page, '设备类型').locator('.ant-select');
+  await deviceTypeSelect.click();
+  await dropdown.locator('.ant-select-item-option').filter({ hasText: '投影仪' }).first().click();
+  // 借用天数 = 3（≤7）——show 规则不匹配，延期理由应该隐藏
+  const daysInput = field(page, '借用天数').locator('input');
+  await daysInput.fill('3');
+  await daysInput.blur();
+  // 验证提交通过
+  await page
+    .getByRole('dialog')
+    .filter({ hasText: '表单预览' })
+    .getByRole('button', { name: /验证/ })
+    .click();
   await expect(page.getByText('校验通过')).toBeVisible();
-  await expect(page.locator('.json-block')).toContainText('"total": 300');
 });

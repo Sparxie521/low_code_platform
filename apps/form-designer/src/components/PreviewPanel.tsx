@@ -37,11 +37,15 @@ function buildComputedValues(
   return values;
 }
 
-export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> = ({
-  visible,
-  onClose,
-}) => {
-  const { fields } = useSelector((s: RootState) => s.designer);
+export const PreviewPanel: React.FC<{
+  visible: boolean;
+  onClose: () => void;
+  fields?: MaterialNode[];
+  onSubmit?: (values: Record<string, unknown>) => Promise<void>;
+  submitting?: boolean;
+}> = ({ visible, onClose, fields: publishedFields, onSubmit, submitting }) => {
+  const { fields: designerFields } = useSelector((s: RootState) => s.designer);
+  const fields = publishedFields ?? designerFields;
   const [device, setDevice] = useState<'pc' | 'mobile'>('pc');
   const [form] = Form.useForm();
 
@@ -235,9 +239,14 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
           </Button>
           <Button
             type="primary"
+            loading={submitting}
             onClick={async () => {
               try {
                 const values = await form.validateFields();
+                if (onSubmit) {
+                  await onSubmit({ ...values, ...computedResults });
+                  return;
+                }
                 // eslint-disable-next-line no-console
                 console.log('[Preview] 表单提交值:', values);
                 message.success('校验通过，打开浏览器控制台查看值');
@@ -246,7 +255,7 @@ export const PreviewPanel: React.FC<{ visible: boolean; onClose: () => void }> =
               }
             }}
           >
-            验证 & 提交
+            {onSubmit ? '发起申请' : '验证 & 提交'}
           </Button>
         </Space>
       }

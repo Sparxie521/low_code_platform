@@ -14,6 +14,9 @@ export const DraggableMaterial: React.FC<{
 
   return (
     <div
+      role="button"
+      aria-label={material.title}
+      data-testid="palette-item"
       ref={(element) => {
         drag(element);
       }}

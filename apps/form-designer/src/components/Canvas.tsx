@@ -46,6 +46,7 @@ export const Canvas: React.FC = () => {
 
   return (
     <div
+      data-testid="canvas-drop"
       ref={(element) => {
         drop(element);
       }}

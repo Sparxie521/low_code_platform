@@ -43,6 +43,9 @@ const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
 
   return (
     <div
+      className="canvas-field-row"
+      data-testid="canvas-field"
+      data-field-id={field.id}
       ref={
         isContainer
           ? (element) => {
@@ -107,20 +110,30 @@ const CanvasItemComponent: React.FC<{ field: MaterialNode }> = ({ field }) => {
             zIndex: 10,
           }}
         >
-          <CopyOutlined
+          <span
+            role="button"
+            aria-label={`复制 ${field.label}`}
+            title="复制"
+            style={{ cursor: 'pointer' }}
             onClick={(e) => {
               e.stopPropagation();
               dispatch(copyField(field.id));
             }}
+          >
+            <CopyOutlined />
+          </span>
+          <span
+            role="button"
+            aria-label={`删除 ${field.label}`}
+            title="删除"
             style={{ cursor: 'pointer' }}
-          />
-          <DeleteOutlined
             onClick={(e) => {
               e.stopPropagation();
               dispatch(deleteField(field.id));
             }}
-            style={{ cursor: 'pointer' }}
-          />
+          >
+            <DeleteOutlined />
+          </span>
         </div>
       )}
     </div>
