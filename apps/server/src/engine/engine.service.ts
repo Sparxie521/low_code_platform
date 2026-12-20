@@ -87,7 +87,7 @@ export class EngineService {
     currentNodeId: string,
     dsl: Dsl,
     formData: Record<string, unknown>,
-    currentBatch: number,
+    nodeBatches: Record<string, number>,
   ) {
     const outEdges = (dsl.edges || []).filter(
       (e) => this.edgeFrom(e) === currentNodeId,
@@ -124,7 +124,7 @@ export class EngineService {
         nextNodeId,
         dsl,
         formData,
-        currentBatch,
+        nodeBatches,
       );
     }
 
@@ -152,17 +152,18 @@ export class EngineService {
         nextNodeId,
         dsl,
         formData,
-        currentBatch,
+        nodeBatches,
       );
     }
 
-    return this.openApprovalNode(tx, instanceId, nextNode);
+    return this.openApprovalNode(tx, instanceId, nextNode, nodeBatches);
   }
 
   private async openApprovalNode(
     tx: Pick<PrismaService, 'flowInstance' | 'task'>,
     instanceId: number,
     node: DslNode,
+    nodeBatches: Record<string, number>,
   ) {
     const nextNodeId = node.id;
     const rawAssignees = node.assignees || node.assignee?.value || ['admin'];
@@ -170,19 +171,15 @@ export class EngineService {
       ...new Set(Array.isArray(rawAssignees) ? rawAssignees : [rawAssignees]),
     ];
 
-    const instance = await tx.flowInstance.findUnique({
-      where: { id: instanceId },
-    });
-    const nodeBatches = (instance?.nodeBatches as Record<string, number>) || {};
     const newBatch = (nodeBatches[nextNodeId] || 0) + 1;
-    nodeBatches[nextNodeId] = newBatch;
+    const nextBatches = { ...nodeBatches, [nextNodeId]: newBatch };
 
     await tx.flowInstance.update({
       where: { id: instanceId },
       data: {
         currentNode: nextNodeId,
         status: 'RUNNING',
-        nodeBatches: nodeBatches as never,
+        nodeBatches: nextBatches,
       },
     });
 
@@ -243,6 +240,7 @@ export class EngineService {
                 formId: published.formId,
                 version: published.formVersion,
               },
+              select: { id: true },
             })
           : null;
 
@@ -269,7 +267,7 @@ export class EngineService {
           'start',
           dsl,
           formData ?? {},
-          1,
+          {},
         );
         return instance;
       },
@@ -763,15 +761,17 @@ export class EngineService {
           return { message: '本批次已结束，意见仅记录为历史日志' };
         const passed =
           !explicitReject && !pending && this.isBatchPassed(batchTasks, node);
-        await tx.task.updateMany({
-          where: {
-            instanceId: task.instanceId,
-            nodeId: task.nodeId,
-            batch: task.batch,
-            status: { in: ['PENDING', 'PENDING_TRANSFER'] },
-          },
-          data: { status: 'CANCELLED' },
-        });
+        if (!passed || pending) {
+          await tx.task.updateMany({
+            where: {
+              instanceId: task.instanceId,
+              nodeId: task.nodeId,
+              batch: task.batch,
+              status: { in: ['PENDING', 'PENDING_TRANSFER'] },
+            },
+            data: { status: 'CANCELLED' },
+          });
+        }
         closedBatches[task.nodeId] = [
           ...(closedBatches[task.nodeId] || []),
           task.batch,
@@ -824,7 +824,12 @@ export class EngineService {
             where: { id: instance.id },
             data: { closedBatches: closedBatches as never },
           });
-          return this.openApprovalNode(tx, instance.id, target);
+          return this.openApprovalNode(
+            tx,
+            instance.id,
+            target,
+            (instance.nodeBatches ?? {}) as Record<string, number>,
+          );
         }
         await tx.flowInstance.update({
           where: { id: instance.id },
@@ -847,7 +852,7 @@ export class EngineService {
           task.nodeId,
           dsl,
           formData,
-          task.batch,
+          (instance.nodeBatches ?? {}) as Record<string, number>,
         );
       },
     });
