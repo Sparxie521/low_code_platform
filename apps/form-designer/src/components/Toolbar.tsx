@@ -386,11 +386,12 @@ export const Toolbar: React.FC = () => {
         if (!response.ok) throw new Error('拉取失败');
         const data = (await response.json()) as LoadedForm[];
         if (Array.isArray(data) && data.length > 0) {
-          target = [...data].sort(
+          const latest = [...data].sort(
             (a, b) =>
               new Date(String((b as { updatedAt?: string }).updatedAt)).getTime() -
               new Date(String((a as { updatedAt?: string }).updatedAt)).getTime(),
           )[0];
+          target = latest ?? null;
         } else {
           message.info('后端还没有数据，先点击保存吧！');
           return;
