@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto';
 import { ApiError, type ErrorDetail } from './api-error';
 
 /**
- * 统一 DSL 校验（张馨悦：共享 Schema / Ajv + 非法输入定位）。
+ * 统一 DSL 校验（后端：共享 Schema / Ajv + 非法输入定位）。
  *
  * 设计要点：
  * 1. 结构校验交给 Ajv，业务规则（重名、悬空连线、网关出口等）单独补充；

@@ -9,7 +9,7 @@ describe('AccountsService', () => {
   const userRow = (overrides: Record<string, unknown> = {}) => ({
     id: 2,
     username: 'u-1001',
-    realName: '张馨悦',
+    realName: '审批员甲',
     role: 'approver',
     status: 'ACTIVE',
     departmentId: 1,
@@ -111,7 +111,7 @@ describe('AccountsService', () => {
       await expect(service.getMe('u-1001')).resolves.toEqual({
         id: 2,
         username: 'u-1001',
-        realName: '张馨悦',
+        realName: '审批员甲',
         role: 'approver',
         status: 'ACTIVE',
         departmentId: 1,

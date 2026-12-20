@@ -50,7 +50,7 @@
 1. 运行页（MySQL 后端）→ 当前身份切到 `u-4001`（同部门同事）→ 发起申请 → 选「请假审批（示例）」→ 请假天数 `2`、请假原因 `整合验收` → 发起申请
    - `POST /platform-api/api/instances` 返回 201，**实例 ID = 1**
    - 抽屉显示「实例 #1」，状态「审批中」，当前节点「主管审批」
-2. 当前身份切到 `u-1001`（张馨悦）→ 待办出现「实例 #1 · 主管审批」→ 处理 → 同意
+2. 当前身份切到 `u-1001`（审批员甲）→ 待办出现「实例 #1 · 主管审批」→ 处理 → 同意
    - `POST /platform-api/api/tasks/1/act` 返回 201
 3. 当前身份 `u-1001` → 已办 → 出现「实例 #1 · 主管审批 · 已同意」
 4. 接口核对：`GET /api/instances/1` → `status=COMPLETED`、`currentNode=end`、`tasks=[#1 t1 u-1001 APPROVED]`；`GET /api/my-done?assignee=u-1001` 含 `{taskId:"1", instanceId:"1", nodeName:"主管审批", status:"APPROVED"}`；`my-done?assignee=u-4001` 为空

@@ -7,9 +7,9 @@ import type { FieldMaterial } from '../types';
  * 值存用户名（字符串），流程引擎按用户名找审批人。
  */
 const MOCK_USERS = [
-  { label: '张老师（导师）', value: 'zhang' },
-  { label: '李主任（院系）', value: 'li' },
-  { label: '王管理员（设备）', value: 'wang' },
+  { label: '导师审批人', value: 'zhang' },
+  { label: '院系审批人', value: 'li' },
+  { label: '设备管理员', value: 'wang' },
 ];
 
 export const userSelectMaterial: FieldMaterial = {

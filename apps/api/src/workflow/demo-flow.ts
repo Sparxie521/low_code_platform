@@ -39,8 +39,8 @@ export const DEMO_FLOW: FlowDSL = {
 };
 
 export const USERS = [
-  { id: 'zhang', name: '张老师', role: '导师' },
-  { id: 'li', name: '李主任', role: '院系领导' },
-  { id: 'wang', name: '王管理员', role: '设备管理员' },
-  { id: 'zhao', name: '赵老师', role: '设备负责人' },
+  { id: 'zhang', name: '导师审批人', role: '导师' },
+  { id: 'li', name: '院系审批人', role: '院系领导' },
+  { id: 'wang', name: '设备管理员', role: '设备管理员' },
+  { id: 'zhao', name: '设备负责人', role: '设备负责人' },
 ];

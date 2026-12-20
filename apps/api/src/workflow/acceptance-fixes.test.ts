@@ -49,7 +49,12 @@ describe('FT-09 驳回至发起人：申请人拿到待办', () => {
     const flow = chainFlow({
       reject: { enabled: true, target: 'initiator' },
     });
-    const instance = service.create({ title: '驳回测试', applicant: 'yuhe', formData: {}, flow });
+    const instance = service.create({
+      title: '驳回测试',
+      applicant: 'applicant',
+      formData: {},
+      flow,
+    });
     const taskA = instance.tasks.find(
       (task) => task.assignee === 'zhang' && task.status === 'PENDING',
     )!;
@@ -63,7 +68,7 @@ describe('FT-09 驳回至发起人：申请人拿到待办', () => {
     expect(afterReject.currentNodeId).toBe('start');
     const pending = afterReject.tasks.filter((task) => task.status === 'PENDING');
     expect(pending).toHaveLength(1);
-    expect(pending[0]!.assignee).toBe('yuhe');
+    expect(pending[0]!.assignee).toBe('applicant');
     // B 的原任务结束，历史保留驳回人、理由与回退目标
     expect(afterReject.tasks.find((task) => task.id === taskB.id)!.status).toBe('REJECTED');
     expect(afterReject.logs.some((log) => log.action === 'reject' && log.actor === 'li')).toBe(
@@ -72,7 +77,7 @@ describe('FT-09 驳回至发起人：申请人拿到待办', () => {
     expect(afterReject.logs.some((log) => log.action === 'rewind')).toBe(true);
 
     // 申请人重新提交后回到 A（新批次）
-    const afterResubmit = service.act(pending[0]!.id, 'yuhe', 'approve');
+    const afterResubmit = service.act(pending[0]!.id, 'applicant', 'approve');
     expect(afterResubmit.currentNodeId).toBe('a');
     const newTaskA = afterResubmit.tasks.find(
       (task) => task.assignee === 'zhang' && task.status === 'PENDING' && task.batch > 1,
@@ -103,7 +108,12 @@ describe('FT-13 批次关闭后剩余任务取消', () => {
         { from: 'cs', to: 'end' },
       ],
     };
-    const instance = service.create({ title: '或签测试', applicant: 'yuhe', formData: {}, flow });
+    const instance = service.create({
+      title: '或签测试',
+      applicant: 'applicant',
+      formData: {},
+      flow,
+    });
     const first = instance.tasks.find((task) => task.assignee === 'zhang')!;
     const second = instance.tasks.find((task) => task.assignee === 'li')!;
     service.act(first.id, 'zhang', 'approve');
@@ -138,7 +148,7 @@ describe('FT-06 字段权限：隐藏与可编辑、越权拦截', () => {
     };
     const instance = service.create({
       title: '权限测试',
-      applicant: 'yuhe',
+      applicant: 'applicant',
       formData: { f1: '甲', f2: '乙', f3: '丙' },
       flow,
     });
@@ -180,7 +190,7 @@ describe('FT-08 单步调试数据隔离', () => {
     const productionCount = service.list().length;
     const debug = service.createDebug({
       title: 'FT-08 调试',
-      applicant: 'debug-yuhongyue',
+      applicant: 'debug-applicant',
       formData: { X: 11 },
       flow,
     });
@@ -192,20 +202,23 @@ describe('FT-08 单步调试数据隔离', () => {
     expect(service.list()).toHaveLength(productionCount);
     expect(service.myTodo(task.assignee).some((item) => item.instanceId === debug.id)).toBe(false);
     expect(service.myDone(task.assignee).some((item) => item.instanceId === debug.id)).toBe(false);
-    expect(service.listDebug().find((item) => item.id === debug.id)?.logs.at(-1)?.action).toBe(
-      'approve',
-    );
+    expect(
+      service
+        .listDebug()
+        .find((item) => item.id === debug.id)
+        ?.logs.at(-1)?.action,
+    ).toBe('approve');
   });
 });
 
 describe('ST-01 / ST-02 幂等键', () => {
   it('同一个请求键重复发起只生成一个实例', () => {
     const first = service.create(
-      { title: '幂等发起', applicant: 'yuhe', formData: {} },
+      { title: '幂等发起', applicant: 'applicant', formData: {} },
       'inst-key-1',
     );
     const second = service.create(
-      { title: '幂等发起', applicant: 'yuhe', formData: {} },
+      { title: '幂等发起', applicant: 'applicant', formData: {} },
       'inst-key-1',
     );
     expect(second.id).toBe(first.id);

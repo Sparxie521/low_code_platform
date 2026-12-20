@@ -1,5 +1,5 @@
 /**
- * 编辑锁 + 用户标识（V04，对接张馨悦的锁接口）
+ * 编辑锁 + 用户标识（V04，对接后端锁接口）
  * 契约：POST/PUT/DELETE /api/forms/:id/lock，:id 必须是数据库真实表单 id（正整数）
  * Body 带 userId + token；加锁返回 { token, leaseMs: 60000 }，续约/解锁都要带 token
  * 被占 423，版本过期 409；解锁时锁不存在返回 404（退出清理直接忽略）
@@ -25,9 +25,9 @@ export interface UserInfo {
 const MOCK_USERS: UserInfo[] = [
   // === 表单设计者 ===
   {
-    id: 'yuhe',
-    username: 'yuhe',
-    realName: '于贺',
+    id: 'designer',
+    username: 'designer',
+    realName: '设计者',
     role: '设计者',
     status: 'active',
     departmentName: '软件学院',
@@ -35,17 +35,17 @@ const MOCK_USERS: UserInfo[] = [
 
   // === 申请人（发起审批） ===
   {
-    id: 'chen',
-    username: 'chen',
-    realName: '陈同学',
+    id: 'applicant1',
+    username: 'applicant1',
+    realName: '申请人甲',
     role: '申请人',
     status: 'active',
     departmentName: '软件学院',
   },
   {
-    id: 'liu',
-    username: 'liu',
-    realName: '刘同学',
+    id: 'applicant2',
+    username: 'applicant2',
+    realName: '申请人乙',
     role: '申请人',
     status: 'active',
     departmentName: '计算机学院',
@@ -53,33 +53,33 @@ const MOCK_USERS: UserInfo[] = [
 
   // === 审批人 ===
   {
-    id: 'zhang',
-    username: 'zhang',
-    realName: '张老师',
+    id: 'approver1',
+    username: 'approver1',
+    realName: '审批员甲',
     role: '审批人·导师',
     status: 'active',
     departmentName: '软件学院',
   },
   {
-    id: 'li',
-    username: 'li',
-    realName: '李主任',
+    id: 'approver2',
+    username: 'approver2',
+    realName: '审批员乙',
     role: '审批人·院系领导',
     status: 'active',
     departmentName: '研究生院',
   },
   {
-    id: 'wang',
-    username: 'wang',
-    realName: '王管理员',
+    id: 'approver3',
+    username: 'approver3',
+    realName: '审批员丙',
     role: '审批人·设备管理员',
     status: 'active',
     departmentName: '后勤处',
   },
   {
-    id: 'zhao',
-    username: 'zhao',
-    realName: '赵老师',
+    id: 'approver4',
+    username: 'approver4',
+    realName: '审批员丁',
     role: '审批人·设备负责人',
     status: 'active',
     departmentName: '软件学院',

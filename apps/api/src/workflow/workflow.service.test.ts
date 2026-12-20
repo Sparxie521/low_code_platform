@@ -22,7 +22,7 @@ afterAll(() => {
 function createInstance(days = 10) {
   return service.create({
     title: '设备借用申请',
-    applicant: 'yuhe',
+    applicant: 'applicant',
     formData: { days, device: '示波器' },
   });
 }
@@ -36,7 +36,7 @@ describe('myDone：已办列表', () => {
   it('审批后进入已办，带节点名和结论', () => {
     const instance = service.create({
       title: '已办测试',
-      applicant: 'yuhe',
+      applicant: 'applicant',
       formData: { days: 3 },
     });
     const task = instance.tasks[0]!;
@@ -59,7 +59,7 @@ describe('transfer：转交', () => {
   it('转交后任务归属变化，原审批人看不到待办，新人能看到', () => {
     const instance = service.create({
       title: '转交测试',
-      applicant: 'yuhe',
+      applicant: 'applicant',
       formData: { days: 3 },
     });
     const task = instance.tasks[0]!;
@@ -82,7 +82,7 @@ describe('transfer：转交', () => {
   it('不能转给自己、不能转给不存在的人', () => {
     const instance = service.create({
       title: '转交校验',
-      applicant: 'yuhe',
+      applicant: 'applicant',
       formData: { days: 3 },
     });
     const task = instance.tasks[0]!;
@@ -93,7 +93,7 @@ describe('transfer：转交', () => {
   it('不是本人的任务不能转交，已处理的任务不能再转交', () => {
     const instance = service.create({
       title: '转交权限',
-      applicant: 'yuhe',
+      applicant: 'applicant',
       formData: { days: 3 },
     });
     const task = instance.tasks[0]!;
@@ -127,7 +127,11 @@ describe('弃权：会签节点', () => {
 
 describe('字段权限', () => {
   it('实例详情带当前节点的 fieldPermissions', () => {
-    const instance = service.create({ title: '权限', applicant: 'yuhe', formData: { days: 3 } });
+    const instance = service.create({
+      title: '权限',
+      applicant: 'applicant',
+      formData: { days: 3 },
+    });
     const detail = service.detail(instance.id);
     // DEMO_FLOW 的导师审批节点把 reason 设为只读
     expect(detail.fieldPermissions).toContainEqual({ field: 'reason', readonly: true });

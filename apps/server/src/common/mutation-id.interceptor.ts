@@ -9,7 +9,7 @@ import type { Observable } from 'rxjs';
 /**
  * 兼容两种幂等键传递方式：
  * 1. 请求体字段 clientMutationId（原约定）
- * 2. HTTP 头 client-mutation-id / x-client-mutation-id（于宏越前端自动注入）
+ * 2. HTTP 头 client-mutation-id / x-client-mutation-id（前端自动注入）
  *
  * 只做归一化，不改变已有 body 字段的优先级。
  */

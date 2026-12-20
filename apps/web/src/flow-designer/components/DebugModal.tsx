@@ -44,7 +44,7 @@ interface Props {
 export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Props) {
   const [baseUrl, setBaseUrl] = useState(apiBase);
   const [formRaw, setFormRaw] = useState('{\n  "days": 10,\n  "value": 60000\n}');
-  const [actor, setActor] = useState('yuhe');
+  const [actor, setActor] = useState('applicant');
   const [tokenId, setTokenId] = useState('');
   const [comment, setComment] = useState('');
   const [instance, setInstance] = useState<DebugInstance | null>(null);

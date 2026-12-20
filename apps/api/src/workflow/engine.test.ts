@@ -5,7 +5,7 @@ import { actTask, createInstance } from './engine';
 import type { FlowDSL } from './flow-types';
 
 function start(formData: Record<string, unknown>) {
-  return createInstance(DEMO_FLOW, { title: '设备借用', applicant: 'yuhe', formData });
+  return createInstance(DEMO_FLOW, { title: '设备借用', applicant: 'applicant', formData });
 }
 
 /** 三人会签流程：start → 会签(threshold) → end */

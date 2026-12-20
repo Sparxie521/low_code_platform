@@ -17,7 +17,7 @@ describe('evaluate：算术与优先级', () => {
 });
 
 describe('evaluate：比较与逻辑', () => {
-  const ctx = { days: 10, amount: 6000, name: '张老师' };
+  const ctx = { days: 10, amount: 6000, name: '审批员甲' };
 
   it('数值比较', () => {
     expect(evaluate('days > 7', ctx)).toBe(true);
@@ -32,8 +32,8 @@ describe('evaluate：比较与逻辑', () => {
   });
 
   it('字符串相等与不等', () => {
-    expect(evaluate('name == "张老师"', ctx)).toBe(true);
-    expect(evaluate("name != '李主任'", ctx)).toBe(true);
+    expect(evaluate('name == "审批员甲"', ctx)).toBe(true);
+    expect(evaluate("name != '审批员乙'", ctx)).toBe(true);
   });
 
   it('数字和数字字符串宽松比较（表单输入常是字符串）', () => {
