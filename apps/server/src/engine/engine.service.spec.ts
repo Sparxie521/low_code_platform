@@ -207,6 +207,7 @@ describe('EngineService', () => {
       expect(tx.flowInstance.create).toHaveBeenCalledTimes(1);
       const created = tx.flowInstance.create.mock.calls[0][0].data;
       expect(created.currentNode).toBe('t1');
+      expect(tx.flowInstance.findUnique).not.toHaveBeenCalled();
       expect(created.status).toBe('RUNNING');
       expect(created.startedBy).toBe('u-1001');
       // 会签两人 → 两条任务
