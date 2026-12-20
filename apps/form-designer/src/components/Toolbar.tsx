@@ -42,7 +42,7 @@ import {
 import { PreviewPanel } from './PreviewPanel';
 import { DslEditorPanel } from './DslEditorPanel';
 import { generateSampleDsl } from '../utils/dsl';
-import { getUsername } from '../utils/collab';
+import { acquireLock, getFormActor, getLockToken, setCurrentLockToken } from '../utils/collab';
 
 const { Header } = Layout;
 /** 后端地址：默认空串走 Vite 代理（同源 /api，无跨域），生产配 VITE_API_BASE_URL */
@@ -50,9 +50,8 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
 const AUTO_SAVE_INTERVAL = 15000; // 15 秒（首次与连续自动保存都需 ≤15s）
 
 function formWriteHeaders(): Record<string, string> {
-  // R01：服务端不再默认 u-1001——表单写入必须带身份（优先设计器身份，其次工作台身份，最后 admin）
-  const username = getUsername() || localStorage.getItem('workspace_current_user') || 'admin';
-  return { 'Content-Type': 'application/json', 'x-user-id': username };
+  // R01：服务端不再默认 u-1001——表单写入必须带身份（与加锁身份一致）
+  return { 'Content-Type': 'application/json', 'x-user-id': getFormActor() };
 }
 
 export const Toolbar: React.FC = () => {
@@ -202,6 +201,18 @@ export const Toolbar: React.FC = () => {
     [dispatch],
   );
 
+  /** R02：保存前确保手上有当前表单的编辑锁 token（没有则立刻获取） */
+  const ensureLockToken = useCallback(async (targetFormId: number): Promise<string | undefined> => {
+    const held = getLockToken();
+    if (held) return held;
+    const result = await acquireLock(targetFormId, getFormActor());
+    if (result.ok && result.token) {
+      setCurrentLockToken(result.token);
+      return result.token;
+    }
+    return undefined;
+  }, []);
+
   const autoSave = useCallback(async () => {
     const currentFields = fieldsRef.current;
     if (currentFields.length === 0) return;
@@ -232,14 +243,18 @@ export const Toolbar: React.FC = () => {
           await saveDraftFull(fieldsToSync, true);
           return;
         }
+        // R02：草稿保存带编辑锁 token + baseRevision（服务端强制校验）
+        const lockToken = await ensureLockToken(ensured.id);
         const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
           method: 'POST',
           headers: formWriteHeaders(),
           body: JSON.stringify({
-            formId: formIdRef.current,
+            formId: ensured.id,
             fields: fieldsToSync,
             timestamp: Date.now(),
             clientMutationId,
+            lockToken,
+            baseRevision: revisionRef.current,
             revision: revisionRef.current,
           }),
         });
@@ -265,7 +280,7 @@ export const Toolbar: React.FC = () => {
         setSyncing(false);
       }
     },
-    [syncing, dispatch, ensureFormId],
+    [syncing, dispatch, ensureFormId, ensureLockToken],
   );
 
   const flushOfflineSync = useCallback(async () => {
@@ -277,16 +292,19 @@ export const Toolbar: React.FC = () => {
     if (ensured === null) return;
 
     const syncedIds: number[] = [];
+    const lockToken = await ensureLockToken(ensured.id);
     for (const record of pending) {
       try {
         const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
           method: 'POST',
           headers: formWriteHeaders(),
           body: JSON.stringify({
-            formId: formIdRef.current,
+            formId: ensured.id,
             fields: record.fields,
             timestamp: record.timestamp,
             clientMutationId: record.clientMutationId,
+            lockToken,
+            baseRevision: revisionRef.current,
             revision: revisionRef.current,
           }),
         });
@@ -311,7 +329,7 @@ export const Toolbar: React.FC = () => {
       dispatch(setPendingSync(remaining.length > 0));
       message.success(`已补传 ${syncedIds.length} 条离线编辑`);
     }
-  }, [dispatch, ensureFormId]);
+  }, [dispatch, ensureFormId, ensureLockToken]);
 
   // 手动保存到后端（正式保存，非草稿）
   const handleSave = async () => {
@@ -322,22 +340,35 @@ export const Toolbar: React.FC = () => {
     }
 
     const plainFields = JSON.parse(JSON.stringify(fields));
+    const currentFormId = formIdRef.current;
     const payload: Record<string, unknown> = {
       name: formInfo.name,
       dslJson: { fields: plainFields },
       clientMutationId: crypto.randomUUID(),
     };
-    if (formIdRef.current !== null) {
-      payload.formId = formIdRef.current;
-      payload.revision = revisionRef.current;
-    }
 
     try {
-      const response = await fetch(`${API_BASE_URL}/api/forms`, {
-        method: 'POST',
-        headers: formWriteHeaders(),
-        body: JSON.stringify(payload),
-      });
+      let response: Response;
+      if (currentFormId === null) {
+        response = await fetch(`${API_BASE_URL}/api/forms`, {
+          method: 'POST',
+          headers: formWriteHeaders(),
+          body: JSON.stringify(payload),
+        });
+      } else {
+        // R02：已有表单走 PUT（带编辑锁 + baseRevision），不再 POST 新建一份
+        const lockToken = await ensureLockToken(currentFormId);
+        response = await fetch(`${API_BASE_URL}/api/forms/${currentFormId}`, {
+          method: 'PUT',
+          headers: formWriteHeaders(),
+          body: JSON.stringify({
+            ...payload,
+            lockToken,
+            baseRevision: revisionRef.current,
+            revision: revisionRef.current,
+          }),
+        });
+      }
 
       if (response.status === 423) {
         message.error('保存被拒：表单正被他人编辑（423），稍后再试');

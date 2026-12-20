@@ -179,38 +179,67 @@ describe('FormsService', () => {
       );
       tx.formDefinition.update.mockResolvedValue(formRow({ name: '新名' }));
       await expect(
-        service.update('admin', 5, { name: '新名' }),
+        service.update('admin', 5, {
+          name: '新名',
+          lockToken: 'tok',
+          baseRevision: 1,
+        }),
       ).resolves.toMatchObject({ id: 5 });
     });
 
     it('带 lockToken 时校验编辑锁', async () => {
       tx.formDefinition.update.mockResolvedValue(formRow());
-      await service.update('u-1001', 5, { lockToken: 'tok' });
+      await service.update('u-1001', 5, { lockToken: 'tok', baseRevision: 1 });
       expect(locks.assertHeld).toHaveBeenCalledWith('form', 5, 'u-1001', 'tok');
+    });
+
+    it('缺少 lockToken 返回 EDIT_LOCK_INVALID（R02 保存链路强制锁）', async () => {
+      await expect(
+        service.update('u-1001', 5, { name: '新名', baseRevision: 1 }),
+      ).rejects.toMatchObject({ code: 'EDIT_LOCK_INVALID' });
+      expect(locks.assertHeld).not.toHaveBeenCalled();
+    });
+
+    it('缺少 baseRevision 返回 VALIDATION_ERROR', async () => {
+      await expect(
+        service.update('u-1001', 5, { name: '新名', lockToken: 'tok' }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     });
 
     it('baseRevision 不一致返回 REVISION_CONFLICT', async () => {
       await expect(
-        service.update('u-1001', 5, { baseRevision: 9 }),
+        service.update('u-1001', 5, { lockToken: 'tok', baseRevision: 9 }),
       ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
     });
 
     it('DSL 非法返回 VALIDATION_ERROR', async () => {
       await expect(
-        service.update('u-1001', 5, { dslJson: { wrong: true } }),
+        service.update('u-1001', 5, {
+          dslJson: { wrong: true },
+          lockToken: 'tok',
+          baseRevision: 1,
+        }),
       ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
     });
 
     it('只改名称不递增版本', async () => {
       tx.formDefinition.update.mockResolvedValue(formRow({ name: '新名' }));
-      const result = await service.update('u-1001', 5, { name: '新名' });
+      const result = await service.update('u-1001', 5, {
+        name: '新名',
+        lockToken: 'tok',
+        baseRevision: 1,
+      });
       expect(result.checksum).toBeUndefined();
       expect(tx.formVersion.upsert).not.toHaveBeenCalled();
     });
 
     it('带 DSL 时递增版本并写版本历史', async () => {
       tx.formDefinition.update.mockResolvedValue(formRow({ version: 2 }));
-      const result = await service.update('u-1001', 5, { dslJson: validDsl });
+      const result = await service.update('u-1001', 5, {
+        dslJson: validDsl,
+        lockToken: 'tok',
+        baseRevision: 1,
+      });
       expect(result.revision).toBe(2);
       expect(result.checksum).toHaveLength(64);
       expect(tx.formVersion.upsert).toHaveBeenCalledTimes(1);
@@ -267,6 +296,7 @@ describe('FormsService', () => {
       const result = await service.saveDraft('u-1001', {
         ...base(),
         lockToken: 'tok',
+        baseRevision: 1,
       });
 
       expect(locks.assertHeld).toHaveBeenCalledWith('form', 5, 'u-1001', 'tok');
@@ -276,17 +306,51 @@ describe('FormsService', () => {
       );
     });
 
+    it('缺少 lockToken 返回 EDIT_LOCK_INVALID（R02 草稿保存强制锁）', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
+      await expect(
+        service.saveDraft('u-1001', { ...base(), baseRevision: 1 }),
+      ).rejects.toMatchObject({ code: 'EDIT_LOCK_INVALID' });
+      expect(locks.assertHeld).not.toHaveBeenCalled();
+    });
+
+    it('缺少 baseRevision 返回 VALIDATION_ERROR', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
+      await expect(
+        service.saveDraft('u-1001', { ...base(), lockToken: 'tok' }),
+      ).rejects.toMatchObject({ code: 'VALIDATION_ERROR' });
+    });
+
     it('baseRevision 不一致返回 REVISION_CONFLICT', async () => {
       prisma.formDefinition.findUnique.mockResolvedValue(formRow());
       await expect(
-        service.saveDraft(undefined, { ...base(), baseRevision: 9 }),
+        service.saveDraft('u-1001', {
+          ...base(),
+          lockToken: 'tok',
+          baseRevision: 9,
+        }),
+      ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+    });
+
+    it('revision 旧字段名等价于 baseRevision（R02 对齐前端）', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(formRow());
+      await expect(
+        service.saveDraft('u-1001', {
+          ...base(),
+          lockToken: 'tok',
+          revision: 9,
+        }),
       ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
     });
 
     it('内容未变化时 changed:false 且不涨版本', async () => {
       prisma.formDefinition.findUnique.mockResolvedValue(formRow());
 
-      const result = await service.saveDraft(undefined, base());
+      const result = await service.saveDraft('u-1001', {
+        ...base(),
+        lockToken: 'tok',
+        baseRevision: 1,
+      });
 
       expect(result).toMatchObject({ changed: false, revision: 1 });
       expect(result.message).toContain('未生成新版本');
@@ -299,7 +363,11 @@ describe('FormsService', () => {
       );
       tx.formDefinition.update.mockResolvedValue({ id: 5, version: 2 });
 
-      const result = await service.saveDraft(undefined, base());
+      const result = await service.saveDraft('u-1001', {
+        ...base(),
+        lockToken: 'tok',
+        baseRevision: 1,
+      });
       expect(result).toMatchObject({ changed: true, revision: 2 });
       expect(tx.formDefinition.update.mock.calls[0][0].data.version).toEqual({
         increment: 1,

@@ -19,12 +19,21 @@ interface CodegenBody {
   };
 }
 
+interface RawRule {
+  triggerField?: string;
+  operator?: string;
+  value?: string | number | boolean;
+  action?: string;
+}
+
 interface RawField {
   name?: string;
   label?: string;
   type?: string;
   required?: boolean;
   visibleWhen?: string;
+  /** 字段联动规则（show/hide/required/readonly），R26：导出工程必须保留 */
+  rules?: RawRule[];
   props?: Record<string, unknown>;
   children?: RawField[];
 }
@@ -65,7 +74,7 @@ export class CodegenService {
       generator: 'lowcode-codegen/1.0',
       notes: [
         '干净目录执行 npm install && npm run dev 即可启动',
-        '字段、必填校验与 visibleWhen 显隐规则与发布快照一致',
+        '字段、必填校验、visibleWhen 与联动规则（show/hide/required）与发布快照一致',
         'npm run lint / npm run format 分别执行 ESLint 与 Prettier',
       ],
     };
@@ -84,11 +93,9 @@ export class CodegenService {
     );
     zip.file('index.html', this.renderHtml());
     zip.file('vite.config.ts', await this.formatTs(this.renderViteConfig()));
-    zip.file('tsconfig.json', JSON.stringify(this.tsconfig(), null, 2) + '\n');
-    zip.file(
-      'tsconfig.node.json',
-      JSON.stringify(this.tsconfigNode(), null, 2) + '\n',
-    );
+    // R26：tsconfig 也用 Prettier 格式化，保证 `npm run format:check` 对原包通过
+    zip.file('tsconfig.json', await this.formatJson(this.tsconfig()));
+    zip.file('tsconfig.node.json', await this.formatJson(this.tsconfigNode()));
     zip.file(
       'package.json',
       JSON.stringify(this.packageJson(source), null, 2) + '\n',
@@ -206,7 +213,7 @@ export class CodegenService {
     if (used.has('Select')) importNames.push('Select');
     if (used.has('DatePicker')) importNames.push('DatePicker');
     if (used.has('Switch')) importNames.push('Switch');
-    const hasVisibility = hasVisibleWhen(fields);
+    const hasVisibility = hasVisibleWhen(fields) || hasRules(fields);
     const imports = [
       "import React from 'react';",
       `import { ${importNames.join(', ')} } from 'antd';`,
@@ -219,7 +226,7 @@ export class CodegenService {
     lines.push('  [key: string]: unknown;');
     lines.push('}');
     lines.push('');
-    if (hasVisibility) {
+    if (hasVisibleWhen(fields)) {
       lines.push(
         'const evalVisible = (values: FormValues, expression?: string): boolean => {',
       );
@@ -233,6 +240,53 @@ export class CodegenService {
       lines.push('  } catch {');
       lines.push('    return true;');
       lines.push('  }');
+      lines.push('};');
+      lines.push('');
+    }
+    if (hasRules(fields)) {
+      // R26：联动规则（show / hide / required）运行时求值，与设计器预览语义一致
+      lines.push('interface FieldRule {');
+      lines.push('  triggerField: string;');
+      lines.push('  operator: string;');
+      lines.push('  value: string | number | boolean;');
+      lines.push('  action: string;');
+      lines.push('}');
+      lines.push('');
+      lines.push(
+        'const ruleMatches = (values: FormValues, rule: FieldRule): boolean => {',
+      );
+      lines.push('  const left = values[rule.triggerField];');
+      lines.push('  if (left === undefined || left === null) return false;');
+      lines.push('  const right = rule.value;');
+      lines.push('  switch (rule.operator) {');
+      lines.push("    case '>': return Number(left) > Number(right);");
+      lines.push("    case '<': return Number(left) < Number(right);");
+      lines.push("    case '>=': return Number(left) >= Number(right);");
+      lines.push("    case '<=': return Number(left) <= Number(right);");
+      lines.push(
+        "    case '==': return left === right || String(left) === String(right);",
+      );
+      lines.push(
+        "    case '!=': return !(left === right || String(left) === String(right));",
+      );
+      lines.push('    default: return false;');
+      lines.push('  }');
+      lines.push('};');
+      lines.push('');
+      lines.push(
+        'const evalRules = (values: FormValues, rules: FieldRule[]): { hidden: boolean; required: boolean } => {',
+      );
+      lines.push(
+        "  let hidden = rules.some((rule) => rule.action === 'show');",
+      );
+      lines.push('  let required = false;');
+      lines.push('  for (const rule of rules) {');
+      lines.push('    if (!ruleMatches(values, rule)) continue;');
+      lines.push("    if (rule.action === 'hide') hidden = true;");
+      lines.push("    else if (rule.action === 'required') required = true;");
+      lines.push("    else if (rule.action === 'show') hidden = false;");
+      lines.push('  }');
+      lines.push('  return { hidden, required };');
       lines.push('};');
       lines.push('');
     }
@@ -303,9 +357,24 @@ export class CodegenService {
         items.push(`${pad}</Card>`);
         return;
       }
-      const rules = field.required
-        ? `[{ required: true, message: '请填写${label}' }]`
-        : '[]';
+      // R26：字段联动规则（show/hide → 显隐；required → 动态必填）
+      const fieldRules =
+        Array.isArray(field.rules) && field.rules.length > 0
+          ? field.rules
+          : null;
+      const rulesJson = fieldRules ? JSON.stringify(fieldRules) : '';
+      let requiredExpr: string;
+      if (fieldRules) {
+        const dynamicRequired = field.required
+          ? 'true'
+          : `evalRules(${ctx.values}, ${rulesJson}).required`;
+        requiredExpr = `[{ required: ${dynamicRequired}, message: '请填写${label}' }]`;
+      } else {
+        requiredExpr = field.required
+          ? `[{ required: true, message: '请填写${label}' }]`
+          : '[]';
+      }
+      const rules = requiredExpr;
       const control = this.renderControl(type, label, field);
       const jsx = [
         `${pad}  <Form.Item`,
@@ -316,9 +385,17 @@ export class CodegenService {
         `${pad}    ${control}`,
         `${pad}  </Form.Item>`,
       ].join('\n');
+      const conditions: string[] = [];
       if (field.visibleWhen) {
-        const expr = escapeJs(field.visibleWhen);
-        items.push(`${pad}{evalVisible(${ctx.values}, '${expr}') ? (`);
+        conditions.push(
+          `evalVisible(${ctx.values}, '${escapeJs(field.visibleWhen)}')`,
+        );
+      }
+      if (fieldRules) {
+        conditions.push(`!evalRules(${ctx.values}, ${rulesJson}).hidden`);
+      }
+      if (conditions.length > 0) {
+        items.push(`${pad}{${conditions.join(' && ')} ? (`);
         items.push(jsx);
         items.push(`${pad}) : null}`);
       } else {
@@ -564,6 +641,10 @@ npm run build
     return this.tryPrettier(code, 'typescript');
   }
 
+  private async formatJson(value: unknown): Promise<string> {
+    return this.tryPrettier(JSON.stringify(value, null, 2) + '\n', 'json');
+  }
+
   private async tryPrettier(code: string, parser: string): Promise<string> {
     try {
       const prettier = await import('prettier');
@@ -591,6 +672,15 @@ function hasVisibleWhen(fields: RawField[]): boolean {
   return fields.some(
     (field) =>
       Boolean(field.visibleWhen) || hasVisibleWhen(field.children ?? []),
+  );
+}
+
+/** R26：存在联动规则时生成的表单需要订阅 values 并动态求值 */
+function hasRules(fields: RawField[]): boolean {
+  return fields.some(
+    (field) =>
+      (Array.isArray(field.rules) && field.rules.length > 0) ||
+      hasRules(field.children ?? []),
   );
 }
 

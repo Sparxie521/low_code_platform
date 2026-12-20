@@ -21,6 +21,43 @@ describe('CodegenService', () => {
     expect(result.zipSha256).toMatch(/^[0-9a-f]{64}$/);
   });
 
+  it('R26：导出工程保留联动规则（show/required），tsconfig 为 Prettier 格式', async () => {
+    const service = new CodegenService({} as PrismaService);
+    const result = await service.generateProject({
+      formDsl: {
+        fields: [
+          { name: 'x', type: 'number', label: '数量' },
+          {
+            name: 'note',
+            type: 'textarea',
+            label: '说明',
+            rules: [
+              { triggerField: 'x', operator: '>', value: 10, action: 'show' },
+              {
+                triggerField: 'x',
+                operator: '>',
+                value: 10,
+                action: 'required',
+              },
+            ],
+          },
+        ],
+      },
+      flowDsl: inlineFlow,
+    });
+    const JSZip = (await import('jszip')).default;
+    const zip = await JSZip.loadAsync(result.buffer);
+    const formPage = await zip.file('src/FormPage.tsx')!.async('string');
+    expect(formPage).toContain('const evalRules = (');
+    expect(formPage).toContain("action: 'show'");
+    expect(formPage).toContain('required: evalRules(');
+    expect(formPage).toContain('!evalRules(values,');
+    const tsconfig = await zip.file('tsconfig.json')!.async('string');
+    expect(tsconfig).toContain('"lib": ["ES2020", "DOM", "DOM.Iterable"]');
+    const nodeTsconfig = await zip.file('tsconfig.node.json')!.async('string');
+    expect(nodeTsconfig).toContain('"include": ["vite.config.ts"]');
+  });
+
   it('缺少数据源时返回 VALIDATION_ERROR', async () => {
     const service = new CodegenService({} as PrismaService);
     await expect(service.generateProject({})).rejects.toMatchObject({
