@@ -1,4 +1,5 @@
 import { PrismaService } from '../prisma/prisma.service';
+import { checksumOf } from './dsl-validator';
 import { IdempotencyService } from './idempotency.service';
 
 describe('IdempotencyService', () => {
@@ -250,5 +251,64 @@ describe('IdempotencyService', () => {
       execute: vi.fn(),
     });
     expect(result).toBeNull();
+  });
+
+  describe('findCompleted（RT-02 丢响应重试回放）', () => {
+    const body = { formId: 1, fields: [], baseRevision: 1 };
+
+    it('同键同体且已完成 → hit:true 并返回原 response', async () => {
+      prisma.idempotencyRecord.findUnique.mockResolvedValue({
+        key: 'mut-1',
+        scope: 'forms.draft',
+        requestHash: checksumOf(body),
+        response: { id: 1, revision: 2 },
+      });
+      const result = await service.findCompleted('mut-1', 'forms.draft', body);
+      expect(result).toEqual({ hit: true, response: { id: 1, revision: 2 } });
+      expect(prisma.$transaction).not.toHaveBeenCalled();
+    });
+
+    it('无记录 / 作用域不同 / 未完成 → hit:false', async () => {
+      prisma.idempotencyRecord.findUnique.mockResolvedValue(null);
+      await expect(
+        service.findCompleted('mut-x', 'forms.draft', body),
+      ).resolves.toEqual({ hit: false });
+      prisma.idempotencyRecord.findUnique.mockResolvedValue({
+        key: 'mut-1',
+        scope: 'forms.update',
+        requestHash: checksumOf(body),
+        response: { id: 1 },
+      });
+      await expect(
+        service.findCompleted('mut-1', 'forms.draft', body),
+      ).resolves.toEqual({ hit: false });
+      prisma.idempotencyRecord.findUnique.mockResolvedValue({
+        key: 'mut-1',
+        scope: 'forms.draft',
+        requestHash: checksumOf(body),
+        response: null,
+      });
+      await expect(
+        service.findCompleted('mut-1', 'forms.draft', body),
+      ).resolves.toEqual({ hit: false });
+    });
+
+    it('同键不同体 → 抛 IDEMPOTENCY_CONFLICT', async () => {
+      prisma.idempotencyRecord.findUnique.mockResolvedValue({
+        key: 'mut-1',
+        scope: 'forms.draft',
+        requestHash: checksumOf({
+          formId: 1,
+          fields: [{ name: 'a' }],
+          baseRevision: 1,
+        }),
+        response: { id: 1, revision: 2 },
+      });
+      await expect(
+        service.findCompleted('mut-1', 'forms.draft', body),
+      ).rejects.toMatchObject({
+        code: 'IDEMPOTENCY_CONFLICT',
+      });
+    });
   });
 });

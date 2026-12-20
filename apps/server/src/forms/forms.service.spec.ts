@@ -15,7 +15,10 @@ describe('FormsService', () => {
     renew: ReturnType<typeof vi.fn>;
     release: ReturnType<typeof vi.fn>;
   };
-  let idempotency: { run: ReturnType<typeof vi.fn> };
+  let idempotency: {
+    run: ReturnType<typeof vi.fn>;
+    findCompleted: ReturnType<typeof vi.fn>;
+  };
   let accounts: { requireUser: ReturnType<typeof vi.fn> };
   let service: FormsService;
 
@@ -67,6 +70,7 @@ describe('FormsService', () => {
         (options: { execute: (client: unknown) => Promise<unknown> }) =>
           options.execute(tx),
       ),
+      findCompleted: vi.fn().mockResolvedValue({ hit: false }),
     };
     accounts = {
       requireUser: vi.fn((ref?: string) =>
@@ -244,6 +248,30 @@ describe('FormsService', () => {
       expect(result.checksum).toHaveLength(64);
       expect(tx.formVersion.upsert).toHaveBeenCalledTimes(1);
     });
+
+    it('RT-02：同键重试回放已完成回执，不再因旧 baseRevision/锁误报 409', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(
+        formRow({ version: 2 }),
+      );
+      idempotency.findCompleted.mockResolvedValue({
+        hit: true,
+        response: { id: 5, revision: 2, serverTime: 1, checksum: 'abc' },
+      });
+      const result = await service.update('u-1001', 5, {
+        dslJson: validDsl,
+        lockToken: 'old-token',
+        baseRevision: 1,
+        clientMutationId: 'mut-retry-1',
+      });
+      expect(result).toMatchObject({ id: 5, revision: 2 });
+      expect(idempotency.findCompleted).toHaveBeenCalledWith(
+        'mut-retry-1',
+        'forms.update',
+        expect.objectContaining({ id: 5, baseRevision: 1 }),
+      );
+      expect(locks.assertHeld).not.toHaveBeenCalled();
+      expect(idempotency.run).not.toHaveBeenCalled();
+    });
   });
 
   describe('saveDraft', () => {
@@ -372,6 +400,36 @@ describe('FormsService', () => {
       expect(tx.formDefinition.update.mock.calls[0][0].data.version).toEqual({
         increment: 1,
       });
+    });
+
+    it('RT-02：同键重试回放已完成回执，不重复涨版本、不再校验旧锁', async () => {
+      prisma.formDefinition.findUnique.mockResolvedValue(
+        formRow({ version: 2 }),
+      );
+      idempotency.findCompleted.mockResolvedValue({
+        hit: true,
+        response: {
+          id: 5,
+          formId: 5,
+          revision: 2,
+          changed: true,
+          checksum: 'abc',
+        },
+      });
+      const result = await service.saveDraft('u-1001', {
+        ...base(),
+        lockToken: 'old-token',
+        baseRevision: 1,
+        clientMutationId: 'mut-retry-2',
+      });
+      expect(result).toMatchObject({ id: 5, revision: 2, changed: true });
+      expect(idempotency.findCompleted).toHaveBeenCalledWith(
+        'mut-retry-2',
+        'forms.draft',
+        expect.objectContaining({ formId: 5, baseRevision: 1 }),
+      );
+      expect(locks.assertHeld).not.toHaveBeenCalled();
+      expect(idempotency.run).not.toHaveBeenCalled();
     });
   });
 

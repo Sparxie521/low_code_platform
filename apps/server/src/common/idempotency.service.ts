@@ -91,6 +91,39 @@ export class IdempotencyService {
     }
   }
 
+  /**
+   * RT-02：只读查询已完成的幂等记录，用于「响应丢失后同键重试」在锁/版本号校验前回放原结果。
+   * 命中且请求体一致 → { hit: true, response }；同键不同体 → 抛 IDEMPOTENCY_CONFLICT；
+   * 无记录 / 作用域不同 / 记录未完成 → { hit: false }（交给正常流程处理）。
+   */
+  async findCompleted<T>(
+    key: string | undefined,
+    scope: string,
+    body: unknown,
+  ): Promise<{ hit: boolean; response?: T }> {
+    if (!key) return { hit: false };
+    const existing = await this.prisma.idempotencyRecord.findUnique({
+      where: { key },
+    });
+    if (!existing || existing.scope !== scope) return { hit: false };
+    const requestHash = checksumOf(body);
+    if (existing.requestHash !== requestHash) {
+      throw new ApiError(
+        'IDEMPOTENCY_CONFLICT',
+        '幂等键重复但请求体不同，请使用新的 clientMutationId',
+        [
+          {
+            field: 'clientMutationId',
+            reason: `键 ${key} 已用于另一次请求`,
+          },
+        ],
+      );
+    }
+    if (existing.response === null || existing.response === undefined)
+      return { hit: false };
+    return { hit: true, response: this.readResponse<T>(existing.response) };
+  }
+
   private readResponse<T>(raw: Prisma.JsonValue | null): T {
     return (raw ?? null) as T;
   }

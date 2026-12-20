@@ -152,6 +152,28 @@ export class FormsService {
     if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '表单不存在');
     this.assertCanEdit(actor, existing.createdBy);
 
+    // RT-02：响应丢失后的同键重试——先查已完成的幂等回执；命中则直接回放原结果，
+    // 不再因旧 baseRevision / 已释放锁误报 409/423（首次请求仍走下面的锁与版本强校验）。
+    let dsl: Record<string, unknown> | undefined;
+    if (data.dslJson !== undefined) {
+      dsl = JSON.parse(JSON.stringify(data.dslJson));
+    }
+    const earlyBaseRevision = data.baseRevision ?? data.revision;
+    if (earlyBaseRevision !== undefined) {
+      const replay = await this.idempotency.findCompleted<{
+        id: number;
+        revision: number;
+        serverTime: number;
+        checksum?: string;
+      }>(data.clientMutationId, 'forms.update', {
+        id,
+        name: data.name,
+        dsl,
+        baseRevision: earlyBaseRevision,
+      });
+      if (replay.hit && replay.response) return replay.response;
+    }
+
     // R02：保存链路强制校验编辑锁与版本号（不再“带 token 才查”）
     if (!data.lockToken?.trim()) {
       throw new ApiError('EDIT_LOCK_INVALID', '未持有编辑锁，不能保存', [
@@ -186,9 +208,7 @@ export class FormsService {
       );
     }
 
-    let dsl: Record<string, unknown> | undefined;
-    if (data.dslJson !== undefined) {
-      dsl = JSON.parse(JSON.stringify(data.dslJson));
+    if (dsl !== undefined) {
       assertValidFormDsl(dsl);
     }
     const checksum = dsl ? checksumOf(dsl) : undefined;
@@ -255,6 +275,26 @@ export class FormsService {
     const dsl = { fields: data.fields };
     assertValidFormDsl(dsl);
     const checksum = checksumOf(dsl);
+
+    // RT-02：响应丢失后的同键重试——先查已完成的幂等回执并回放（不因旧 baseRevision / 失效锁误报 409/423）；
+    // 首次请求或不同请求体仍走下面的锁、版本强校验与幂等冲突判定。
+    const earlyBaseRevision = data.baseRevision ?? data.revision;
+    if (earlyBaseRevision !== undefined) {
+      const replay = await this.idempotency.findCompleted<{
+        id: number;
+        formId: number;
+        revision: number;
+        changed?: boolean;
+        checksum?: string;
+        message?: string;
+      }>(data.clientMutationId, 'forms.draft', {
+        formId: form.id,
+        fields: data.fields,
+        timestamp: data.timestamp,
+        baseRevision: earlyBaseRevision,
+      });
+      if (replay.hit && replay.response) return replay.response;
+    }
 
     // R02：草稿保存必须带身份 + 有效编辑锁 + 基于最新版本号
     const actor = await this.accounts.requireUser(actorRef);
