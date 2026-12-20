@@ -112,7 +112,7 @@ jobs:
       - run: pnpm --filter @lowcode/server db:seed
       - run: pnpm --filter @lowcode/server build
       - run: pnpm --filter @lowcode/web exec playwright install --with-deps chromium
-      - run: pnpm --filter @lowcode/web exec playwright test e2e/integration.spec.ts
+      - run: pnpm --filter @lowcode/web exec playwright test e2e/integration.spec.ts e2e/first10.spec.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:
