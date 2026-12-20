@@ -48,7 +48,9 @@ async function bootstrap() {
   });
 
   // R20：H13 限流真实触发入口——按身份（x-user-id）或 IP，60 秒窗口
-  // 写请求（POST/PUT/PATCH/DELETE）默认 120 次/分，读请求默认 600 次/分；超限返回 429 RATE_LIMITED（A02）+ Retry-After
+  // 写请求（POST/PUT/PATCH/DELETE）默认 120 次/分，读请求默认 3000 次/分；超限返回 429 RATE_LIMITED（A02）+ Retry-After
+  // 读上限从 600 调到 3000：NFT-06 的 50 个隔离会话共用同一演示身份（u-1001），单会话进入待办页约 26 次读
+  // （users/flows/my-todo + 各流程表单元数据），50 会话约 1300 次/分，600 会误伤正常并发（实测 429）。
   // 可用 RATE_LIMIT_WRITE / RATE_LIMIT_READ（或 RATE_LIMIT_PER_MINUTE 同时覆盖两者）调整
   const rateWindowMs = 60_000;
   const writeLimit = Math.max(
@@ -60,7 +62,7 @@ async function bootstrap() {
   const readLimit = Math.max(
     1,
     Number(
-      process.env.RATE_LIMIT_READ || process.env.RATE_LIMIT_PER_MINUTE || 600,
+      process.env.RATE_LIMIT_READ || process.env.RATE_LIMIT_PER_MINUTE || 3000,
     ),
   );
   const rateBuckets = new Map<string, { count: number; resetAt: number }>();
