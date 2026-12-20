@@ -31,12 +31,12 @@ export const DEPARTMENTS: OrgDept[] = [
 ];
 
 export const USERS: OrgUser[] = [
-  { id: 'u-1001', name: '王建国', deptId: 'd-1' },
-  { id: 'u-1002', name: '李文静', deptId: 'd-1' },
-  { id: 'u-2001', name: '赵铁柱', deptId: 'd-2' },
-  { id: 'u-2002', name: '钱秀英', deptId: 'd-2' },
-  { id: 'u-3001', name: '孙志远', deptId: 'd-3' },
-  { id: 'u-3002', name: '周雅雯', deptId: 'd-3' },
+  { id: 'u-1001', name: '审批员甲', deptId: 'd-1' },
+  { id: 'u-1002', name: '审批员乙', deptId: 'd-1' },
+  { id: 'u-2001', name: '审批员丙', deptId: 'd-2' },
+  { id: 'u-2002', name: '审批员丁', deptId: 'd-2' },
+  { id: 'u-3001', name: '审批员戊', deptId: 'd-3' },
+  { id: 'u-3002', name: '审批员己', deptId: 'd-3' },
 ];
 
 export const ROLES: OrgRole[] = [
