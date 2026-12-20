@@ -4,6 +4,7 @@ import { Form, Input, InputNumber, Switch, Select, Button, Space, Divider } from
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import type { RootState } from '../store';
 import { updateField, DEFAULT_MATERIALS, breakHistoryMerge } from '../store/designerSlice';
+import { materialRegistry } from '../utils/materialRegistry';
 import { findNode } from '../utils/tree';
 import type {
   PropSchemaField,
@@ -94,7 +95,8 @@ export const PropertyPanel: React.FC = () => {
     return <div style={{ padding: 20, color: '#999' }}>选中画布中的字段以编辑属性</div>;
   }
 
-  const material = DEFAULT_MATERIALS.find((m) => m.type === field.type);
+  const material =
+    materialRegistry.get(field.type) ?? DEFAULT_MATERIALS.find((m) => m.type === field.type);
   const schema = material?.propsSchema || {};
   const rules = field.rules ?? [];
   const isOptionField = OPTION_TYPES.has(field.type);

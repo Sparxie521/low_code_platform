@@ -219,6 +219,28 @@ const designerSlice = createSlice({
       pushHistory(state);
       updateLastValid(state);
     },
+    /**
+     * 按 id 重排（拖拽结束后以 DOM 实际顺序为准，避免 oldIndex/newIndex 语义差异
+     * 导致画布顺序与 Redux 状态不一致）
+     */
+    reorderFields: (state, action: PayloadAction<string[]>) => {
+      const order = action.payload;
+      if (order.length !== state.fields.length) return;
+      const byId = new Map(state.fields.map((field) => [field.id, field]));
+      const next = order.map((id) => byId.get(id));
+      if (next.some((field) => !field)) return;
+      const reordered = next as typeof state.fields;
+      if (reordered.every((field, index) => field.id === state.fields[index]?.id)) return;
+      state.fields = reordered;
+      pushHistory(state);
+      updateLastValid(state);
+    },
+    /** 发布成功后清空撤销/重做双栈 */
+    clearHistory: (state) => {
+      state.history = [JSON.parse(JSON.stringify(state.fields)) as MaterialNode[]];
+      state.historyIndex = 0;
+      resetMergeKey();
+    },
     setSelectedId: (state, action: PayloadAction<string | null>) => {
       state.selectedId = action.payload;
     },
@@ -309,6 +331,8 @@ export const {
   copyField,
   pasteField,
   moveField,
+  reorderFields,
+  clearHistory,
   setSelectedId,
   clearCanvas,
   loadFields,

@@ -1,9 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useDrop } from 'react-dnd';
 import { ReactSortable } from 'react-sortablejs';
 import { CanvasItem } from './CanvasItem';
-import { addField, moveField, setSelectedId } from '../store/designerSlice';
+import { addField, reorderFields, setSelectedId } from '../store/designerSlice';
 import type { RootState } from '../store';
 import type { MaterialDragItem } from '../types/designer';
 
@@ -24,6 +24,9 @@ export const Canvas: React.FC = () => {
     );
     return () => clearTimeout(timer);
   }, [fields.length, visibleCount]);
+
+  // 交给 SortableJS 的列表副本（避免它改写 Redux 冻结对象）
+  const sortableList = useMemo(() => fields.map((field) => ({ ...field })), [fields]);
 
   const [{ isOver }, drop] = useDrop(() => ({
     accept: 'COMPONENT',
@@ -64,14 +67,15 @@ export const Canvas: React.FC = () => {
       <ReactSortable
         // react-sortablejs 会直接往 list 元素上写 chosen/selected 字段，
         // 不能把 Redux(Immer 冻结) 的对象交给它，否则报 state mutation
-        list={fields.map((field) => ({ ...field }))}
-        setList={() => {}}
-        onChange={(evt) => {
-          const { oldIndex, newIndex } = evt;
-          if (oldIndex !== undefined && newIndex !== undefined && oldIndex !== newIndex) {
-            dispatch(moveField({ oldIndex, newIndex }));
-          }
+        list={sortableList}
+        setList={(next) => {
+          // 以拖拽结束后的实际顺序回写 Redux：只取已知 id，避免 SortableJS 的哨兵项
+          const known = new Set(fields.map((field) => field.id));
+          const ids = next.map((item) => item.id).filter((id) => known.has(id));
+          if (ids.length !== fields.length) return;
+          dispatch(reorderFields(ids));
         }}
+        animation={0}
         style={{ minHeight: 400 }}
       >
         {/* 只渲染前 visibleCount 个 */}

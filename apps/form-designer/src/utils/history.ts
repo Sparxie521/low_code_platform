@@ -1,6 +1,7 @@
 import type { DesignerState, MaterialNode } from '../types/designer';
 
-export const MAX_HISTORY = 100;
+// 快照上限 = 100 步可撤销 + 1 个当前状态（初始状态占一格）
+export const MAX_HISTORY = 101;
 const MERGE_THRESHOLD = 1000; // ms
 const MERGE_WINDOW = 500; // ms — 用于未来扩展更细粒度的合并策略
 void MERGE_WINDOW;
