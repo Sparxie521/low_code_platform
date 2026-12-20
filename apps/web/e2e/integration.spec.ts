@@ -384,10 +384,12 @@ test('字段权限与审批意见：只读/隐藏拒改 403、可编辑字段保
 
   // 详情返回当前节点字段权限、顶层 logs 与 ccRecords
   const before = (await (await request.get(`/platform-api/api/instances/${inst.id}`)).json()) as {
+    instance: { formSnapshot: Record<string, unknown> };
     fieldPermissions?: { field: string }[];
     logs?: unknown[];
     ccRecords?: unknown[];
   };
+  expect(before.instance.formSnapshot).toEqual({ f1: '甲', f3: '丙' });
   expect(before.fieldPermissions?.map((item) => item.field)).toEqual(['f1', 'f2', 'f3']);
   expect(Array.isArray(before.logs)).toBe(true);
   expect(Array.isArray(before.ccRecords)).toBe(true);

@@ -462,6 +462,52 @@ export function validateFlowForPublish(dsl: unknown): DslValidationResult {
     });
   }
 
+  if (base.valid && hasStartEdge && hasEndEdge) {
+    const forward = new Map<string, string[]>();
+    const reverse = new Map<string, string[]>();
+    for (const edge of edges) {
+      const from = edgeFrom(edge)!;
+      const to = edgeTo(edge)!;
+      if (!forward.has(from)) forward.set(from, []);
+      if (!reverse.has(to)) reverse.set(to, []);
+      forward.get(from)!.push(to);
+      reverse.get(to)!.push(from);
+    }
+    const visit = (start: string, links: Map<string, string[]>) => {
+      const visited = new Set<string>([start]);
+      const queue = [start];
+      for (const id of queue) {
+        for (const next of links.get(id) ?? []) {
+          if (visited.has(next)) continue;
+          visited.add(next);
+          queue.push(next);
+        }
+      }
+      return visited;
+    };
+    const reachable = visit('start', forward);
+    const reachesEnd = visit('end', reverse);
+    nodes.forEach((node, index) => {
+      const id = node.id;
+      if (typeof id !== 'string') return;
+      if (!reachable.has(id)) {
+        errors.push({
+          field: `nodes[${index}]`,
+          keyword: 'unreachableNode',
+          reason: `节点 ${id} 无法从开始节点到达`,
+          suggestion: '连接该节点或删除孤立节点',
+        });
+      } else if (!reachesEnd.has(id)) {
+        errors.push({
+          field: `nodes[${index}]`,
+          keyword: 'noPathToEnd',
+          reason: `节点 ${id} 无法到达结束节点`,
+          suggestion: '补齐通往结束节点的出边',
+        });
+      }
+    });
+  }
+
   return { valid: errors.length === 0, errors };
 }
 

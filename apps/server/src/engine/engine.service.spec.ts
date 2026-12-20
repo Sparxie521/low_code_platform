@@ -603,6 +603,30 @@ describe('EngineService', () => {
       expect(result.publishedVersion?.version).toBe(4);
     });
 
+    it('详情省略当前节点隐藏值，保留只读值与存储快照', async () => {
+      const flow = baseFlow();
+      Object.assign(flow.nodes[1], {
+        fieldPermissions: [
+          { field: 'secret', hidden: true },
+          { field: 'days', readonly: true },
+        ],
+      });
+      const original = runningInstance({
+        currentNode: 't1',
+        flowSnapshot: flow,
+        formSnapshot: { days: 5, secret: 'stored' },
+      });
+      prisma.flowInstance.findUnique.mockResolvedValue(original);
+      prisma.task.findMany.mockResolvedValue([]);
+      const result = await service.getInstanceDetail(100);
+      expect(result.instance.formSnapshot).toEqual({ days: 5 });
+      expect(result.fieldPermissions).toContainEqual({
+        field: 'secret',
+        hidden: true,
+      });
+      expect(original.formSnapshot).toEqual({ days: 5, secret: 'stored' });
+    });
+
     it('无发布来源时 publishedVersion 为 null', async () => {
       prisma.flowInstance.findUnique.mockResolvedValue(
         runningInstance({ flowVersionId: null }),

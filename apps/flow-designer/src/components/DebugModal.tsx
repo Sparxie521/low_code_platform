@@ -5,7 +5,7 @@ import { toFlowDSL, type FlowCanvasEdge, type FlowCanvasNode, type FlowMeta } fr
 import { USERS } from '../data/orgMock';
 
 /**
- * 流程单步调试：直接调后端真实引擎，不在前端复制一套流转逻辑。
+ * 流程单步调试：通过隔离调试接口运行流程，不在前端复制一套流转逻辑。
  *
  * 调试能力（对应分工表 P1）：
  * - 换身份：从当前待办的实际审批人里选，或手动填账号
@@ -37,12 +37,10 @@ interface Props {
   nodes: FlowCanvasNode[];
   edges: FlowCanvasEdge[];
   meta: FlowMeta;
-  apiBase: string;
   onClose: () => void;
 }
 
-export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Props) {
-  const [baseUrl, setBaseUrl] = useState(apiBase);
+export default function DebugModal({ nodes, edges, meta, onClose }: Props) {
   const [formRaw, setFormRaw] = useState('{\n  "days": 10,\n  "value": 60000\n}');
   const [actor, setActor] = useState('yuhe');
   const [tokenId, setTokenId] = useState('');
@@ -81,19 +79,16 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
         throw new Error('变量 JSON 解析失败');
       }
       const flow = toFlowDSL(nodes, edges, meta);
-      const created = await requestJSON<DebugInstance>(
-        `${baseUrl.replace(/\/+$/, '')}/api/instances`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            title: `调试-${meta.name}`,
-            applicant: actor || 'debug',
-            formData,
-            flow,
-          }),
-        },
-      );
+      const created = await requestJSON<DebugInstance>('/api/debug/instances', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: `调试-${meta.name}`,
+          applicant: actor || 'debug',
+          formData,
+          flow,
+        }),
+      });
       setInstance(created);
       focusToken(created);
     } catch (e) {
@@ -112,7 +107,7 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
     setError('');
     try {
       const next = await requestJSON<DebugInstance>(
-        `${baseUrl.replace(/\/+$/, '')}/api/tasks/${encodeURIComponent(tokenId)}/act`,
+        `/api/debug/tasks/${encodeURIComponent(tokenId)}/act`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -144,12 +139,6 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
         </div>
 
         <div className="progress-toolbar">
-          <input
-            className="progress-input"
-            value={baseUrl}
-            onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="后端地址"
-          />
           <select value={actor} onChange={(e) => setActor(e.target.value)}>
             {users.map((id) => (
               <option key={id} value={id}>
@@ -246,7 +235,11 @@ export default function DebugModal({ nodes, edges, meta, apiBase, onClose }: Pro
               <button onClick={() => step('reject')} disabled={loading || !tokenId}>
                 驳回
               </button>
-              <button className="primary" onClick={() => step('approve')} disabled={loading || !tokenId}>
+              <button
+                className="primary"
+                onClick={() => step('approve')}
+                disabled={loading || !tokenId}
+              >
                 同意（单步）
               </button>
             </div>
