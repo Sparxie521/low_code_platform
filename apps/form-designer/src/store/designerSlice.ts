@@ -259,6 +259,28 @@ const designerSlice = createSlice({
       pushHistory(state);
       updateLastValid(state);
     },
+    openDraft: (
+      state,
+      action: PayloadAction<{
+        fields: MaterialNode[];
+        formId: number;
+        revision: number;
+      }>,
+    ) => {
+      const { fields, formId, revision } = action.payload;
+      state.fields = fields;
+      state.formId = formId;
+      state.revision = revision;
+      state.history = [fields];
+      state.historyIndex = 0;
+      state.clipboard = null;
+      state.selectedId = null;
+      state.dslError = null;
+      state.dslText = '';
+      state.pendingSync = false;
+      resetMergeKey();
+      updateLastValid(state);
+    },
     undo: (state) => {
       if (state.historyIndex > 0) {
         state.historyIndex--;
@@ -337,6 +359,7 @@ export const {
   setSelectedId,
   clearCanvas,
   loadFields,
+  openDraft,
   undo,
   redo,
   setDslText,

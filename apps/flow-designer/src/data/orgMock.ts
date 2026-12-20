@@ -87,7 +87,11 @@ export function describeAssignee(a: AssigneeConfig | undefined): string {
     case 'user':
       return USER_MAP.get(a.value ?? '')?.name ?? '指定某人（未选择）';
     case 'role':
-      return ROLE_MAP.get(a.value ?? '')?.name ?? '指定角色（未选择）';
+      return ROLE_MAP.get(a.value ?? '')?.name ?? (a.value || '指定角色（未选择）');
+    case 'department':
+      return a.value ? `部门：${a.value}` : '部门（未选择）';
+    case 'catalog':
+      return a.value ? `审批人来源：${a.value}` : '审批人来源（未选择）';
     case 'deptLeader':
       return '发起人部门负责人';
     case 'formField':

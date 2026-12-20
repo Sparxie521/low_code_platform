@@ -11,7 +11,7 @@ import {
 import { ApiBody } from '@nestjs/swagger';
 
 import { IdPipe } from '../common/id.pipe';
-import { FlowsService } from './flows.service';
+import { type ApplicationDraftInput, FlowsService } from './flows.service';
 
 interface FlowBody {
   name?: string;
@@ -44,6 +44,14 @@ const flowBodySchema = {
 @Controller(['api/flows', 'api/flow-definitions'])
 export class FlowsController {
   constructor(private readonly flowsService: FlowsService) {}
+
+  @Post('application-draft')
+  createApplication(
+    @Headers('x-user-id') actor: string | undefined,
+    @Body() body: ApplicationDraftInput,
+  ) {
+    return this.flowsService.createApplication(actor, body);
+  }
 
   @Post()
   @ApiBody(flowBodySchema)

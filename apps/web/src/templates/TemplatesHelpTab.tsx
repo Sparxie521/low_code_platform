@@ -1,22 +1,44 @@
-import { useMemo, useSyncExternalStore } from 'react';
-import { Card, Modal, Space, Typography } from 'antd';
-import type { FormSchema } from '@lowcode/dsl-schema';
-import { store as formDesignerStore } from '@lowcode/form-designer/store';
-import { loadFields } from '@lowcode/form-designer/store/designerSlice';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { App, Button, Card, Modal, Space, Typography } from 'antd';
+import { saveDraftFull, store as formDesignerStore } from '@lowcode/form-designer/store';
+import { openDraft } from '@lowcode/form-designer/store/designerSlice';
 import type { MaterialNode } from '@lowcode/form-designer/types/designer';
+import { getFormActor } from '@lowcode/form-designer/utils/collab';
 
+import { requestJSON } from '../api/errors';
+import type { PlatformFlow, PlatformForm } from '../api/platform';
+import type { FormTemplate } from '../model/templates';
 import { TemplatesPage } from './TemplatesPage';
 import { materialNodesToSchema, schemaToMaterialNodes } from './templateMapping';
+import { createTemplateFlow } from './templateFlow';
 
 const { Paragraph, Text } = Typography;
 
-/**
- * R17：模板与帮助页签。
- * - 模板库：三个内置模板 + 自定义模板（复制/改名/删除/把当前画布存为模板）
- * - 「使用」把模板字段（含字段联动规则）填进表单设计器画布，并切回「表单设计器」页签
- * - 新手引导（5 步）与「帮助」按钮共用同一个弹窗（见 HelpGuideModal）
- */
-export function TemplatesHelpTab({ onTemplateUsed }: { onTemplateUsed?: () => void }) {
+const platformApi = (import.meta.env.VITE_API_BASE_URL ?? '/platform-api') + '/api';
+
+export interface TemplateApplication {
+  formId: number;
+  flowId: number;
+}
+
+export function TemplatesHelpTab({
+  onTemplateUsed,
+}: {
+  onTemplateUsed: (application: TemplateApplication) => void;
+}) {
+  const { message } = App.useApp();
+  const [applications, setApplications] = useState<PlatformFlow[]>([]);
+  const pending = useRef(
+    new Map<
+      string,
+      {
+        name: string;
+        formDsl: { fields: MaterialNode[]; name: string; description: string };
+        flowDsl: ReturnType<typeof createTemplateFlow>;
+        clientMutationId: string;
+      }
+    >(),
+  );
   const nodes = useSyncExternalStore(
     formDesignerStore.subscribe,
     () => formDesignerStore.getState().designer.fields,
@@ -24,14 +46,93 @@ export function TemplatesHelpTab({ onTemplateUsed }: { onTemplateUsed?: () => vo
   );
   const currentSchema = useMemo(() => materialNodesToSchema(nodes), [nodes]);
 
-  const handleUse = (schema: FormSchema) => {
-    formDesignerStore.dispatch(loadFields(schemaToMaterialNodes(schema)));
-    onTemplateUsed?.();
+  async function refresh() {
+    const flows = await requestJSON<PlatformFlow[]>(`${platformApi}/flows`);
+    setApplications(
+      flows.filter(
+        (flow) => flow.createdBy === getFormActor() && flow.dslJson.id?.startsWith('template-app-'),
+      ),
+    );
+  }
+
+  useEffect(() => {
+    void refresh().catch(() => undefined);
+  }, []);
+
+  const open = async (
+    application: TemplateApplication,
+    fields: MaterialNode[],
+    revision: number,
+    name: string,
+    description: string,
+  ) => {
+    await saveDraftFull(fields, true, { formId: application.formId, revision, name, description });
+    formDesignerStore.dispatch(openDraft({ fields, formId: application.formId, revision }));
+    onTemplateUsed(application);
+  };
+
+  const handleUse = async (template: FormTemplate) => {
+    const actor = getFormActor();
+    const key = JSON.stringify([actor, template]);
+    let input = pending.current.get(key);
+    if (!input) {
+      const clientMutationId = crypto.randomUUID();
+      input = {
+        name: template.name,
+        formDsl: {
+          name: template.name,
+          description: template.description,
+          fields: schemaToMaterialNodes(template.schema),
+        },
+        flowDsl: createTemplateFlow(template, `template-app-${clientMutationId}`, template.name),
+        clientMutationId,
+      };
+      pending.current.set(key, input);
+    }
+    const application = await requestJSON<TemplateApplication & { formRevision: number }>(
+      `${platformApi}/flows/application-draft`,
+      { method: 'POST', headers: { 'x-user-id': actor }, body: input },
+    );
+    await open(
+      application,
+      input.formDsl.fields,
+      application.formRevision,
+      input.name,
+      template.description,
+    );
+    pending.current.delete(key);
+    void refresh().catch(() => undefined);
+  };
+
+  const reopen = async (flow: PlatformFlow) => {
+    try {
+      const form = await requestJSON<PlatformForm>(`${platformApi}/forms/${flow.formRef}`);
+      await open(
+        { formId: form.id, flowId: flow.id },
+        (form.dslJson.fields ?? []) as MaterialNode[],
+        form.revision ?? 1,
+        form.name,
+        form.dslJson.description ?? '',
+      );
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '打开应用失败');
+    }
   };
 
   return (
     <div style={{ height: '100%', overflow: 'auto', padding: '12px 16px' }}>
       <TemplatesPage currentSchema={currentSchema} onUse={handleUse} />
+      {applications.length > 0 && (
+        <Card title="从模板创建的应用" size="small" style={{ marginTop: 16 }}>
+          <Space wrap>
+            {applications.map((flow) => (
+              <Button key={flow.id} onClick={() => void reopen(flow)}>
+                {flow.name} #{flow.id}
+              </Button>
+            ))}
+          </Space>
+        </Card>
+      )}
     </div>
   );
 }
@@ -39,7 +140,7 @@ export function TemplatesHelpTab({ onTemplateUsed }: { onTemplateUsed?: () => vo
 const GUIDE_STEPS: { title: string; body: string }[] = [
   {
     title: '1. 选模板（可选）',
-    body: '打开「模板与帮助」页签，有请假、费用报销、设备借用三个内置模板；点「使用」把字段（含联动规则）装进画布。也可「复制为自定义」后改名、改说明，或「把当前画布存为模板」保存自己的模板。',
+    body: '打开「模板与帮助」，选请假、费用报销或设备借用，点击「使用」创建一份独立的表单和流程草稿。也可以复制模板，修改名称和说明后再创建应用。',
   },
   {
     title: '2. 在「表单设计器」里调整',

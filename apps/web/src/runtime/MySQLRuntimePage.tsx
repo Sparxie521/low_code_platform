@@ -689,6 +689,13 @@ export function MySQLRuntimePage() {
                   label: '发起人',
                   children: userLabel(detail.instance.startedBy),
                 },
+                {
+                  key: 'finishedAt',
+                  label: '终结时间',
+                  children: detail.instance.finishedAt
+                    ? new Date(detail.instance.finishedAt).toLocaleString()
+                    : '—',
+                },
                 { key: 'flow', label: '流程', children: `#${detail.instance.flowDefId}` },
                 {
                   key: 'version',

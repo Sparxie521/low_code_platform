@@ -71,6 +71,8 @@ export const Toolbar: React.FC = () => {
     };
   });
   const [syncing, setSyncing] = useState(false);
+  const syncInProgress = useRef(false);
+  const lastOfflineSnapshot = useRef<unknown[]>();
   const autoSaveTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const fieldsRef = useRef(fields);
   fieldsRef.current = fields;
@@ -82,6 +84,13 @@ export const Toolbar: React.FC = () => {
   formInfoRef.current = formInfo;
   const dslErrorRef = useRef(dslError);
   dslErrorRef.current = dslError;
+
+  useEffect(() => {
+    const meta = loadDraftMeta();
+    if (meta?.formId === formId && typeof meta.name === 'string') {
+      setFormInfo({ name: meta.name, description: meta.description ?? '' });
+    }
+  }, [formId]);
 
   const draftMeta = useCallback(
     (overrides: { formId?: number | null; revision?: number | null } = {}) => ({
@@ -150,45 +159,6 @@ export const Toolbar: React.FC = () => {
     return () => window.removeEventListener('message', handlePublished);
   }, [dispatch]);
 
-  useEffect(() => {
-    const handleOnline = () => {
-      dispatch(setOffline(false));
-      message.success('网络已恢复，正在补传离线数据...');
-      void flushOfflineSync();
-    };
-    const handleOffline = () => {
-      dispatch(setOffline(true));
-      message.warning('网络已断开，编辑将保存到本地，恢复后自动补传');
-    };
-    window.addEventListener('online', handleOnline);
-    window.addEventListener('offline', handleOffline);
-    dispatch(setOffline(!navigator.onLine));
-    return () => {
-      window.removeEventListener('online', handleOnline);
-      window.removeEventListener('offline', handleOffline);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch]);
-
-  // 15 秒自动保存到 IndexedDB + 尝试同步到服务端
-  useEffect(() => {
-    autoSaveTimer.current = setInterval(() => {
-      void autoSave();
-    }, AUTO_SAVE_INTERVAL);
-    return () => {
-      if (autoSaveTimer.current) clearInterval(autoSaveTimer.current);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  // 立即保存到 IndexedDB（防抖 300ms）
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      void persistDraft(fieldsRef.current);
-    }, 300);
-    return () => clearTimeout(timer);
-  }, [fields, persistDraft]);
-
   /**
    * 确保有真实表单 id（后端锁/draft 都要求正整数 id，"default" 会 400/500）。
    * 无 id 时静默创建表单（创建即完成首次内容提交）；失败返回 null。
@@ -238,127 +208,154 @@ export const Toolbar: React.FC = () => {
     return undefined;
   }, []);
 
-  const autoSave = useCallback(async () => {
-    const currentFields = fieldsRef.current;
-    if (currentFields.length === 0) return;
-    // DSL 源码存在语法/结构错误时不把当前画布当作“最新有效内容”同步到服务端。
-    if (dslErrorRef.current) return;
-
-    await persistDraft(currentFields);
-
-    if (!navigator.onLine) {
-      await queueOfflineSync(currentFields, crypto.randomUUID());
-      dispatch(setPendingSync(true));
-      return;
+  const saveLocalChanges = useCallback(async () => {
+    const snapshot = fieldsRef.current;
+    const meta = draftMeta();
+    await persistDraft(snapshot);
+    if (navigator.onLine || dslErrorRef.current || snapshot === lastOfflineSnapshot.current) return;
+    dispatch(setPendingSync(true));
+    try {
+      await queueOfflineSync({
+        ...meta,
+        fields: snapshot,
+        actor: getFormActor(),
+        timestamp: Date.now(),
+        clientMutationId: crypto.randomUUID(),
+      });
+      lastOfflineSnapshot.current = snapshot;
+    } catch {
+      // persistDraft already reports whether there is a durable local copy.
     }
-
-    await syncToServer(currentFields);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dispatch]);
-
-  const syncToServer = useCallback(
-    async (fieldsToSync: unknown[]) => {
-      if (syncing) return;
-      setSyncing(true);
-      const clientMutationId = crypto.randomUUID();
-      try {
-        const ensured = await ensureFormId(fieldsToSync);
-        if (ensured === null) throw new Error('no-form-id');
-        if (ensured.created) {
-          dispatch(setLastSyncTime(Date.now()));
-          dispatch(setPendingSync(false));
-          await saveDraftFull(fieldsToSync, true, draftMeta());
-          return;
-        }
-        // R02：草稿保存带编辑锁 token + baseRevision（服务端强制校验）
-        const lockToken = await ensureLockToken(ensured.id);
-        const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
-          method: 'POST',
-          headers: formWriteHeaders(),
-          body: JSON.stringify({
-            formId: ensured.id,
-            fields: fieldsToSync,
-            timestamp: Date.now(),
-            clientMutationId,
-            lockToken,
-            baseRevision: revisionRef.current,
-            revision: revisionRef.current,
-          }),
-        });
-        if (response.ok) {
-          const receipt = await response.json();
-          if (typeof receipt?.revision === 'number') {
-            revisionRef.current = receipt.revision;
-            dispatch(setRevision(receipt.revision));
-          }
-          dispatch(setLastSyncTime(Date.now()));
-          dispatch(setPendingSync(false));
-          await saveDraftFull(fieldsToSync, true, draftMeta());
-        } else if (response.status === 423) {
-          console.warn('自动保存跳过：表单正被他人编辑（423）');
-        } else if (response.status === 409) {
-          console.warn('自动保存被拒：本地版本过期（409），请回读表单');
-        } else {
-          throw new Error(`HTTP ${response.status}`);
-        }
-      } catch {
-        await queueOfflineSync(fieldsToSync, clientMutationId);
-        dispatch(setPendingSync(true));
-      } finally {
-        setSyncing(false);
-      }
-    },
-    [syncing, dispatch, ensureFormId, ensureLockToken, draftMeta],
-  );
+  }, [dispatch, draftMeta, persistDraft]);
 
   const flushOfflineSync = useCallback(async () => {
-    const pending = await getOfflinePending();
-    const last = pending.at(-1);
-    if (!last) return;
-
-    const ensured = await ensureFormId(last.fields);
-    if (ensured === null) return;
-
-    const syncedIds: number[] = [];
-    const lockToken = await ensureLockToken(ensured.id);
-    for (const record of pending) {
-      try {
-        const response = await fetch(`${API_BASE_URL}/api/forms/draft`, {
-          method: 'POST',
-          headers: formWriteHeaders(),
-          body: JSON.stringify({
-            formId: ensured.id,
-            fields: record.fields,
-            timestamp: record.timestamp,
-            clientMutationId: record.clientMutationId,
-            lockToken,
-            baseRevision: revisionRef.current,
-            revision: revisionRef.current,
-          }),
-        });
-        if (response.ok) {
-          const receipt = await response.json();
-          if (typeof receipt?.revision === 'number') {
-            revisionRef.current = receipt.revision;
-            dispatch(setRevision(receipt.revision));
+    if (syncInProgress.current || !navigator.onLine || dslErrorRef.current) return;
+    const snapshot = fieldsRef.current;
+    if (snapshot.length === 0) return;
+    syncInProgress.current = true;
+    setSyncing(true);
+    const actor = getFormActor();
+    const startId = formIdRef.current;
+    const pending = (await getOfflinePending().catch(() => [])).filter(
+      (item) => item.formId === startId && item.actor === actor,
+    );
+    const retry = pending.find((item) => item.attempted);
+    const latest = pending.at(-1);
+    const record = retry ?? {
+      formId: startId,
+      actor,
+      revision: latest?.revision ?? revisionRef.current,
+      fields: snapshot,
+      timestamp: Date.now(),
+      clientMutationId: crypto.randomUUID(),
+    };
+    const stillCurrent = (id: number | null) =>
+      formIdRef.current === id && getFormActor() === actor;
+    try {
+      if (!stillCurrent(startId)) return;
+      const saved = await ensureFormId(record.fields);
+      if (!saved) throw new Error('无法取得表单编号');
+      if (!stillCurrent(saved.id)) return;
+      let confirmedRevision = revisionRef.current;
+      if (!saved.created) {
+        const write = (lockToken?: string) =>
+          fetch(`${API_BASE_URL}/api/forms/draft`, {
+            method: 'POST',
+            headers: formWriteHeaders(),
+            body: JSON.stringify({
+              formId: saved.id,
+              fields: record.fields,
+              timestamp: record.timestamp,
+              clientMutationId: record.clientMutationId,
+              lockToken,
+              baseRevision: record.revision,
+            }),
+          });
+        let result = await write(await ensureLockToken(saved.id));
+        if (result.status === 423 && stillCurrent(saved.id)) {
+          const newLock = await acquireLock(saved.id, actor);
+          if (newLock.ok && stillCurrent(saved.id)) {
+            setCurrentLockToken(newLock.token);
+            result = await write(newLock.token);
           }
-          if (record.id !== undefined) syncedIds.push(record.id);
-        } else if (response.status === 409) {
-          if (record.id !== undefined) syncedIds.push(record.id);
-          message.warning('部分离线修改与服务器版本冲突（409），已丢弃，请「回读表单」获取最新版');
         }
-      } catch {
-        // 保留未同步的记录
+        if (result.status === 409 || result.status === 423) {
+          if (stillCurrent(saved.id)) {
+            dispatch(setPendingSync(true));
+            message.warning({
+              key: 'draft-sync-conflict',
+              content:
+                result.status === 409
+                  ? '服务器草稿已有更新。本地修改已保留，请先比较版本再保存。'
+                  : '编辑锁不可用，修改保留在本地。',
+              duration: 0,
+            });
+          }
+          return;
+        }
+        if (!result.ok) throw new Error(`HTTP ${result.status}`);
+        confirmedRevision = (await result.json()).revision;
       }
+      const confirmedIds = pending
+        .filter((item) => item.id !== undefined && (!retry || item.timestamp <= retry.timestamp))
+        .map((item) => item.id!);
+      await clearOfflinePending(confirmedIds).catch(() => undefined);
+      if (!stillCurrent(saved.id)) return;
+      if (typeof confirmedRevision === 'number') {
+        revisionRef.current = confirmedRevision;
+        dispatch(setRevision(confirmedRevision));
+      }
+      message.destroy('draft-sync-conflict');
+      const unchanged = fieldsRef.current === snapshot && !retry;
+      dispatch(setLastSyncTime(Date.now()));
+      dispatch(setPendingSync(!unchanged));
+      if (unchanged) await saveDraftFull(snapshot, true, draftMeta());
+      else await persistDraft(fieldsRef.current);
+    } catch {
+      if (!retry) {
+        await queueOfflineSync({ ...record, attempted: true }).catch(() => undefined);
+      }
+      if (stillCurrent(formIdRef.current)) dispatch(setPendingSync(true));
+    } finally {
+      syncInProgress.current = false;
+      setSyncing(false);
     }
+  }, [dispatch, draftMeta, ensureFormId, ensureLockToken, persistDraft]);
 
-    if (syncedIds.length > 0) {
-      await clearOfflinePending(syncedIds);
-      const remaining = await getOfflinePending();
-      dispatch(setPendingSync(remaining.length > 0));
-      message.success(`已补传 ${syncedIds.length} 条离线编辑`);
-    }
-  }, [dispatch, ensureFormId, ensureLockToken]);
+  useEffect(() => {
+    const handleOnline = () => {
+      dispatch(setOffline(false));
+      lastOfflineSnapshot.current = undefined;
+      void flushOfflineSync();
+    };
+    const handleOffline = () => {
+      dispatch(setOffline(true));
+      message.warning('网络已断开，编辑将保存到本地，恢复后自动补传');
+      void saveLocalChanges();
+    };
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    dispatch(setOffline(!navigator.onLine));
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, [dispatch, flushOfflineSync, saveLocalChanges]);
+
+  useEffect(() => {
+    autoSaveTimer.current = setInterval(() => {
+      if (navigator.onLine) void flushOfflineSync();
+      else void saveLocalChanges();
+    }, AUTO_SAVE_INTERVAL);
+    return () => {
+      if (autoSaveTimer.current) clearInterval(autoSaveTimer.current);
+    };
+  }, [flushOfflineSync, saveLocalChanges]);
+
+  useEffect(() => {
+    const timer = setTimeout(() => void saveLocalChanges(), 300);
+    return () => clearTimeout(timer);
+  }, [fields, saveLocalChanges]);
 
   // 手动保存到后端（正式保存，非草稿）
   const handleSave = async () => {

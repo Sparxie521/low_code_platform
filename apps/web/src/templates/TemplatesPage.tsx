@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Button, Card, Col, Empty, Input, Modal, Row, Space, Tag, Typography, message } from 'antd';
 
-import { DSL_SCHEMA_VERSION, type FormSchema } from '@lowcode/dsl-schema';
+import type { FormSchema } from '@lowcode/dsl-schema';
 
 import {
   deleteTemplate,
@@ -15,8 +15,7 @@ import {
 interface TemplatesPageProps {
   /** 当前画布的表单，用于「存为模板」 */
   currentSchema: FormSchema;
-  /** 使用模板：把模板内容装进画布 */
-  onUse: (schema: FormSchema) => void;
+  onUse: (template: FormTemplate) => Promise<void>;
 }
 
 type ModalState =
@@ -36,6 +35,7 @@ export function TemplatesPage({ currentSchema, onUse }: TemplatesPageProps) {
   const [modal, setModal] = useState<ModalState>(null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
+  const [using, setUsing] = useState<string>();
 
   const reload = () => setTemplates(listTemplates());
 
@@ -80,16 +80,16 @@ export function TemplatesPage({ currentSchema, onUse }: TemplatesPageProps) {
     reload();
   };
 
-  const handleUse = (template: FormTemplate) => {
-    // 换一个 schema id，避免和内置模板共用 id
-    const schema: FormSchema = {
-      ...(JSON.parse(JSON.stringify(template.schema)) as FormSchema),
-      id: template.builtin ? `from-${template.id}` : template.id,
-      name: template.builtin ? `${template.name}（来自模板）` : template.name,
-      schemaVersion: DSL_SCHEMA_VERSION,
-    };
-    onUse(schema);
-    message.success(`已把「${template.name}」填入画布`);
+  const handleUse = async (template: FormTemplate) => {
+    setUsing(template.id);
+    try {
+      await onUse(template);
+      message.success(`已从「${template.name}」创建应用草稿`);
+    } catch (error) {
+      message.error(error instanceof Error ? error.message : '创建应用失败');
+    } finally {
+      setUsing(undefined);
+    }
   };
 
   const handleDelete = (template: FormTemplate) => {
@@ -138,7 +138,14 @@ export function TemplatesPage({ currentSchema, onUse }: TemplatesPageProps) {
                   <Text type="secondary">{template.schema.fields.length} 个字段</Text>
                   <div style={{ marginTop: 12 }}>
                     <Space wrap>
-                      <Button type="primary" size="small" onClick={() => handleUse(template)}>
+                      <Button
+                        type="primary"
+                        size="small"
+                        aria-label="使用"
+                        loading={using === template.id}
+                        disabled={using !== undefined}
+                        onClick={() => void handleUse(template)}
+                      >
                         使用
                       </Button>
                       <Button size="small" onClick={() => openModal({ kind: 'copy', template })}>

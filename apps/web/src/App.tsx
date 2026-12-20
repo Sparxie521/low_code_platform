@@ -6,9 +6,14 @@ import { RuntimePage } from './runtime/RuntimePage';
 import { FormDesignerWidget } from '@lowcode/form-designer/widget';
 import { store as formDesignerStore } from '@lowcode/form-designer/store';
 import type { MaterialNode } from '@lowcode/form-designer/types/designer';
+import { getFormActor } from '@lowcode/form-designer/utils/collab';
 
 import { AdminPage } from './admin/AdminPage';
-import { HelpGuideModal, TemplatesHelpTab } from './templates/TemplatesHelpTab';
+import {
+  HelpGuideModal,
+  TemplatesHelpTab,
+  type TemplateApplication,
+} from './templates/TemplatesHelpTab';
 
 function toFlowFields(nodes: MaterialNode[]) {
   const result: Array<Record<string, unknown>> = [];
@@ -32,7 +37,9 @@ function toFlowFields(nodes: MaterialNode[]) {
   return result;
 }
 
-function FlowDesignerTab() {
+const TEMPLATE_APPLICATION_KEY = 'lowcode_active_template_application';
+
+function FlowDesignerTab({ application }: { application: TemplateApplication | null }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(false);
   const nodes = useSyncExternalStore(
@@ -41,20 +48,23 @@ function FlowDesignerTab() {
     () => [],
   );
   const fields = useMemo(() => toFlowFields(nodes), [nodes]);
+  const api = import.meta.env.VITE_API_BASE_URL ?? '/platform-api';
   const sendConfig = useCallback(() => {
     iframeRef.current?.contentWindow?.postMessage(
       {
         type: 'flow-designer:init',
         payload: {
-          api: import.meta.env.VITE_API_BASE_URL ?? '/platform-api',
-          user: localStorage.getItem('form_designer_username') ?? 'u-1001',
+          api,
+          user: application
+            ? getFormActor()
+            : (localStorage.getItem('form_designer_username') ?? 'u-1001'),
           fields,
           form: { name: '设计器表单', fields: nodes },
         },
       },
       window.location.origin,
     );
-  }, [fields, nodes]);
+  }, [api, application, fields, nodes]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
@@ -76,7 +86,15 @@ function FlowDesignerTab() {
     <iframe
       ref={iframeRef}
       title="流程设计器"
-      src="/flow-designer/"
+      src={
+        application
+          ? `/flow-designer/?${new URLSearchParams({
+              api,
+              draftFlowId: String(application.flowId),
+              draftFormId: String(application.formId),
+            })}`
+          : '/flow-designer/'
+      }
       style={{ width: '100%', height: '100%', minHeight: 600, border: 0, background: '#fff' }}
       allow="clipboard-read; clipboard-write"
     />
@@ -111,6 +129,31 @@ export function App() {
 function Workspace() {
   const [activeTab, setActiveTab] = useState('designer');
   const [helpOpen, setHelpOpen] = useState(false);
+  const [application, setApplication] = useState<TemplateApplication | null>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem(TEMPLATE_APPLICATION_KEY) ?? 'null');
+      return Number.isSafeInteger(saved?.formId) && Number.isSafeInteger(saved?.flowId)
+        ? saved
+        : null;
+    } catch {
+      return null;
+    }
+  });
+  const activeFormId = useSyncExternalStore(
+    formDesignerStore.subscribe,
+    () => formDesignerStore.getState().designer.formId,
+  );
+  const activeApplication = application?.formId === activeFormId ? application : null;
+
+  const openTemplateApplication = (draft: TemplateApplication) => {
+    setApplication(draft);
+    try {
+      localStorage.setItem(TEMPLATE_APPLICATION_KEY, JSON.stringify(draft));
+    } catch {
+      // The saved application can still be reopened from the template list.
+    }
+    setActiveTab('designer');
+  };
   const [guideBanner, setGuideBanner] = useState<boolean>(() => {
     try {
       return !localStorage.getItem('lowcode_guide_seen_v1');
@@ -210,7 +253,9 @@ function Workspace() {
             {
               key: 'flow',
               label: '流程设计器',
-              children: <FlowDesignerTab />,
+              children: (
+                <FlowDesignerTab key={activeApplication?.flowId} application={activeApplication} />
+              ),
             },
             {
               key: 'approval',
@@ -220,7 +265,7 @@ function Workspace() {
             {
               key: 'templates',
               label: '模板与帮助',
-              children: <TemplatesHelpTab onTemplateUsed={() => setActiveTab('designer')} />,
+              children: <TemplatesHelpTab onTemplateUsed={openTemplateApplication} />,
             },
             {
               key: 'admin',

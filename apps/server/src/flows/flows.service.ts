@@ -1,8 +1,15 @@
 import { Injectable } from '@nestjs/common';
+import type { Prisma } from '@prisma/client';
 
 import { AccountsService } from '../accounts/accounts.service';
 import { ApiError } from '../common/api-error';
-import { checksumOf, validateFlowDsl } from '../common/dsl-validator';
+import {
+  assertValidFlowDsl,
+  assertValidFormDsl,
+  checksumOf,
+  validateFlowDsl,
+} from '../common/dsl-validator';
+import { insertFormDraft } from '../forms/forms.service';
 import { IdempotencyService } from '../common/idempotency.service';
 import { LocksService } from '../locks/locks.service';
 import { PrismaService } from '../prisma/prisma.service';
@@ -19,6 +26,36 @@ interface FlowInput {
   version?: unknown;
   nodes?: unknown;
   edges?: unknown;
+}
+
+export interface ApplicationDraftInput {
+  name?: string;
+  formDsl?: Prisma.InputJsonObject;
+  flowDsl?: Prisma.InputJsonObject;
+  clientMutationId?: string;
+}
+
+async function insertFlowDraft(
+  tx: Prisma.TransactionClient,
+  name: string,
+  formRef: number,
+  dsl: Prisma.InputJsonObject,
+  createdBy: string,
+  checksum: string,
+) {
+  const flow = await tx.flowDefinition.create({
+    data: { name, formRef, dslJson: dsl, createdBy },
+  });
+  await tx.flowVersion.create({
+    data: {
+      flowId: flow.id,
+      version: flow.version,
+      dslJson: dsl,
+      checksum,
+      createdBy,
+    },
+  });
+  return { ...flow, revision: flow.version, checksum };
 }
 
 @Injectable()
@@ -64,25 +101,52 @@ export class FlowsService {
       key: data.clientMutationId,
       scope: 'flows.create',
       body: { name, formRef, dsl, createdBy: actor.username },
+      execute: (tx) =>
+        insertFlowDraft(tx, name, formRef, dsl, actor.username, checksum),
+    });
+  }
+
+  async createApplication(
+    actorRef: string | undefined,
+    data: ApplicationDraftInput,
+  ) {
+    const actor = await this.accounts.requireUser(actorRef);
+    const name = typeof data?.name === 'string' ? data.name.trim() : '';
+    const formDsl = data?.formDsl;
+    const flowDsl = data?.flowDsl;
+    if (!name || !formDsl || !flowDsl) {
+      throw new ApiError('VALIDATION_ERROR', '应用名称、表单和流程均为必填');
+    }
+    assertValidFormDsl(formDsl);
+    assertValidFlowDsl(flowDsl);
+    const formChecksum = checksumOf(formDsl);
+    const flowChecksum = checksumOf(flowDsl);
+    return this.idempotency.run({
+      key: data.clientMutationId,
+      scope: 'flows.createApplication',
+      body: { name, formDsl, flowDsl, createdBy: actor.username },
       execute: async (tx) => {
-        const flow = await tx.flowDefinition.create({
-          data: {
-            name,
-            formRef,
-            dslJson: dsl as never,
-            createdBy: actor.username,
-          },
-        });
-        await tx.flowVersion.create({
-          data: {
-            flowId: flow.id,
-            version: flow.version,
-            dslJson: dsl as never,
-            checksum,
-            createdBy: actor.username,
-          },
-        });
-        return { ...flow, revision: flow.version, checksum };
+        const form = await insertFormDraft(
+          tx,
+          name,
+          formDsl,
+          actor.username,
+          formChecksum,
+        );
+        const flow = await insertFlowDraft(
+          tx,
+          name,
+          form.id,
+          flowDsl,
+          actor.username,
+          flowChecksum,
+        );
+        return {
+          formId: form.id,
+          formRevision: form.version,
+          flowId: flow.id,
+          name,
+        };
       },
     });
   }

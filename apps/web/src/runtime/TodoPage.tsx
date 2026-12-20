@@ -428,6 +428,11 @@ export function TodoPage() {
                       children: formatTime(detail.instance.createdAt),
                     },
                     {
+                      key: 'finishedAt',
+                      label: '终结时间',
+                      children: formatTime(detail.instance.finishedAt),
+                    },
+                    {
                       key: 'version',
                       label: '发布版本',
                       children:

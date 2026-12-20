@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@prisma/client';
 
 import { ApiError } from '../common/api-error';
 import { PrismaService } from '../prisma/prisma.service';
@@ -12,6 +13,12 @@ export interface UserInput {
   role?: string;
   status?: string;
   departmentId?: number | null;
+}
+
+export interface CatalogInput {
+  code?: string;
+  name?: string;
+  username?: string;
 }
 
 @Injectable()
@@ -70,16 +77,19 @@ export class AccountsService {
         { field: 'username', reason: `"${input.username}" 已被占用` },
       ]);
     }
-    const user = await this.prisma.user.create({
-      data: {
-        username: input.username!,
-        realName: input.realName ?? null,
-        role: input.role ?? 'user',
-        status: input.status ?? 'ACTIVE',
-        departmentId: input.departmentId ?? null,
-      },
-      include: { department: true },
-    });
+    const role = await this.resolveRole(input.role ?? 'user');
+    const user = await this.mutateCatalog(() =>
+      this.prisma.user.create({
+        data: {
+          username: input.username!,
+          realName: input.realName ?? null,
+          role,
+          status: input.status ?? 'ACTIVE',
+          departmentId: input.departmentId ?? null,
+        },
+        include: { department: true },
+      }),
+    );
     return this.toPublicUser(user);
   }
 
@@ -90,6 +100,7 @@ export class AccountsService {
     const existing = await this.prisma.user.findUnique({ where: { id } });
     if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '用户不存在');
     if (input.username && input.username !== existing.username) {
+      await this.assertUnusedAssignee('user', existing.username);
       const conflict = await this.prisma.user.findUnique({
         where: { username: input.username },
       });
@@ -99,29 +110,114 @@ export class AccountsService {
         ]);
       }
     }
-    const user = await this.prisma.user.update({
-      where: { id },
-      data: {
-        ...(input.username !== undefined ? { username: input.username } : {}),
-        ...(input.realName !== undefined ? { realName: input.realName } : {}),
-        ...(input.role !== undefined ? { role: input.role } : {}),
-        ...(input.status !== undefined ? { status: input.status } : {}),
-        ...(input.departmentId !== undefined
-          ? { departmentId: input.departmentId }
-          : {}),
-      },
-      include: { department: true },
-    });
+    const role =
+      input.role === undefined ? undefined : await this.resolveRole(input.role);
+    const user = await this.mutateCatalog(() =>
+      this.prisma.user.update({
+        where: { id },
+        data: {
+          ...(input.username !== undefined ? { username: input.username } : {}),
+          ...(input.realName !== undefined ? { realName: input.realName } : {}),
+          ...(role !== undefined ? { role } : {}),
+          ...(input.status !== undefined ? { status: input.status } : {}),
+          ...(input.departmentId !== undefined
+            ? { departmentId: input.departmentId }
+            : {}),
+        },
+        include: { department: true },
+      }),
+    );
     return this.toPublicUser(user);
   }
 
-  /** R18：角色字典（供前端维护页/代理授权页下拉使用；此前调用角色列表 404） */
-  listRoles() {
-    return [
-      { value: 'user', label: '普通用户' },
-      { value: 'approver', label: '审批人' },
-      { value: 'admin', label: '系统管理员' },
-    ];
+  async listRoles() {
+    const rows = await this.prisma.role.findMany({ orderBy: { id: 'asc' } });
+    return rows.map((row) => this.roleOption(row));
+  }
+
+  async createRole(actor: string | undefined, input: CatalogInput) {
+    await this.requireAdmin(actor);
+    const row = await this.mutateCatalog(() =>
+      this.prisma.role.create({
+        data: {
+          code: this.catalogCode(input.code),
+          name: this.catalogName(input.name),
+        },
+      }),
+    );
+    return this.roleOption(row);
+  }
+
+  async updateRole(actor: string | undefined, id: number, input: CatalogInput) {
+    await this.requireAdmin(actor);
+    const row = await this.mutateCatalog(() =>
+      this.prisma.role.update({
+        where: { id },
+        data: { name: this.catalogName(input.name) },
+      }),
+    );
+    return this.roleOption(row);
+  }
+
+  async deleteRole(actor: string | undefined, id: number) {
+    await this.requireAdmin(actor);
+    const row = await this.prisma.role.findUnique({ where: { id } });
+    if (!row) throw new ApiError('RESOURCE_NOT_FOUND', '角色不存在');
+    if (ROLES.has(row.code))
+      throw new ApiError('VERSION_CONFLICT', '内置角色不能删除');
+    await this.assertUnusedAssignee('role', row.code);
+    await this.mutateCatalog(() => this.prisma.role.delete({ where: { id } }));
+    return { deleted: true };
+  }
+
+  listAssigneeSources() {
+    return this.prisma.assigneeSource.findMany({
+      orderBy: { id: 'asc' },
+      include: { user: { select: { username: true } } },
+    });
+  }
+
+  async createAssigneeSource(actor: string | undefined, input: CatalogInput) {
+    await this.requireAdmin(actor);
+    const user = await this.requireUser(input.username);
+    return this.mutateCatalog(() =>
+      this.prisma.assigneeSource.create({
+        data: {
+          code: this.catalogCode(input.code),
+          name: this.catalogName(input.name),
+          userId: user.id,
+        },
+      }),
+    );
+  }
+
+  async updateAssigneeSource(
+    actor: string | undefined,
+    id: number,
+    input: CatalogInput,
+  ) {
+    await this.requireAdmin(actor);
+    const user =
+      input.username === undefined
+        ? undefined
+        : await this.requireUser(input.username);
+    return this.mutateCatalog(() =>
+      this.prisma.assigneeSource.update({
+        where: { id },
+        data: { name: this.catalogName(input.name), userId: user?.id },
+      }),
+    );
+  }
+
+  async deleteAssigneeSource(actor: string | undefined, id: number) {
+    await this.requireAdmin(actor);
+    const row = await this.prisma.assigneeSource.findUnique({ where: { id } });
+    if (!row) throw new ApiError('RESOURCE_NOT_FOUND', '审批人来源不存在');
+    await this.assertUnusedAssignee('catalog', row.code);
+    await this.mutateCatalog(() =>
+      this.prisma.assigneeSource.delete({ where: { id } }),
+    );
+    return { deleted: true };
   }
 
   /**
@@ -191,7 +287,8 @@ export class AccountsService {
         ],
       );
     }
-    await this.prisma.user.delete({ where: { id } });
+    await this.assertUnusedAssignee('user', u);
+    await this.mutateCatalog(() => this.prisma.user.delete({ where: { id } }));
     return {
       deleted: true,
       id: user.id,
@@ -231,9 +328,11 @@ export class AccountsService {
         { field: 'name', reason: '必填' },
       ]);
     }
-    return this.prisma.department.create({
-      data: { name: body.name.trim(), code: body.code?.trim() || null },
-    });
+    return this.mutateCatalog(() =>
+      this.prisma.department.create({
+        data: { name: body.name.trim(), code: body.code?.trim() || null },
+      }),
+    );
   }
 
   async updateDepartment(
@@ -244,13 +343,24 @@ export class AccountsService {
     await this.requireAdmin(actorRef);
     const existing = await this.prisma.department.findUnique({ where: { id } });
     if (!existing) throw new ApiError('RESOURCE_NOT_FOUND', '部门不存在');
-    return this.prisma.department.update({
-      where: { id },
-      data: {
-        ...(body.name !== undefined ? { name: body.name.trim() } : {}),
-        ...(body.code !== undefined ? { code: body.code.trim() || null } : {}),
-      },
-    });
+    if (
+      existing.code &&
+      body.code !== undefined &&
+      body.code.trim() !== existing.code
+    ) {
+      await this.assertUnusedAssignee('department', existing.code);
+    }
+    return this.mutateCatalog(() =>
+      this.prisma.department.update({
+        where: { id },
+        data: {
+          ...(body.name !== undefined ? { name: body.name.trim() } : {}),
+          ...(body.code !== undefined
+            ? { code: body.code.trim() || null }
+            : {}),
+        },
+      }),
+    );
   }
 
   async deleteDepartment(actorRef: string | undefined, id: number) {
@@ -261,7 +371,14 @@ export class AccountsService {
         { field: 'departmentId', reason: `仍有 ${count} 名用户属于该部门` },
       ]);
     }
-    await this.prisma.department.delete({ where: { id } });
+    const department = await this.prisma.department.findUnique({
+      where: { id },
+    });
+    if (department?.code)
+      await this.assertUnusedAssignee('department', department.code);
+    await this.mutateCatalog(() =>
+      this.prisma.department.delete({ where: { id } }),
+    );
     return { message: '删除成功' };
   }
 
@@ -271,16 +388,103 @@ export class AccountsService {
         { field: 'username', reason: '必填' },
       ]);
     }
-    if (input.role && !ROLES.has(input.role)) {
-      throw new ApiError('VALIDATION_ERROR', '角色取值不合法', [
-        { field: 'role', reason: '只支持 user / approver / admin' },
-      ]);
-    }
     if (input.status && !STATUSES.has(input.status)) {
       throw new ApiError('VALIDATION_ERROR', '状态取值不合法', [
         { field: 'status', reason: '只支持 ACTIVE / DISABLED' },
       ]);
     }
+  }
+
+  private async resolveRole(code: string) {
+    if (ROLES.has(code)) return code;
+    const role = await this.prisma.role.findUnique({ where: { code } });
+    if (!role) throw new ApiError('VALIDATION_ERROR', '角色不存在');
+    return role.code;
+  }
+
+  private roleOption(role: { id: number; code: string; name: string }) {
+    return {
+      id: role.id,
+      value: role.code,
+      label: role.name,
+      builtin: ROLES.has(role.code),
+    };
+  }
+
+  private catalogCode(code: string | undefined) {
+    if (
+      typeof code !== 'string' ||
+      !/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(code.trim())
+    ) {
+      throw new ApiError(
+        'VALIDATION_ERROR',
+        '标识必须以字母开头，可包含数字、下划线和连字符',
+      );
+    }
+    return code.trim();
+  }
+
+  private catalogName(name: string | undefined) {
+    if (typeof name !== 'string' || !name.trim() || name.trim().length > 191) {
+      throw new ApiError('VALIDATION_ERROR', '请输入有效名称');
+    }
+    return name.trim();
+  }
+
+  private async mutateCatalog<T>(mutate: () => Promise<T>) {
+    try {
+      return await mutate();
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        if (error.code === 'P2002')
+          throw new ApiError('VERSION_CONFLICT', '标识或名称已存在');
+        if (error.code === 'P2003')
+          throw new ApiError('VERSION_CONFLICT', '记录仍被引用或依赖已变化');
+        if (error.code === 'P2025') throw new ApiError('RESOURCE_NOT_FOUND');
+      }
+      throw error;
+    }
+  }
+
+  private async assertUnusedAssignee(source: string, value: string) {
+    const [flows, versions, published] = await Promise.all([
+      this.prisma.flowDefinition.findMany({ select: { dslJson: true } }),
+      this.prisma.flowVersion.findMany({ select: { dslJson: true } }),
+      this.prisma.publishedVersion.findMany({ select: { flowSnapshot: true } }),
+    ]);
+    const definitions = [
+      ...flows.map((row) => row.dslJson),
+      ...versions.map((row) => row.dslJson),
+      ...published.map((row) => row.flowSnapshot),
+    ];
+    const isReferenced = definitions.some((definition) => {
+      const nodes = (definition as { nodes?: unknown })?.nodes;
+      if (!Array.isArray(nodes)) return false;
+      return nodes.some((node) => {
+        if (!node || typeof node !== 'object') return false;
+        const configs = [
+          node.assignee,
+          ...(node.countersign?.assignees ?? []),
+          ...(node.ccTo ?? []),
+        ];
+        return (
+          configs.some(
+            (item) =>
+              item?.source === source &&
+              typeof item.value === 'string' &&
+              item.value.toLowerCase() === value.toLowerCase(),
+          ) ||
+          (source === 'user' &&
+            Array.isArray(node.assignees) &&
+            node.assignees.includes(value))
+        );
+      });
+    });
+    if (isReferenced)
+      throw new ApiError(
+        'VERSION_CONFLICT',
+        '该记录已被流程引用，不能删除或变更标识',
+      );
   }
 
   private async assertDepartment(departmentId: number | null) {

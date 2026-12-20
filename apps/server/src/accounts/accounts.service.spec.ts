@@ -37,8 +37,23 @@ describe('AccountsService', () => {
       delegation: { count: vi.fn().mockResolvedValue(0) },
       editLock: { count: vi.fn().mockResolvedValue(0) },
       formDefinition: { count: vi.fn().mockResolvedValue(0) },
-      flowDefinition: { count: vi.fn().mockResolvedValue(0) },
-      publishedVersion: { count: vi.fn().mockResolvedValue(0) },
+      flowDefinition: {
+        count: vi.fn().mockResolvedValue(0),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      flowVersion: { findMany: vi.fn().mockResolvedValue([]) },
+      publishedVersion: {
+        count: vi.fn().mockResolvedValue(0),
+        findMany: vi.fn().mockResolvedValue([]),
+      },
+      role: {
+        findUnique: vi.fn().mockResolvedValue(null),
+        findMany: vi.fn().mockResolvedValue([
+          { id: 1, code: 'user', name: '普通用户' },
+          { id: 2, code: 'approver', name: '审批人' },
+          { id: 3, code: 'admin', name: '系统管理员' },
+        ]),
+      },
       department: {
         findMany: vi.fn(),
         findUnique: vi.fn(),
@@ -280,8 +295,8 @@ describe('AccountsService', () => {
       });
     });
 
-    it('角色字典返回 user / approver / admin', () => {
-      expect(service.listRoles().map((r) => r.value)).toEqual([
+    it('角色字典返回 user / approver / admin', async () => {
+      expect((await service.listRoles()).map((r) => r.value)).toEqual([
         'user',
         'approver',
         'admin',

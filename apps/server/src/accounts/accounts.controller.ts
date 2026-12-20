@@ -11,7 +11,11 @@ import {
 } from '@nestjs/common';
 
 import { IdPipe } from '../common/id.pipe';
-import { AccountsService, type UserInput } from './accounts.service';
+import {
+  AccountsService,
+  type CatalogInput,
+  type UserInput,
+} from './accounts.service';
 
 @Controller('api')
 export class AccountsController {
@@ -39,6 +43,61 @@ export class AccountsController {
   @Get('users/roles')
   listUserRoles() {
     return this.accountsService.listRoles();
+  }
+
+  @Post('roles')
+  createRole(
+    @Headers('x-user-id') actor: string | undefined,
+    @Body() body: CatalogInput,
+  ) {
+    return this.accountsService.createRole(actor, body);
+  }
+
+  @Put('roles/:id')
+  updateRole(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body() body: CatalogInput,
+  ) {
+    return this.accountsService.updateRole(actor, id, body);
+  }
+
+  @Delete('roles/:id')
+  deleteRole(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+  ) {
+    return this.accountsService.deleteRole(actor, id);
+  }
+
+  @Get('assignee-sources')
+  listAssigneeSources() {
+    return this.accountsService.listAssigneeSources();
+  }
+
+  @Post('assignee-sources')
+  createAssigneeSource(
+    @Headers('x-user-id') actor: string | undefined,
+    @Body() body: CatalogInput,
+  ) {
+    return this.accountsService.createAssigneeSource(actor, body);
+  }
+
+  @Put('assignee-sources/:id')
+  updateAssigneeSource(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+    @Body() body: CatalogInput,
+  ) {
+    return this.accountsService.updateAssigneeSource(actor, id, body);
+  }
+
+  @Delete('assignee-sources/:id')
+  deleteAssigneeSource(
+    @Headers('x-user-id') actor: string | undefined,
+    @Param('id', IdPipe) id: number,
+  ) {
+    return this.accountsService.deleteAssigneeSource(actor, id);
   }
 
   @Post('users')

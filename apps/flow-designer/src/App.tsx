@@ -129,6 +129,36 @@ export default function App() {
   const [publishedFormId, setPublishedFormId] = useState<number | undefined>(
     initialDraft?.publishedFormId,
   );
+  const draftParams = new URLSearchParams(window.location.search);
+  const draftFlowId = Number(draftParams.get('draftFlowId'));
+  const draftFormId = Number(draftParams.get('draftFormId'));
+  useEffect(() => {
+    if (!Number.isSafeInteger(draftFlowId) || draftFlowId <= 0) return;
+    if (!Number.isSafeInteger(draftFormId) || draftFormId <= 0) return;
+    setPublishedFormId(draftFormId);
+    if (server?.id === draftFlowId) return;
+    const controller = new AbortController();
+    void requestJSON<{ id: number; revision: number; formRef: number; dslJson: FlowDSL }>(
+      `${apiBase}/api/flow-definitions/${draftFlowId}`,
+      { signal: controller.signal },
+    )
+      .then((row) => {
+        if (controller.signal.aborted) return;
+        if (row.formRef !== draftFormId) throw new Error('应用流程和表单不匹配');
+        const next = fromFlowDSL(row.dslJson);
+        setNodes(autoLayout(next.nodes, next.edges));
+        setEdges(next.edges);
+        setMeta(next.meta);
+        setServer({ api: apiBase, user, id: row.id, revision: row.revision });
+        setSelectedNodeId(null);
+        setSelectedEdgeId(null);
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) setSaveMsg(`打开应用流程失败：${describeError(error)}`);
+      });
+    return () => controller.abort();
+  }, [apiBase, draftFlowId, draftFormId, server?.id, user]);
+
   const effectiveFields = boundForm?.fields ?? formFields;
   const formFieldNames = useMemo(() => effectiveFields.map((f) => f.name), [effectiveFields]);
   const openRemote = async () => {

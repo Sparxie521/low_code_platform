@@ -1,4 +1,4 @@
-import { evaluate } from '@lowcode/expression';
+import { evaluate, getExpressionReferences } from '@lowcode/expression';
 import Ajv, { type ErrorObject } from 'ajv';
 import { createHash } from 'node:crypto';
 
@@ -273,11 +273,12 @@ export function validateFormDsl(dsl: unknown): DslValidationResult {
     typeof dsl === 'object' &&
     Array.isArray((dsl as { fields?: unknown }).fields)
   ) {
+    const fieldNames = new Set<string>();
     collectFieldNames(
       (dsl as { fields: unknown[] }).fields,
       'fields',
       errors,
-      new Set<string>(),
+      fieldNames,
     );
     // R05：computed 表达式保存/发布前做安全校验（只放行算术/比较/逻辑/字段引用/白名单函数）
     collectComputedExpressions(
@@ -285,6 +286,7 @@ export function validateFormDsl(dsl: unknown): DslValidationResult {
       '/fields',
       errors,
       index,
+      fieldNames,
     );
   }
   return { valid: errors.length === 0, errors };
@@ -366,6 +368,7 @@ function collectComputedExpressions(
   pointerBase: string,
   errors: ErrorDetail[],
   index: SourceIndex,
+  fieldNames: ReadonlySet<string>,
 ) {
   fields.forEach((raw, i) => {
     const pointer = `${pointerBase}/${i}/computed`;
@@ -380,7 +383,17 @@ function collectComputedExpressions(
           ...where,
         });
       } else if (node.computed.trim()) {
-        const reason = computedExpressionError(node.computed);
+        const syntax = computedExpressionError(node.computed);
+        const unknown = syntax
+          ? []
+          : getExpressionReferences(node.computed).filter(
+              (name) => !fieldNames.has(name),
+            );
+        const reason =
+          syntax ??
+          (unknown.length
+            ? `计算表达式引用了未定义字段：${unknown.join('、')}`
+            : undefined);
         if (reason)
           errors.push({
             field: pointer,
@@ -395,6 +408,7 @@ function collectComputedExpressions(
         `${pointerBase}/${i}/children`,
         errors,
         index,
+        fieldNames,
       );
   });
 }
