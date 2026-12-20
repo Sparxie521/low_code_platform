@@ -26,21 +26,33 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // Playwright 会在 e2e 下生成临时文件；Windows 下被 Vite 监听会偶发 EBUSY。
+    watch: {
+      ignored: ['**/e2e/**', '**/test-results/**', '**/playwright-report/**'],
+    },
     fs: {
       // 允许 import 仓库里其他 workspace 包的源码
       allow: ['..', '../..'],
     },
     // 开发时把 /api 转给本机后端，避免前端写死地址、也避免跨域
     proxy: {
-      '/form-designer': { target: 'http://127.0.0.1:5175', changeOrigin: true, ws: true },
-      '/flow-designer': { target: 'http://127.0.0.1:5174', changeOrigin: true, ws: true },
+      '/form-designer': {
+        target: process.env.FORM_DESIGNER_TARGET ?? 'http://127.0.0.1:5175',
+        changeOrigin: true,
+        ws: true,
+      },
+      '/flow-designer': {
+        target: process.env.FLOW_DESIGNER_TARGET ?? 'http://127.0.0.1:5174',
+        changeOrigin: true,
+        ws: true,
+      },
       '/platform-api': {
         target: process.env.PLATFORM_API_TARGET ?? 'http://127.0.0.1:3001',
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/platform-api/, ''),
       },
       '/api': {
-        target: 'http://localhost:3000',
+        target: process.env.DEMO_API_TARGET ?? 'http://localhost:3000',
         changeOrigin: true,
       },
     },

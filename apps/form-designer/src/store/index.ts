@@ -7,12 +7,13 @@ import {
   addPendingSync,
   getPendingSyncs,
   clearPendingSyncs,
+  type DraftMeta,
 } from '../utils/indexeddb';
 
 /** localStorage 草稿恢复键名 */
 const STORAGE_KEY = 'form_designer_draft_v1';
 
-/** 从 localStorage 读取草稿（仅恢复 fields），读不到或损坏则用空 */
+/** 从 localStorage 读取草稿（fields + 当前表单 id / revision），读不到或损坏则用空 */
 function loadDraft() {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
@@ -32,8 +33,8 @@ function loadDraft() {
           isOffline: false,
           lastSyncTime: null,
           pendingSync: false,
-          revision: null,
-          formId: null,
+          revision: typeof parsed.revision === 'number' ? parsed.revision : null,
+          formId: typeof parsed.formId === 'number' ? parsed.formId : null,
         },
       };
     }
@@ -50,13 +51,31 @@ export const store = configureStore({
   preloadedState,
 });
 
-/** 保存草稿到 localStorage（兼容旧逻辑），返回是否写入成功 */
-export function saveDraft(fields: unknown[]): boolean {
+/** 保存草稿到 localStorage（兼容旧逻辑，并保留表单 id / revision / 名称），返回是否写入成功 */
+export function saveDraft(fields: unknown[], meta: DraftMeta = {}): boolean {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ fields }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ fields, ...meta }));
     return true;
   } catch {
     return false;
+  }
+}
+
+/** 同步读取当前草稿的表单元信息（用于恢复表单名称与身份上下文）。 */
+export function loadDraftMeta(): DraftMeta | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return null;
+    return {
+      formId: typeof parsed.formId === 'number' ? parsed.formId : null,
+      revision: typeof parsed.revision === 'number' ? parsed.revision : null,
+      name: typeof parsed.name === 'string' ? parsed.name : undefined,
+      description: typeof parsed.description === 'string' ? parsed.description : undefined,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -77,11 +96,12 @@ export function clearDraft() {
 export async function saveDraftFull(
   fields: unknown[],
   synced = false,
+  meta: DraftMeta = {},
 ): Promise<{ localOk: boolean; idbOk: boolean }> {
-  const localOk = saveDraft(fields);
+  const localOk = saveDraft(fields, meta);
   let idbOk = true;
   try {
-    await saveDraftToIDB(fields, synced);
+    await saveDraftToIDB(fields, synced, meta);
   } catch {
     idbOk = false;
   }
@@ -100,7 +120,16 @@ export async function loadDraftFull() {
     try {
       const parsed = JSON.parse(raw);
       if (Array.isArray(parsed?.fields)) {
-        return { id: 'current', fields: parsed.fields, timestamp: Date.now(), synced: false };
+        return {
+          id: 'current',
+          fields: parsed.fields,
+          timestamp: Date.now(),
+          synced: false,
+          formId: typeof parsed.formId === 'number' ? parsed.formId : null,
+          revision: typeof parsed.revision === 'number' ? parsed.revision : null,
+          name: typeof parsed.name === 'string' ? parsed.name : undefined,
+          description: typeof parsed.description === 'string' ? parsed.description : undefined,
+        };
       }
     } catch {
       // ignore

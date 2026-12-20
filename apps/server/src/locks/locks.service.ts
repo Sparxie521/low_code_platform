@@ -76,6 +76,10 @@ export class LocksService {
       }
 
       // 同一用户重复获取视为续约；过期锁允许抢占。用条件更新避免并发同时抢占。
+      // 同用户、未过期时保留原 token：React StrictMode 会重复挂载锁生命周期，
+      // 若每次续约都换 token，先发出的请求晚返回时会覆盖新 token，导致保存误报 423。
+      const keepToken =
+        current.ownerId === userId && current.leaseExpireAt > now;
       const updated = await this.prisma.editLock.updateMany({
         where: {
           id: current.id,
@@ -83,7 +87,7 @@ export class LocksService {
         },
         data: {
           ownerId: userId,
-          token: randomUUID(),
+          token: keepToken ? current.token : randomUUID(),
           sessionId,
           leaseExpireAt: expireAt,
         },

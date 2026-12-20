@@ -185,6 +185,7 @@ const designerSlice = createSlice({
       } else {
         // 属性编辑时支持命令合并
         pushHistory(state, mergeKey ?? `${id}:${Object.keys(changes).join(',')}`);
+        updateLastValid(state);
       }
     },
     deleteField: (state, action: PayloadAction<string>) => {

@@ -122,6 +122,10 @@ describe('LocksService', () => {
       const result = await service.acquire('form', 7, 'u-1001');
       expect(result.ownerId).toBe('u-1001');
       expect(prisma.editLock.updateMany).toHaveBeenCalledTimes(1);
+      // StrictMode 等重复取锁场景下续约不换 token，避免旧请求覆盖新 token。
+      expect(prisma.editLock.updateMany.mock.calls[0][0].data.token).toBe(
+        'tok-1',
+      );
     });
 
     it('过期锁允许抢占', async () => {

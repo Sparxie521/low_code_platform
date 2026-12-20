@@ -19,6 +19,7 @@ import { useDispatch, useSelector } from 'react-redux';
 import type { RootState } from '../store';
 import {
   clearDraftFull,
+  loadDraftMeta,
   saveDraftFull,
   queueOfflineSync,
   getOfflinePending,
@@ -56,15 +57,18 @@ function formWriteHeaders(): Record<string, string> {
 
 export const Toolbar: React.FC = () => {
   const dispatch = useDispatch();
-  const { fields, selectedId, isOffline, lastSyncTime, pendingSync, revision, formId } =
+  const { fields, selectedId, isOffline, lastSyncTime, pendingSync, revision, formId, dslError } =
     useSelector((s: RootState) => s.designer);
   const [previewVisible, setPreviewVisible] = useState(false);
   const [dslVisible, setDslVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [settingsForm] = Form.useForm<{ name: string; description: string }>();
-  const [formInfo, setFormInfo] = useState<{ name: string; description: string }>({
-    name: '未命名表单',
-    description: '',
+  const [formInfo, setFormInfo] = useState<{ name: string; description: string }>(() => {
+    const meta = loadDraftMeta();
+    return {
+      name: meta?.name ?? '未命名表单',
+      description: meta?.description ?? '',
+    };
   });
   const [syncing, setSyncing] = useState(false);
   const autoSaveTimer = useRef<ReturnType<typeof setInterval> | null>(null);
@@ -74,6 +78,20 @@ export const Toolbar: React.FC = () => {
   revisionRef.current = revision;
   const formIdRef = useRef(formId);
   formIdRef.current = formId;
+  const formInfoRef = useRef(formInfo);
+  formInfoRef.current = formInfo;
+  const dslErrorRef = useRef(dslError);
+  dslErrorRef.current = dslError;
+
+  const draftMeta = useCallback(
+    (overrides: { formId?: number | null; revision?: number | null } = {}) => ({
+      formId: overrides.formId !== undefined ? overrides.formId : formIdRef.current,
+      revision: overrides.revision !== undefined ? overrides.revision : revisionRef.current,
+      name: formInfoRef.current.name,
+      description: formInfoRef.current.description,
+    }),
+    [],
+  );
 
   // 全局快捷键监听
   useEffect(() => {
@@ -100,20 +118,24 @@ export const Toolbar: React.FC = () => {
 
   // 在线/离线检测
   // 本地持久化：两条链路都失败时给出持续告警（修改仅存内存）
-  const persistDraft = useCallback(async (fieldsToSave: unknown[]) => {
-    const result = await saveDraftFull(fieldsToSave, false);
-    const memoryOnly = !result.localOk && !result.idbOk;
-    if (memoryOnly) {
-      message.warning({
-        key: 'storage-memory-only',
-        content:
-          '本地存储写入失败：当前修改仅保存在内存中，刷新页面会丢失。请尽快「保存」到服务器或导出 JSON。',
-        duration: 0,
-      });
-    } else {
-      message.destroy('storage-memory-only');
-    }
-  }, []);
+  const persistDraft = useCallback(
+    async (fieldsToSave: unknown[]) => {
+      // 把当前表单 id / revision / 名称一起写入草稿，重开后仍是同一张表单。
+      const result = await saveDraftFull(fieldsToSave, false, draftMeta());
+      const memoryOnly = !result.localOk && !result.idbOk;
+      if (memoryOnly) {
+        message.warning({
+          key: 'storage-memory-only',
+          content:
+            '本地存储写入失败：当前修改仅保存在内存中，刷新页面会丢失。请尽快「保存」到服务器或导出 JSON。',
+          duration: 0,
+        });
+      } else {
+        message.destroy('storage-memory-only');
+      }
+    },
+    [draftMeta],
+  );
 
   // 发布成功后清空撤销/重做双栈：流转由流程设计器 postMessage 通知
   useEffect(() => {
@@ -179,7 +201,7 @@ export const Toolbar: React.FC = () => {
           method: 'POST',
           headers: formWriteHeaders(),
           body: JSON.stringify({
-            name: '未命名表单',
+            name: formInfoRef.current.name || '未命名表单',
             dslJson: { fields: fieldsToCreate },
             clientMutationId: crypto.randomUUID(),
           }),
@@ -189,7 +211,10 @@ export const Toolbar: React.FC = () => {
           if (typeof receipt?.id === 'number') {
             formIdRef.current = receipt.id;
             dispatch(setFormId(receipt.id));
-            if (typeof receipt?.revision === 'number') dispatch(setRevision(receipt.revision));
+            if (typeof receipt?.revision === 'number') {
+              revisionRef.current = receipt.revision;
+              dispatch(setRevision(receipt.revision));
+            }
             return { id: receipt.id, created: true };
           }
         }
@@ -216,6 +241,8 @@ export const Toolbar: React.FC = () => {
   const autoSave = useCallback(async () => {
     const currentFields = fieldsRef.current;
     if (currentFields.length === 0) return;
+    // DSL 源码存在语法/结构错误时不把当前画布当作“最新有效内容”同步到服务端。
+    if (dslErrorRef.current) return;
 
     await persistDraft(currentFields);
 
@@ -240,7 +267,7 @@ export const Toolbar: React.FC = () => {
         if (ensured.created) {
           dispatch(setLastSyncTime(Date.now()));
           dispatch(setPendingSync(false));
-          await saveDraftFull(fieldsToSync, true);
+          await saveDraftFull(fieldsToSync, true, draftMeta());
           return;
         }
         // R02：草稿保存带编辑锁 token + baseRevision（服务端强制校验）
@@ -261,11 +288,12 @@ export const Toolbar: React.FC = () => {
         if (response.ok) {
           const receipt = await response.json();
           if (typeof receipt?.revision === 'number') {
+            revisionRef.current = receipt.revision;
             dispatch(setRevision(receipt.revision));
           }
           dispatch(setLastSyncTime(Date.now()));
           dispatch(setPendingSync(false));
-          await saveDraftFull(fieldsToSync, true);
+          await saveDraftFull(fieldsToSync, true, draftMeta());
         } else if (response.status === 423) {
           console.warn('自动保存跳过：表单正被他人编辑（423）');
         } else if (response.status === 409) {
@@ -280,7 +308,7 @@ export const Toolbar: React.FC = () => {
         setSyncing(false);
       }
     },
-    [syncing, dispatch, ensureFormId, ensureLockToken],
+    [syncing, dispatch, ensureFormId, ensureLockToken, draftMeta],
   );
 
   const flushOfflineSync = useCallback(async () => {
@@ -311,6 +339,7 @@ export const Toolbar: React.FC = () => {
         if (response.ok) {
           const receipt = await response.json();
           if (typeof receipt?.revision === 'number') {
+            revisionRef.current = receipt.revision;
             dispatch(setRevision(receipt.revision));
           }
           if (record.id !== undefined) syncedIds.push(record.id);
@@ -333,6 +362,11 @@ export const Toolbar: React.FC = () => {
 
   // 手动保存到后端（正式保存，非草稿）
   const handleSave = async () => {
+    if (dslErrorRef.current) {
+      setDslVisible(true);
+      message.error('DSL 源码存在错误，请先修正或恢复有效画布后再保存');
+      return;
+    }
     if (!validateDSL()) return;
     if (fields.length === 0) {
       message.warning('画布为空，请先添加组件');
@@ -371,21 +405,32 @@ export const Toolbar: React.FC = () => {
       }
 
       if (response.status === 423) {
-        message.error('保存被拒：表单正被他人编辑（423），稍后再试');
+        message.error('保存被拒：编辑锁已失效，请重新取锁或刷新后再保存');
         return;
       }
       if (response.status === 409) {
-        message.error('保存被拒：本地版本已过期（409），请「回读表单」恢复最新版');
+        message.error('保存被拒：本地版本已过期（409），请「回读」恢复最新版');
         return;
       }
       if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
 
       const receipt = await response.json();
-      if (typeof receipt?.id === 'number') {
-        formIdRef.current = receipt.id;
-        dispatch(setFormId(receipt.id));
+      const nextFormId = typeof receipt?.id === 'number' ? receipt.id : formIdRef.current;
+      const nextRevision =
+        typeof receipt?.revision === 'number' ? receipt.revision : revisionRef.current;
+      if (typeof nextFormId === 'number') {
+        formIdRef.current = nextFormId;
+        dispatch(setFormId(nextFormId));
       }
-      if (typeof receipt?.revision === 'number') dispatch(setRevision(receipt.revision));
+      if (typeof nextRevision === 'number') {
+        revisionRef.current = nextRevision;
+        dispatch(setRevision(nextRevision));
+      }
+      await saveDraftFull(
+        plainFields,
+        true,
+        draftMeta({ formId: nextFormId, revision: nextRevision }),
+      );
       dispatch(breakHistoryMerge());
       message.success('保存成功！数据已存入数据库。');
     } catch (error) {
@@ -436,7 +481,23 @@ export const Toolbar: React.FC = () => {
           formIdRef.current = target.id;
           dispatch(setFormId(target.id));
         }
-        if (typeof target.revision === 'number') dispatch(setRevision(target.revision));
+        if (typeof target.revision === 'number') {
+          revisionRef.current = target.revision;
+          dispatch(setRevision(target.revision));
+        }
+        if (typeof target.name === 'string' && target.name.trim()) {
+          const nextInfo = { name: target.name, description: formInfoRef.current.description };
+          setFormInfo(nextInfo);
+          formInfoRef.current = nextInfo;
+        }
+        await saveDraftFull(
+          target.dslJson.fields,
+          true,
+          draftMeta({
+            formId: typeof target.id === 'number' ? target.id : formIdRef.current,
+            revision: typeof target.revision === 'number' ? target.revision : revisionRef.current,
+          }),
+        );
         message.success(`拉取成功！已恢复表单：${target.name ?? '未命名表单'}`);
       } else {
         message.warning('数据格式不符，找不到 dslJson.fields');
@@ -476,10 +537,12 @@ export const Toolbar: React.FC = () => {
       const obj = JSON.parse(sampleText) as { fields: unknown[] };
       if (Array.isArray(obj.fields)) {
         dispatch(loadFields(obj.fields as never));
-        setFormInfo({
+        const nextInfo = {
           name: '设备借用申请表',
           description: '用于演示分组容器、栅格布局和联动规则',
-        });
+        };
+        setFormInfo(nextInfo);
+        formInfoRef.current = nextInfo;
         message.success('已加载设备借用申请示例，可点「预览」查看效果');
       }
     } catch {
@@ -496,7 +559,13 @@ export const Toolbar: React.FC = () => {
   // 表单设置：确认
   const handleSaveSettings = async () => {
     const values = await settingsForm.validateFields();
-    setFormInfo({ name: values.name || '未命名表单', description: values.description || '' });
+    const nextInfo = {
+      name: values.name || '未命名表单',
+      description: values.description || '',
+    };
+    setFormInfo(nextInfo);
+    formInfoRef.current = nextInfo;
+    await saveDraftFull(fieldsRef.current, false, draftMeta());
     setSettingsVisible(false);
     message.success('表单设置已保存');
   };
@@ -552,7 +621,7 @@ export const Toolbar: React.FC = () => {
         <span style={{ fontSize: 16, fontWeight: 600, whiteSpace: 'nowrap' }}>
           低代码表单设计器
         </span>
-        <Tooltip title={isOffline ? '离线模式，编辑将保存到本地' : '在线模式，20 秒自动同步'}>
+        <Tooltip title={isOffline ? '离线模式，编辑将保存到本地' : '在线模式，15 秒自动同步'}>
           <Tag
             color={isOffline ? 'orange' : 'green'}
             style={{ margin: 0, fontSize: 12, lineHeight: '20px' }}

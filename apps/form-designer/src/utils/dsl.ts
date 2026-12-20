@@ -5,6 +5,60 @@ export function fieldsToDsl(fields: MaterialNode[]): string {
   return JSON.stringify({ fields }, null, 2);
 }
 
+function offsetToLineColumn(text: string, offset: number) {
+  const before = text.slice(0, Math.max(0, offset));
+  const lines = before.split('\n');
+  return { line: lines.length, column: (lines.at(-1)?.length ?? 0) + 1 };
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** 在源码中找到某个节点 id 的声明位置（行列从 1 开始）。 */
+function locateNodeInSource(text: string, node: unknown) {
+  if (!node || typeof node !== 'object') return undefined;
+  const id = (node as { id?: unknown }).id;
+  if (typeof id !== 'string' || !id) return undefined;
+  const pattern = new RegExp(`"id"\\s*:\\s*${escapeRegExp(JSON.stringify(id))}`);
+  const matched = pattern.exec(text);
+  return matched ? offsetToLineColumn(text, matched.index) : undefined;
+}
+
+function locateKeyInSource(text: string, key: string) {
+  const matched = new RegExp(`"${escapeRegExp(key)}"\\s*:`).exec(text);
+  return matched ? offsetToLineColumn(text, matched.index) : undefined;
+}
+
+/**
+ * 按校验错误里的字段路径找到最近的节点对象。
+ * 例如 fields[0].children[1].rules[0].operator → fields[0].children[1] 的节点。
+ */
+function nodeAtPath(root: unknown, path: string | undefined) {
+  if (!path) return undefined;
+  let current: unknown = root;
+  let lastNode: MaterialNode | undefined;
+  const segmentPattern = /([A-Za-z_$][\w$]*)|\[(\d+)\]/g;
+  let matched: RegExpExecArray | null;
+  while ((matched = segmentPattern.exec(path))) {
+    const key = matched[1] ?? matched[2];
+    if (key === undefined) continue;
+    current =
+      current && typeof current === 'object'
+        ? (current as Record<string, unknown>)[key]
+        : undefined;
+    if (
+      current &&
+      typeof current === 'object' &&
+      !Array.isArray(current) &&
+      typeof (current as { id?: unknown }).id === 'string'
+    ) {
+      lastNode = current as MaterialNode;
+    }
+  }
+  return lastNode;
+}
+
 /** 校验 DSL 结构并返回错误信息（含行列定位） */
 export function validateDsl(text: string): { fields: MaterialNode[] } | { error: DslError } {
   let parsed: unknown;
@@ -12,20 +66,25 @@ export function validateDsl(text: string): { fields: MaterialNode[] } | { error:
     parsed = JSON.parse(text);
   } catch (e) {
     const msg = e instanceof Error ? e.message : 'JSON 解析失败';
-    // 尝试提取行列信息
-    const match = msg.match(/at position (\d+)/);
     let line: number | undefined;
     let column: number | undefined;
-    if (match?.[1]) {
-      const pos = parseInt(match[1], 10);
-      const lines = text.substring(0, pos).split('\n');
-      line = lines.length;
-      column = (lines.at(-1)?.length ?? 0) + 1;
+    const lineColumn = msg.match(/line (\d+) column (\d+)/);
+    if (lineColumn) {
+      line = Number(lineColumn[1]);
+      column = Number(lineColumn[2]);
+    } else {
+      const position = msg.match(/at position (\d+)/);
+      if (position?.[1]) {
+        const point = offsetToLineColumn(text, Number(position[1]));
+        line = point.line;
+        column = point.column;
+      }
     }
     return {
       error: {
         line,
         column,
+        path: '$',
         reason: `JSON 语法错误: ${msg}`,
         suggestion: '请检查括号、引号、逗号是否配对，或使用「从画布同步」恢复',
       },
@@ -36,6 +95,9 @@ export function validateDsl(text: string): { fields: MaterialNode[] } | { error:
   if (!obj || typeof obj !== 'object') {
     return {
       error: {
+        line: 1,
+        column: 1,
+        path: '$',
         reason: 'DSL 必须是 JSON 对象',
         suggestion: '请使用 { "fields": [...] } 格式',
       },
@@ -43,8 +105,11 @@ export function validateDsl(text: string): { fields: MaterialNode[] } | { error:
   }
 
   if (!Array.isArray(obj.fields)) {
+    const point = locateKeyInSource(text, 'fields');
     return {
       error: {
+        line: point?.line,
+        column: point?.column,
         path: 'fields',
         reason: '缺少 fields 数组',
         suggestion: '请添加 { "fields": [...] } 结构',
@@ -52,11 +117,22 @@ export function validateDsl(text: string): { fields: MaterialNode[] } | { error:
     };
   }
 
-  // 递归校验每个节点
+  // 递归校验每个节点；把错误定位到最近节点，并补上精确行列与节点 id。
   for (let i = 0; i < obj.fields.length; i++) {
     const node = obj.fields[i];
     const err = validateNode(node, `fields[${i}]`);
-    if (err) return { error: err };
+    if (err) {
+      const target = nodeAtPath(obj, err.path);
+      const point = locateNodeInSource(text, target);
+      return {
+        error: {
+          ...err,
+          nodeId: target?.id,
+          line: point?.line,
+          column: point?.column,
+        },
+      };
+    }
   }
 
   return { fields: obj.fields as MaterialNode[] };

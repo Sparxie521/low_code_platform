@@ -9,6 +9,7 @@ import {
   Put,
 } from '@nestjs/common';
 
+import { ApiError } from '../common/api-error';
 import { IdPipe } from '../common/id.pipe';
 import { LocksService } from './locks.service';
 
@@ -40,7 +41,7 @@ export class LocksController {
     return this.locksService.acquire(
       LocksService.normalizeType(objectType),
       objectId,
-      headerUserId || body?.userId || 'u-1001',
+      this.requireActor(headerUserId, body?.userId),
       body?.sessionId,
     );
   }
@@ -55,7 +56,7 @@ export class LocksController {
     return this.locksService.renew(
       LocksService.normalizeType(objectType),
       objectId,
-      headerUserId || body?.userId || 'u-1001',
+      this.requireActor(headerUserId, body?.userId),
       body?.token || '',
       body?.sessionId,
     );
@@ -71,7 +72,7 @@ export class LocksController {
     return this.locksService.release(
       LocksService.normalizeType(objectType),
       objectId,
-      headerUserId || body?.userId || 'u-1001',
+      this.requireActor(headerUserId, body?.userId),
       body?.token,
     );
   }
@@ -86,7 +87,7 @@ export class LocksController {
     return this.locksService.forceUnlock(
       LocksService.normalizeType(objectType),
       objectId,
-      headerActor || body?.actorId || '',
+      this.requireActor(headerActor, body?.actorId),
       body?.reason || '',
     );
   }
@@ -100,5 +101,24 @@ export class LocksController {
       LocksService.normalizeType(objectType),
       objectId,
     );
+  }
+
+  /** 锁操作必须显式提供身份，不能用演示账号兜底。 */
+  private requireActor(headerActor?: string, bodyActor?: string): string {
+    const actor = (headerActor || bodyActor || '').trim();
+    if (!actor) {
+      throw new ApiError(
+        'UNAUTHENTICATED',
+        '缺少当前用户身份，不能操作编辑锁',
+        [
+          {
+            field: 'x-user-id',
+            reason: '锁操作必须提供用户身份',
+            suggestion: '请先选择设计者身份后重试',
+          },
+        ],
+      );
+    }
+    return actor;
   }
 }

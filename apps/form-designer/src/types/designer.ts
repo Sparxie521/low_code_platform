@@ -93,6 +93,8 @@ export interface DslError {
   line?: number;
   column?: number;
   path?: string;
+  /** 可定位到画布中的具体字段（字段结构校验失败时提供） */
+  nodeId?: string;
   reason: string;
   suggestion?: string;
 }

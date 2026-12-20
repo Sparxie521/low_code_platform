@@ -5,7 +5,9 @@ test.skip(!process.env.INTEGRATION_E2E, '需要迁移并初始化的独立 MySQL
 
 async function openDesigner(page: Page, standalone = false) {
   await page.addInitScript(() => localStorage.setItem('form_designer_username', 'admin'));
-  await page.goto(standalone ? 'http://127.0.0.1:5175/form-designer/' : '/');
+  await page.goto(
+    standalone ? (process.env.FORM_DESIGNER_URL ?? 'http://127.0.0.1:5175/form-designer/') : '/',
+  );
   if (!standalone) await page.getByRole('tab', { name: '表单设计器', exact: true }).click();
   await expect(page.getByRole('heading', { name: '组件库' })).toBeVisible();
   return page;

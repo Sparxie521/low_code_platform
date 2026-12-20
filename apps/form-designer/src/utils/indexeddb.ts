@@ -36,7 +36,14 @@ async function getStore(name: string, mode: IDBTransactionMode): Promise<IDBObje
   return d.transaction(name, mode).objectStore(name);
 }
 
-export interface DraftRecord {
+export interface DraftMeta {
+  formId?: number | null;
+  revision?: number | null;
+  name?: string;
+  description?: string;
+}
+
+export interface DraftRecord extends DraftMeta {
   id: string;
   fields: unknown[];
   timestamp: number;
@@ -53,10 +60,20 @@ export interface PendingSyncRecord {
 }
 
 /** 保存草稿到 IndexedDB */
-export async function saveDraftToIDB(fields: unknown[], synced = false): Promise<void> {
+export async function saveDraftToIDB(
+  fields: unknown[],
+  synced = false,
+  meta: DraftMeta = {},
+): Promise<void> {
   const store = await getStore(STORE_DRAFT, 'readwrite');
   await new Promise<void>((resolve, reject) => {
-    const req = store.put({ id: 'current', fields, timestamp: Date.now(), synced });
+    const req = store.put({
+      id: 'current',
+      fields,
+      timestamp: Date.now(),
+      synced,
+      ...meta,
+    });
     req.onsuccess = () => resolve();
     req.onerror = () => reject(req.error);
   });

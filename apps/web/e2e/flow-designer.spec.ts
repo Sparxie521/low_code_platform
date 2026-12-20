@@ -6,7 +6,7 @@ import { expect, test, type Page } from '@playwright/test';
  * 流程设计器是独立应用，跑在 5174；Playwright 的 webServer 里已经把它一起拉起来。
  */
 
-const FLOW = 'http://127.0.0.1:5174/';
+const FLOW = process.env.FLOW_DESIGNER_URL ?? 'http://127.0.0.1:5174/';
 
 interface Node {
   id: string;

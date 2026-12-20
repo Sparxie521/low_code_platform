@@ -3,7 +3,13 @@ import { Modal, Button, Alert, Space, message } from 'antd';
 import { SyncOutlined, WarningOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import { useSelector, useDispatch } from 'react-redux';
 import type { RootState } from '../store';
-import { setDslText, setDslError, applyDsl, restoreLastValid } from '../store/designerSlice';
+import {
+  setDslText,
+  setDslError,
+  setSelectedId,
+  applyDsl,
+  restoreLastValid,
+} from '../store/designerSlice';
 import { fieldsToDsl, dslToFields, validateDsl, generateSampleDsl } from '../utils/dsl';
 
 export const DslEditorPanel: React.FC<{ visible: boolean; onClose: () => void }> = ({
@@ -14,32 +20,45 @@ export const DslEditorPanel: React.FC<{ visible: boolean; onClose: () => void }>
   const { fields, dslText, dslError } = useSelector((s: RootState) => s.designer);
   const [localText, setLocalText] = useState('');
   const textareaRef = useRef<HTMLTextAreaElement>(null);
-  const wasVisible = useRef(false);
+  const dslErrorRef = useRef(dslError);
+  dslErrorRef.current = dslError;
+  const dslTextRef = useRef(dslText);
+  dslTextRef.current = dslText;
+  const fieldsRef = useRef(fields);
+  fieldsRef.current = fields;
 
-  // 仅在弹窗打开时从画布同步一次，避免后续 dispatch(dslText) 反过来清掉即时校验错误
-  useEffect(() => {
-    if (visible && !wasVisible.current) {
-      const text = dslText || fieldsToDsl(fields);
-      setLocalText(text);
-      dispatch(setDslText(text));
-      dispatch(setDslError(null));
-    }
-    wasVisible.current = visible;
-  }, [visible, fields, dslText, dispatch]);
-
-  /** 按错误行列把光标定位到源码对应位置 */
-  const locateError = useCallback(() => {
-    const el = textareaRef.current;
-    if (!el || !dslError || dslError.line === undefined) return;
+  const handleLocateSource = useCallback(() => {
+    const textarea = textareaRef.current;
+    if (!textarea || dslError?.line === undefined) return;
     const lines = localText.split('\n');
-    const lineIndex = Math.min(Math.max(dslError.line - 1, 0), lines.length - 1);
-    const offset =
-      lines.slice(0, lineIndex).reduce((sum, line) => sum + line.length + 1, 0) +
-      Math.max((dslError.column ?? 1) - 1, 0);
-    el.focus();
-    el.setSelectionRange(offset, Math.min(offset + 1, localText.length));
-    el.scrollTop = Math.max(0, lineIndex * 18 - 60);
+    const line = Math.max(1, Math.min(dslError.line, lines.length));
+    const before = lines.slice(0, line - 1).reduce((sum, item) => sum + item.length + 1, 0);
+    const column = Math.max(1, dslError.column ?? 1);
+    const offset = Math.min(localText.length, before + column - 1);
+    textarea.focus();
+    textarea.setSelectionRange(offset, offset);
+    // 让 textarea 滚到光标所在行
+    const lineHeight = 18;
+    textarea.scrollTop = Math.max(0, (line - 1) * lineHeight - textarea.clientHeight / 2);
   }, [dslError, localText]);
+
+  const handleLocateField = useCallback(() => {
+    if (!dslError?.nodeId) return;
+    dispatch(setSelectedId(dslError.nodeId));
+    onClose();
+  }, [dslError, dispatch, onClose]);
+
+  // 打开时同步：有未处理的源码错误则保留原文本并重新校验，否则从当前画布刷新。
+  useEffect(() => {
+    if (!visible) return;
+    const text = dslErrorRef.current
+      ? dslTextRef.current || fieldsToDsl(fieldsRef.current)
+      : fieldsToDsl(fieldsRef.current);
+    setLocalText(text);
+    dispatch(setDslText(text));
+    const result = validateDsl(text);
+    dispatch(setDslError('error' in result ? result.error : null));
+  }, [visible, dispatch]);
 
   const handleTextChange = useCallback(
     (e: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -122,37 +141,41 @@ export const DslEditorPanel: React.FC<{ visible: boolean; onClose: () => void }>
       ]}
     >
       {dslError && (
-        <div
-          onClick={dslError.line !== undefined ? locateError : undefined}
-          style={{ cursor: dslError.line !== undefined ? 'pointer' : 'default', marginBottom: 12 }}
-          title={dslError.line !== undefined ? '点击定位到出错位置' : undefined}
-        >
-          <Alert
-            type="error"
-            showIcon
-            message={
-              <Space direction="vertical" size={0}>
-                <span>
-                  {dslError.path && <code>{dslError.path}</code>}
-                  {dslError.line !== undefined && (
-                    <span>
-                      {' '}
-                      (行 {dslError.line}
-                      {dslError.column !== undefined ? `, 列 ${dslError.column}` : ''})
-                    </span>
-                  )}
-                </span>
-                <span>{dslError.reason}</span>
-                {dslError.suggestion && (
-                  <span style={{ color: '#666' }}>建议: {dslError.suggestion}</span>
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={
+            <Space direction="vertical" size={0}>
+              <span>
+                {dslError.path && <code>{dslError.path}</code>}
+                {dslError.line !== undefined && (
+                  <span>
+                    {' '}
+                    (行 {dslError.line}
+                    {dslError.column !== undefined ? `, 列 ${dslError.column}` : ''})
+                  </span>
+                )}
+              </span>
+              <span>{dslError.reason}</span>
+              {dslError.suggestion && (
+                <span style={{ color: '#666' }}>建议: {dslError.suggestion}</span>
+              )}
+              <Space size={4} wrap>
+                {dslError.nodeId && (
+                  <Button type="link" size="small" onClick={handleLocateField}>
+                    定位到字段 {dslError.path}
+                  </Button>
                 )}
                 {dslError.line !== undefined && (
-                  <span style={{ color: '#1677ff' }}>点击此处定位到第 {dslError.line} 行</span>
+                  <Button type="link" size="small" onClick={handleLocateSource}>
+                    定位到源码 {dslError.line}:{dslError.column ?? 1}
+                  </Button>
                 )}
               </Space>
-            }
-          />
-        </div>
+            </Space>
+          }
+        />
       )}
 
       <textarea
