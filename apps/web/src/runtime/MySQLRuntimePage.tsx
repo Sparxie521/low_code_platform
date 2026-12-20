@@ -20,6 +20,7 @@ import {
 import type { FormSchema } from '@lowcode/dsl-schema';
 
 import { ApiClientError } from '../api/errors';
+import { useSessionUsername } from '../auth/PasswordSession';
 import {
   acceptPlatformTransfer,
   actPlatformTask,
@@ -147,7 +148,9 @@ async function loadFlowForm(flow: PlatformFlow): Promise<PlatformForm> {
  */
 export function MySQLRuntimePage() {
   const [users, setUsers] = useState<PlatformUser[]>([]);
+  const sessionUsername = useSessionUsername();
   const [currentUser, setCurrentUser] = useState<string>(() => {
+    if (sessionUsername) return sessionUsername;
     try {
       return localStorage.getItem('workspace_current_user') || 'u-1001';
     } catch {
@@ -338,6 +341,7 @@ export function MySQLRuntimePage() {
       setFormValues(nextDetail.instance.formSnapshot ?? {});
     } catch (error) {
       message.error(errorText(error));
+      if (sessionUsername && error instanceof ApiClientError && error.status === 401) return;
       await refresh(currentUser);
       try {
         setDetail(await getPlatformDetail(detail.instance.id));
@@ -615,24 +619,28 @@ export function MySQLRuntimePage() {
         title={
           <Space>
             <Text strong>当前身份</Text>
-            <Select
-              size="small"
-              style={{ width: 220 }}
-              value={currentUser}
-              options={users.map((user) => ({
-                value: user.username,
-                label: user.realName ? `${user.realName}（${user.username}）` : user.username,
-              }))}
-              onChange={(value) => {
-                try {
-                  localStorage.setItem('workspace_current_user', value);
-                } catch {
-                  // 忽略本地存储失败
-                }
-                setCurrentUser(value);
-                setDetail(null);
-              }}
-            />
+            {sessionUsername ? (
+              <Text>{userLabel(currentUser)}</Text>
+            ) : (
+              <Select
+                size="small"
+                style={{ width: 220 }}
+                value={currentUser}
+                options={users.map((user) => ({
+                  value: user.username,
+                  label: user.realName ? `${user.realName}（${user.username}）` : user.username,
+                }))}
+                onChange={(value) => {
+                  try {
+                    localStorage.setItem('workspace_current_user', value);
+                  } catch {
+                    // 忽略本地存储失败
+                  }
+                  setCurrentUser(value);
+                  setDetail(null);
+                }}
+              />
+            )}
           </Space>
         }
         extra={

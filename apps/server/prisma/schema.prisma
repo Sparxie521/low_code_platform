@@ -24,10 +24,28 @@ model User {
   department   Department? @relation(fields: [departmentId], references: [id])
   roleRecord   Role        @relation(fields: [role], references: [code], onDelete: Restrict)
   assigneeSources AssigneeSource[]
+  credential   AccountCredential?
+  sessions     AccountSession[]
   createdAt    DateTime    @default(now())
 
   @@index([departmentId])
   @@index([role])
+}
+
+model AccountCredential {
+  userId       Int    @id
+  passwordHash String @db.VarChar(128)
+  user         User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model AccountSession {
+  tokenHash String   @id @db.Char(64)
+  userId    Int
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
 }
 
 model Role {

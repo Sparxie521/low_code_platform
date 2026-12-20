@@ -10,6 +10,7 @@ import type { MaterialNode } from '@lowcode/form-designer/types/designer';
 import { getFormActor } from '@lowcode/form-designer/utils/collab';
 
 import { AdminPage } from './admin/AdminPage';
+import { PasswordSession } from './auth/PasswordSession';
 import {
   HelpGuideModal,
   TemplatesHelpTab,
@@ -123,7 +124,9 @@ export function App() {
   return (
     <ConfigProvider theme={theme}>
       <AntApp className="app-shell">
-        <Workspace />
+        <PasswordSession>
+          <Workspace />
+        </PasswordSession>
       </AntApp>
     </ConfigProvider>
   );

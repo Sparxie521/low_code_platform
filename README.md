@@ -200,7 +200,16 @@ pnpm --filter @lowcode/form-designer dev
 
 - 两套后端并存且数据独立：数据库版 `apps/server:3001`（MySQL/Prisma）与演示版 `apps/api:3000`（JSON 文件）；运行页默认 MySQL，可切换演示数据源
 - 运行页（MySQL）已接入字段权限、审批意见、审计日志/抄送、代理待办与撤销申请（4f5fa68）；仍待补：代理授权的页面入口（目前用接口创建）、真实限流与离线补传（本轮暂缓，见 [docs/mysql-runtime-acceptance.md](docs/mysql-runtime-acceptance.md) 第六节）
-- 身份选择仍为演示方式（`x-user-id`），没有正式登录鉴权 / 密码
+- 本地开发默认保留演示身份选择。正式登录使用现有账号与数据库会话，生产环境默认启用。
+
+### 为现有账号开通密码登录
+
+1. 配置服务端的 `DATABASE_URL`，运行 `pnpm --filter @lowcode/server db:migrate` 和 `pnpm --filter @lowcode/server build`。
+2. 运行 `pnpm --filter @lowcode/server db:set-password admin`，把 `admin` 换成数据库中已有的账号名。命令会生成新密码，写入密码哈希，并注销该账号此前的会话。将新密码通过安全渠道交给账号本人。
+3. 设置 `AUTH_MODE=password`，重启服务端后从主工作台登录。使用同源 `/platform-api` 代理，生产部署通过 HTTPS 提供页面和 API。会话默认有效 8 小时，可通过 `AUTH_SESSION_TTL_SECONDS` 调整。
+
+本地开发和原有验收脚本需要演示身份时可显式设置 `AUTH_MODE=demo`。在密码模式下，业务接口以会话中的账号为准。
+
 - 旧演示后端 `apps/api` 不含编辑锁 / 代理 / 归档 / 代码生成（这些能力在数据库版 `apps/server`）
 - 完整性能压测（NFT-04 50 用户 5 分钟、NFT-05 200 组件 / 30 节点 3 轮）与 3 名真人 ≤30 分钟易用性实测未完成
 - 模板库仅含表单（字段 + 规则），不含流程 DSL；流程设计器从零拖节点的 E2E 未补

@@ -68,15 +68,25 @@ export class EngineController {
     required: false,
     description: '用户ID，不传查全量',
   })
-  getTodo(@Query('assignee') assignee?: string, @Query('user') user?: string) {
+  getTodo(
+    @Headers('x-session-user') sessionUser: string | undefined,
+    @Query('assignee') assignee?: string,
+    @Query('user') user?: string,
+  ) {
     return this.engineService.getMyTodo(
-      assignee?.trim() || user?.trim() || 'all',
+      sessionUser || assignee?.trim() || user?.trim() || 'all',
     );
   }
 
   @Get('my-done')
-  getDone(@Query('assignee') assignee?: string, @Query('user') user?: string) {
-    return this.engineService.getMyDone(assignee?.trim() || user?.trim());
+  getDone(
+    @Headers('x-session-user') sessionUser: string | undefined,
+    @Query('assignee') assignee?: string,
+    @Query('user') user?: string,
+  ) {
+    return this.engineService.getMyDone(
+      sessionUser || assignee?.trim() || user?.trim(),
+    );
   }
 
   @Post(['task/:id/act', 'tasks/:id/act'])

@@ -172,6 +172,13 @@ export async function requestJSON<T>(url: string, init?: JsonRequestInit): Promi
   }
 
   if (!response.ok) {
+    if (
+      response.status === 401 &&
+      url.startsWith('/platform-api/') &&
+      !url.startsWith('/platform-api/api/auth/')
+    ) {
+      window.dispatchEvent(new Event('platform-session-expired'));
+    }
     throw toApiClientError(
       response.status,
       payload,

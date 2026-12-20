@@ -6,6 +6,7 @@ import { SwaggerModule, DocumentBuilder } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 
 import { AppModule } from './app.module';
+import { AuthService } from './auth/auth.service';
 import { ApiExceptionFilter } from './common/api-error.filter';
 import { MutationIdInterceptor } from './common/mutation-id.interceptor';
 
@@ -21,18 +22,55 @@ function lanAddresses(): string[] {
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  const auth = app.get(AuthService);
 
-  // R01：会话优先校验——演示身份只认 x-user-id；带 Authorization: Bearer 的一律按会话失效拒绝
-  app.use((req: Request, res: Response, next: NextFunction) => {
-    const authorization = req.headers.authorization;
+  app.use(async (req: Request, res: Response, next: NextFunction) => {
+    delete req.headers['x-session-user'];
+    const path = req.path.toLowerCase().replace(/\/+$/, '');
     if (
-      typeof authorization === 'string' &&
-      /^Bearer\s+/i.test(authorization)
+      req.method === 'OPTIONS' ||
+      !path.startsWith('/api/') ||
+      path === '/api/health'
+    ) {
+      next();
+      return;
+    }
+    if (auth.passwordMode) {
+      delete req.headers['x-user-id'];
+      const fetchSite = req.headers['sec-fetch-site'];
+      if (
+        !['GET', 'HEAD'].includes(req.method) &&
+        fetchSite &&
+        !['same-origin', 'none'].includes(String(fetchSite))
+      ) {
+        res.sendStatus(403);
+        return;
+      }
+      if (
+        (req.method === 'GET' && path === '/api/auth/session') ||
+        (req.method === 'POST' &&
+          ['/api/auth/login', '/api/auth/logout'].includes(path))
+      ) {
+        next();
+        return;
+      }
+      const user = await auth.authenticate(req);
+      if (user) {
+        req.headers['x-user-id'] = user;
+        req.headers['x-session-user'] = user;
+        next();
+        return;
+      }
+    }
+    if (
+      auth.passwordMode ||
+      /^Bearer\s+/i.test(String(req.headers.authorization ?? ''))
     ) {
       const requestId =
         (req.headers['x-request-id'] as string | undefined)?.trim() ||
         `req-${randomUUID().slice(0, 8)}`;
       res.setHeader('x-request-id', requestId);
+      res.setHeader('Cache-Control', 'no-store');
       res.status(401).json({
         error: {
           code: 'UNAUTHENTICATED',
@@ -76,12 +114,16 @@ async function bootstrap() {
       return;
     }
     const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
-    const rateLimit = isWrite ? writeLimit : readLimit;
+    const isLogin =
+      auth.passwordMode &&
+      req.method === 'POST' &&
+      /^\/api\/auth\/login\/?$/i.test(req.path);
+    const rateLimit = isLogin ? 10 : isWrite ? writeLimit : readLimit;
     const actor =
       (req.headers['x-user-id'] as string | undefined)?.trim() ||
       req.ip ||
       'anonymous';
-    const bucketKey = `${actor}:${isWrite ? 'w' : 'r'}`;
+    const bucketKey = `${actor}:${isLogin ? 'login' : isWrite ? 'w' : 'r'}`;
     const now = Date.now();
     let bucket = rateBuckets.get(bucketKey);
     if (!bucket || bucket.resetAt <= now) {

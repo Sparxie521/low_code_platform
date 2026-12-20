@@ -20,6 +20,7 @@ import {
 import type { FormSchema } from '@lowcode/dsl-schema';
 
 import { ApiClientError } from '../api/errors';
+import { useSessionUsername } from '../auth/PasswordSession';
 import {
   actPlatformTask,
   getPlatformDetail,
@@ -102,7 +103,9 @@ function toFormSchema(form: PlatformForm): FormSchema {
  */
 export function TodoPage() {
   const [users, setUsers] = useState<PlatformUser[]>([]);
+  const sessionUsername = useSessionUsername();
   const [currentUser, setCurrentUser] = useState<string>(() => {
+    if (sessionUsername) return sessionUsername;
     try {
       return localStorage.getItem(STORAGE_USER_KEY) || DEFAULT_USER;
     } catch {
@@ -296,7 +299,9 @@ export function TodoPage() {
     } catch (error) {
       message.error(errorText(error));
       // 冲突/越权等错误后以服务端为准重新拉取
-      await refresh(currentUser);
+      if (!(sessionUsername && error instanceof ApiClientError && error.status === 401)) {
+        await refresh(currentUser);
+      }
     } finally {
       setBusy(false);
     }
@@ -321,17 +326,19 @@ export function TodoPage() {
             title="我的待办"
             extra={
               <Space size={8} wrap>
-                <Select
-                  size="small"
-                  style={{ width: 190 }}
-                  value={currentUser}
-                  options={users.map((user) => ({
-                    value: user.username,
-                    label: user.realName ? `${user.realName}（${user.username}）` : user.username,
-                  }))}
-                  onChange={handleUserChange}
-                  aria-label="当前身份"
-                />
+                {!sessionUsername && (
+                  <Select
+                    size="small"
+                    style={{ width: 190 }}
+                    value={currentUser}
+                    options={users.map((user) => ({
+                      value: user.username,
+                      label: user.realName ? `${user.realName}（${user.username}）` : user.username,
+                    }))}
+                    onChange={handleUserChange}
+                    aria-label="当前身份"
+                  />
+                )}
                 <Button
                   size="small"
                   onClick={() => void refresh(currentUser)}
