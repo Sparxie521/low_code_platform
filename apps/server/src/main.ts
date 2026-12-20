@@ -47,6 +47,78 @@ async function bootstrap() {
     next();
   });
 
+  // R20：H13 限流真实触发入口——按身份（x-user-id）或 IP，60 秒窗口
+  // 写请求（POST/PUT/PATCH/DELETE）默认 120 次/分，读请求默认 600 次/分；超限返回 429 RATE_LIMITED（A02）+ Retry-After
+  // 可用 RATE_LIMIT_WRITE / RATE_LIMIT_READ（或 RATE_LIMIT_PER_MINUTE 同时覆盖两者）调整
+  const rateWindowMs = 60_000;
+  const writeLimit = Math.max(
+    1,
+    Number(
+      process.env.RATE_LIMIT_WRITE || process.env.RATE_LIMIT_PER_MINUTE || 120,
+    ),
+  );
+  const readLimit = Math.max(
+    1,
+    Number(
+      process.env.RATE_LIMIT_READ || process.env.RATE_LIMIT_PER_MINUTE || 600,
+    ),
+  );
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    if (
+      !req.path.startsWith('/api') ||
+      req.path === '/api/health' ||
+      req.path.startsWith('/api-docs')
+    ) {
+      next();
+      return;
+    }
+    const isWrite = !['GET', 'HEAD', 'OPTIONS'].includes(req.method);
+    const rateLimit = isWrite ? writeLimit : readLimit;
+    const actor =
+      (req.headers['x-user-id'] as string | undefined)?.trim() ||
+      req.ip ||
+      'anonymous';
+    const bucketKey = `${actor}:${isWrite ? 'w' : 'r'}`;
+    const now = Date.now();
+    let bucket = rateBuckets.get(bucketKey);
+    if (!bucket || bucket.resetAt <= now) {
+      // 桶过多时顺手清理过期项，避免内存无限增长
+      if (rateBuckets.size > 5000) {
+        for (const [key, value] of rateBuckets)
+          if (value.resetAt <= now) rateBuckets.delete(key);
+      }
+      bucket = { count: 0, resetAt: now + rateWindowMs };
+      rateBuckets.set(bucketKey, bucket);
+    }
+    bucket.count += 1;
+    res.setHeader('x-ratelimit-limit', String(rateLimit));
+    res.setHeader(
+      'x-ratelimit-remaining',
+      String(Math.max(0, rateLimit - bucket.count)),
+    );
+    if (bucket.count > rateLimit) {
+      const retryAfter = Math.max(1, Math.ceil((bucket.resetAt - now) / 1000));
+      res.setHeader('Retry-After', String(retryAfter));
+      const requestId =
+        (req.headers['x-request-id'] as string | undefined)?.trim() ||
+        `req-${randomUUID().slice(0, 8)}`;
+      res.setHeader('x-request-id', requestId);
+      res.status(429).json({
+        error: {
+          code: 'RATE_LIMITED',
+          message: '请求过于频繁，请稍后再试',
+          requestId,
+          timestamp: new Date().toISOString(),
+          path: req.originalUrl ?? req.url,
+          retryAfter,
+        },
+      });
+      return;
+    }
+    next();
+  });
+
   app.useGlobalFilters(new ApiExceptionFilter());
   app.useGlobalInterceptors(new MutationIdInterceptor());
   app.enableCors();
