@@ -1,5 +1,14 @@
 import { Alert, Button, ConfigProvider, Space, Tabs, App as AntApp } from 'antd';
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  Component,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import { TodoPage } from './runtime/TodoPage';
 import { RuntimePage } from './runtime/RuntimePage';
@@ -40,6 +49,27 @@ export function toFlowFields(nodes: MaterialNode[]) {
 }
 
 const TEMPLATE_APPLICATION_KEY = 'lowcode_active_template_application';
+
+class TabErrorBoundary extends Component<{ label: string; children: ReactNode }> {
+  override state = { failed: false };
+
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+
+  override render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <Alert
+        type="error"
+        showIcon
+        message={`${this.props.label}加载失败`}
+        description="请检查表单内容后重试，其他页签仍可使用。"
+        action={<Button onClick={() => this.setState({ failed: false })}>重新加载</Button>}
+      />
+    );
+  }
+}
 
 function FlowDesignerTab({ application }: { application: TemplateApplication | null }) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -278,7 +308,10 @@ function Workspace() {
               label: '系统管理',
               children: <AdminPage />,
             },
-          ]}
+          ].map((tab) => ({
+            ...tab,
+            children: <TabErrorBoundary label={tab.label}>{tab.children}</TabErrorBoundary>,
+          }))}
         />
       </main>
       <HelpGuideModal open={helpOpen} onClose={() => setHelpOpen(false)} />

@@ -169,21 +169,28 @@ export const Toolbar: React.FC = () => {
    * 无 id 时静默创建表单（创建即完成首次内容提交）；失败返回 null。
    */
   const ensureFormId = useCallback(
-    async (fieldsToCreate: unknown[]): Promise<{ id: number; created: boolean } | null> => {
+    async (
+      record: Parameters<typeof queueOfflineSync>[0],
+    ): Promise<{ id: number; created: boolean } | null> => {
       if (formIdRef.current !== null) return { id: formIdRef.current, created: false };
       try {
         const response = await fetch(`${API_BASE_URL}/api/forms`, {
           method: 'POST',
           headers: formWriteHeaders(),
           body: JSON.stringify({
-            name: formInfoRef.current.name || '未命名表单',
-            dslJson: { fields: fieldsToCreate },
-            clientMutationId: createClientMutationId(),
+            // 创建成功但响应丢失时，重试必须复用同一份请求，避免重复建表。
+            name: record.name || '未命名表单',
+            dslJson: { fields: record.fields },
+            clientMutationId: record.clientMutationId,
           }),
         });
         if (response.ok) {
           const receipt = await response.json();
-          if (typeof receipt?.id === 'number') {
+          if (
+            typeof receipt?.id === 'number' &&
+            formIdRef.current === null &&
+            getFormActor() === record.actor
+          ) {
             formIdRef.current = receipt.id;
             dispatch(setFormId(receipt.id));
             if (typeof receipt?.revision === 'number') {
@@ -429,6 +436,7 @@ export const Toolbar: React.FC = () => {
       const record = retry ?? {
         formId: startId,
         actor,
+        name: formInfoRef.current.name,
         revision: revisionRef.current ?? latest?.revision ?? null,
         fields: snapshot,
         timestamp: latest?.timestamp ?? Date.now(),
@@ -438,7 +446,7 @@ export const Toolbar: React.FC = () => {
       const stillCurrent = (id: number | null) =>
         formIdRef.current === id && getFormActor() === actor;
       if (!stillCurrent(startId)) return;
-      const saved = await ensureFormId(record.fields);
+      const saved = await ensureFormId(record);
       if (!saved) throw new Error('无法取得表单编号');
       activeId = saved.id;
       if (!stillCurrent(saved.id)) return;

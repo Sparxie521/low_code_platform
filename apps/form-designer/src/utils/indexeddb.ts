@@ -50,7 +50,7 @@ export interface DraftRecord extends DraftMeta {
   synced: boolean;
 }
 
-export interface PendingSyncRecord extends Pick<DraftMeta, 'formId' | 'revision'> {
+export interface PendingSyncRecord extends Pick<DraftMeta, 'formId' | 'revision' | 'name'> {
   id?: number;
   fields: unknown[];
   timestamp: number;
