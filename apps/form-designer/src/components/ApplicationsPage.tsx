@@ -12,6 +12,7 @@ import {
   message,
 } from 'antd';
 import { PreviewPanel } from './PreviewPanel';
+import { createClientMutationId } from '../utils/clientMutationId';
 import { fetchUsers, getUsername, setUsername, type UserInfo } from '../utils/collab';
 import type { MaterialNode } from '../types/designer';
 
@@ -103,7 +104,7 @@ export function ApplicationsPage() {
     request<{ id: number }>(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-user-id': user },
-      body: JSON.stringify({ ...body, clientMutationId: crypto.randomUUID() }),
+      body: JSON.stringify({ ...body, clientMutationId: createClientMutationId() }),
     });
 
   const submit = async (values: Record<string, unknown>) => {

@@ -4,6 +4,7 @@ import { saveDraftFull, store as formDesignerStore } from '@lowcode/form-designe
 import { openDraft } from '@lowcode/form-designer/store/designerSlice';
 import type { MaterialNode } from '@lowcode/form-designer/types/designer';
 import { getFormActor } from '@lowcode/form-designer/utils/collab';
+import { createClientMutationId } from '@lowcode/form-designer/utils/clientMutationId';
 
 import { requestJSON } from '../api/errors';
 import type { PlatformFlow, PlatformForm } from '../api/platform';
@@ -76,7 +77,7 @@ export function TemplatesHelpTab({
     const key = JSON.stringify([actor, template]);
     let input = pending.current.get(key);
     if (!input) {
-      const clientMutationId = crypto.randomUUID();
+      const clientMutationId = createClientMutationId();
       input = {
         name: template.name,
         formDsl: {
