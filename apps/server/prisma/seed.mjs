@@ -52,6 +52,12 @@ const users = [
     department: '财务部',
   },
   {
+    username: 'u-2002',
+    realName: '设备负责人',
+    role: 'approver',
+    department: '财务部',
+  },
+  {
     username: 'u-3001',
     realName: '审批员丁',
     role: 'approver',

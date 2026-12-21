@@ -267,6 +267,7 @@ export function TodoPage() {
   const handleUserChange = (value: string) => {
     try {
       localStorage.setItem(STORAGE_USER_KEY, value);
+      window.dispatchEvent(new Event('form-user-changed'));
     } catch {
       // 忽略本地存储失败
     }

@@ -4,7 +4,9 @@ import { Button, Form, Typography } from 'antd';
 import type { FormSchema } from '@lowcode/dsl-schema';
 
 import { materialRegistry } from '@lowcode/form-designer/utils/materialRegistry';
+import { FormRenderer as DesignerControl } from '@lowcode/form-designer/components/FormRenderer';
 import type { MaterialNode } from '@lowcode/form-designer/types/designer';
+import { materialNodesToSchema } from '../templates/templateMapping';
 import { FIELD_MATERIAL_MAP } from '../materials';
 import type { SelectOption } from '../materials/types';
 import { computeValue } from './compute';
@@ -45,7 +47,7 @@ function readNumberProp(
  * - 提交时**过滤掉隐藏字段**，避免隐藏的必填项挡住提交
  */
 export function FormRenderer({
-  schema,
+  schema: source,
   onResult,
   readOnly = false,
   submitText = '提交',
@@ -56,6 +58,17 @@ export function FormRenderer({
 }: FormRendererProps) {
   const [form] = Form.useForm();
   const [values, setValues] = useState<Record<string, unknown>>({});
+  const schema = useMemo(() => {
+    const nodes = source.fields as unknown as MaterialNode[];
+    if (!nodes.some((node) => ['input', 'group', 'grid'].includes(node.type) || node.rules?.length))
+      return source;
+    const mapped = materialNodesToSchema(nodes);
+    return {
+      ...source,
+      fields: mapped.fields.filter((field) => !['group', 'grid'].includes(field.type)),
+      rules: [...(source.rules ?? []), ...(mapped.rules ?? [])],
+    };
+  }, [source]);
 
   const states = useMemo(
     () => resolveFieldStates(schema.fields, schema.rules ?? [], values),
@@ -94,7 +107,8 @@ export function FormRenderer({
   useEffect(() => {
     const patch: Record<string, unknown> = {};
     for (const field of visibleFields) {
-      if (field.type !== 'computed' || !field.computed) continue;
+      // 新设计器用 number + computed 表示自动计算的数值（如设备总价）。
+      if (!field.computed) continue;
       const next = computeValue(field.computed, values);
       if (next !== values[field.name]) patch[field.name] = next;
     }
@@ -143,8 +157,29 @@ export function FormRenderer({
       }}
     >
       {visibleFields.map((field) => {
-        const material = FIELD_MATERIAL_MAP[field.type];
+        const material = FIELD_MATERIAL_MAP[field.computed ? 'computed' : field.type];
         if (!material) {
+          if (['radio', 'checkbox', 'rate', 'slider'].includes(field.type)) {
+            const disabled =
+              readOnly ||
+              states[field.name]?.readonly === true ||
+              (useNodePermissions && permissionMap.get(field.name)?.readonly !== false);
+            return (
+              <Form.Item
+                key={field.name}
+                name={field.name}
+                label={field.label}
+                rules={[
+                  {
+                    required: states[field.name]?.required === true,
+                    message: '请填写' + field.label,
+                  },
+                ]}
+              >
+                <DesignerControl node={field as unknown as MaterialNode} disabled={disabled} />
+              </Form.Item>
+            );
+          }
           // RT-04：动态注册的插件物料（带 Runtime）在运行页/审批详情同样按插件组件渲染
           const plugin = materialRegistry.get(field.type);
           if (plugin?.Runtime) {

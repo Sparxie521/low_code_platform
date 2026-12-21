@@ -36,6 +36,7 @@ import {
   saveDraft,
 } from './config';
 import type { FormField } from './data/orgMock';
+import { equipmentForm, isEquipmentExample, restoreEquipmentTypes } from './data/equipmentForm';
 import { ApiClientError, requestJSON } from './api/errors';
 
 /** 统一错误展示：契约错误带 code / requestId / Retry-After */
@@ -45,6 +46,21 @@ function describeError(error: unknown): string {
 }
 
 type FlowDefResp = { id?: number; revision?: number; version?: number };
+
+type BoundField = FormField & { children?: BoundField[] };
+
+// 绑定的表单保留完整的分组和栅格树，条件表达式引用的是树内的字段名。
+function collectFieldNames(fields: BoundField[]): string[] {
+  const names: string[] = [];
+  const visit = (items: BoundField[]) => {
+    for (const field of items) {
+      if (field?.name) names.push(field.name);
+      if (Array.isArray(field?.children)) visit(field.children);
+    }
+  };
+  visit(fields);
+  return names;
+}
 
 function putFlowDef(apiBase: string, id: number, baseRevision: number, dsl: FlowDSL) {
   return requestJSON<FlowDefResp>(`${apiBase}/api/flow-definitions/${id}`, {
@@ -107,31 +123,47 @@ export default function App() {
    */
   const [server, setServer] = useState(initialDraft?.server);
   const user = getUserId();
-  const activeServer = server?.api === apiBase && server.user === user ? server : undefined;
+  const draftParams = new URLSearchParams(window.location.search);
+  const draftFlowId = Number(draftParams.get('draftFlowId'));
+  const draftFormId = Number(draftParams.get('draftFormId'));
+  // 宿主发送身份前可能已加载指定草稿。保留该草稿的版本，写入权限由服务端校验。
+  const activeServer =
+    server?.api === apiBase &&
+    (server.user === user || (draftFlowId > 0 && server.id === draftFlowId && draftFormId > 0))
+      ? server
+      : undefined;
   const savedFlowDefId = activeServer?.id ?? null;
   const savedRevision = activeServer?.revision ?? 0;
   const formInput = useRef<HTMLInputElement>(null);
   const [boundForm, setBoundForm] = useState(initialDraft?.boundForm);
   useEffect(() => {
+    // 兼容已打开的旧示例和浏览器中恢复的草稿，保留流程节点及服务端修订号。
+    if (meta.id === 'equipment_borrow') {
+      setBoundForm((current) => current && restoreEquipmentTypes(current));
+    }
     const receiveForm = (event: MessageEvent) => {
       if (event.source !== window.parent || event.origin !== window.location.origin) return;
       if (event.data?.type !== 'flow-designer:init') return;
       const form = event.data.payload?.form;
       if (form && typeof form.name === 'string' && Array.isArray(form.fields)) {
-        setBoundForm((current) =>
-          JSON.stringify(current) === JSON.stringify(form) ? current : form,
-        );
+        setBoundForm((current) => {
+          // 主工作台刷新时会自动推送画布，避免覆盖示例自己绑定的字段。
+          if (
+            meta.id === 'equipment_borrow' &&
+            isEquipmentExample(current) &&
+            !new URLSearchParams(window.location.search).has('draftFormId')
+          )
+            return current;
+          return JSON.stringify(current) === JSON.stringify(form) ? current : form;
+        });
       }
     };
     window.addEventListener('message', receiveForm);
     return () => window.removeEventListener('message', receiveForm);
-  }, []);
+  }, [meta.id]);
   const [publishedFormId, setPublishedFormId] = useState<number | undefined>(
     initialDraft?.publishedFormId,
   );
-  const draftParams = new URLSearchParams(window.location.search);
-  const draftFlowId = Number(draftParams.get('draftFlowId'));
-  const draftFormId = Number(draftParams.get('draftFormId'));
   useEffect(() => {
     if (!Number.isSafeInteger(draftFlowId) || draftFlowId <= 0) return;
     if (!Number.isSafeInteger(draftFormId) || draftFormId <= 0) return;
@@ -160,7 +192,7 @@ export default function App() {
   }, [apiBase, draftFlowId, draftFormId, server?.id, user]);
 
   const effectiveFields = boundForm?.fields ?? formFields;
-  const formFieldNames = useMemo(() => effectiveFields.map((f) => f.name), [effectiveFields]);
+  const formFieldNames = useMemo(() => collectFieldNames(effectiveFields), [effectiveFields]);
   const openRemote = async () => {
     const input = window.prompt('输入服务端草稿 ID');
     if (!input?.trim()) return;
@@ -251,13 +283,18 @@ export default function App() {
     }
   };
 
+  const checkPublish = (result: FlowDSL) => {
+    const issues = validateFlowDSL(result, formFieldNames);
+    if (!boundForm) issues.push('请先绑定表单 JSON');
+    return issues;
+  };
+
   /** 发布前检查：汇总全部阻断项，有阻断项不允许发布 */
   const openPublishCheck = () => {
     const result = toFlowDSL(nodes, edges, meta);
-    const errs = validateFlowDSL(result, formFieldNames);
+    const errs = checkPublish(result);
     setDsl(result);
     setErrors(errs);
-    if (!boundForm) errs.push('请先绑定表单 JSON');
     setPublishErrors(errs);
     setPublishOpen(true);
   };
@@ -265,10 +302,9 @@ export default function App() {
   /** 定义保存成功后，使用绑定表单和流程快照发布应用。 */
   const publish = async () => {
     const next = toFlowDSL(nodes, edges, { ...meta, version: meta.version + 1 });
-    const errs = validateFlowDSL(next, formFieldNames);
-    if (!boundForm) errs.push('请先绑定表单 JSON');
+    const errs = checkPublish(next);
+    setPublishErrors(errs);
     if (errs.length > 0) {
-      setPublishErrors(errs);
       return;
     }
     setSaving(true);
@@ -479,14 +515,7 @@ export default function App() {
     setNodes(autoLayout(exampleNodes, exampleEdges));
     setEdges(exampleEdges);
     setMeta({ id: 'equipment_borrow', name: '设备借用审批流程', version: 1 });
-    setBoundForm({
-      name: '设备借用申请',
-      fields: [
-        { name: 'deviceName', label: '设备名称' },
-        { name: 'value', label: '设备价值' },
-        { name: 'days', label: '借用天数' },
-      ],
-    });
+    setBoundForm(equipmentForm);
     setServer(undefined);
     setPublishedFormId(undefined);
     setDsl(null);
@@ -754,7 +783,7 @@ export default function App() {
         )}
         {publishOpen && (
           <PublishModal
-            errors={publishErrors}
+            errors={saving ? publishErrors : checkPublish(toFlowDSL(nodes, edges, meta))}
             meta={meta}
             saving={saving}
             onPublish={publish}

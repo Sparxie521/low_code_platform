@@ -581,6 +581,7 @@ export const Toolbar: React.FC = () => {
         clientMutationId: createClientMutationId(),
       };
       let response: Response;
+      let lockToken: string | undefined;
       if (currentFormId === null) {
         response = await fetch(`${API_BASE_URL}/api/forms`, {
           method: 'POST',
@@ -589,7 +590,27 @@ export const Toolbar: React.FC = () => {
         });
       } else {
         // R02：已有表单走 PUT（带编辑锁 + baseRevision），不再 POST 新建一份
-        const lockToken = await ensureLockToken(currentFormId);
+        // 已有锁须交由服务端校验，不能在保存前重新取锁覆盖管理员的强制解锁。
+        lockToken = getLockToken();
+        if (!lockToken) {
+          const actor = getFormActor();
+          const lock = await acquireLock(currentFormId, actor);
+          if (actor !== getFormActor() || currentFormId !== formIdRef.current) {
+            message.warning('身份或表单已切换，请再次保存');
+            return;
+          }
+          if (!lock.ok || !lock.token) {
+            message.warning(
+              lock.status === 409 || lock.status === 423
+                ? '表单仍被占用，修改保留在本地。请等待原编辑者释放后再保存'
+                : '暂时无法获取编辑锁，请检查后端连接后再保存',
+            );
+            return;
+          }
+          lockToken = lock.token;
+          setCurrentLockToken(lockToken);
+        }
+        message.destroy('draft-sync-conflict');
         response = await fetch(`${API_BASE_URL}/api/forms/${currentFormId}`, {
           method: 'PUT',
           headers: formWriteHeaders(),
@@ -602,8 +623,13 @@ export const Toolbar: React.FC = () => {
         });
       }
 
+      if (response.status === 403) {
+        message.error('当前账号无修改权限，请切换到表单创建者或管理员后再保存');
+        return;
+      }
       if (response.status === 423) {
-        message.error('保存被拒：编辑锁已失效，请重新取锁或刷新后再保存');
+        if (lockToken && getLockToken() === lockToken) setCurrentLockToken(undefined);
+        message.error('保存被拒：编辑锁已失效，请确认修改后再次保存以重新取锁');
         return;
       }
       if (response.status === 409) {
@@ -631,6 +657,7 @@ export const Toolbar: React.FC = () => {
         draftMeta({ formId: nextFormId, revision: nextRevision }),
       );
       dispatch(breakHistoryMerge());
+      message.destroy('draft-sync-conflict');
       message.success('保存成功！数据已存入数据库。');
     } catch (error) {
       console.error('请求失败:', error);

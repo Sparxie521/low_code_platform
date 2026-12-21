@@ -49,6 +49,7 @@ import {
   type PlatformUser,
 } from '../api/platform';
 import { FormRenderer } from '../renderer/FormRenderer';
+import { CanvasApplication } from './CanvasApplication';
 import type { ValidationResult } from '../renderer/validate';
 
 const { Text, Title } = Typography;
@@ -204,27 +205,32 @@ export function MySQLRuntimePage() {
     }
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      try {
-        const [userList, flowList] = await Promise.all([listPlatformUsers(), listPlatformFlows()]);
-        if (cancelled) return;
-        setUsers(userList);
-        setFlows(flowList);
-        if (userList.length > 0 && !userList.some((user) => user.username === currentUser)) {
-          setCurrentUser(userList[0]!.username);
-        }
-        if (flowList.length > 0) setFlowId(flowList[0]!.id);
-      } catch (error) {
-        if (!cancelled) setOffline(errorText(error));
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+  const catalogSeq = useRef(0);
+  const invalidateCatalog = useCallback(() => {
+    catalogSeq.current++;
   }, []);
+  const reloadCatalog = useCallback(async () => {
+    const seq = ++catalogSeq.current;
+    try {
+      const [userList, flowList] = await Promise.all([listPlatformUsers(), listPlatformFlows()]);
+      if (seq !== catalogSeq.current) return;
+      setUsers(userList);
+      setFlows(flowList);
+      setCurrentUser((user) =>
+        userList.length && !userList.some((u) => u.username === user)
+          ? userList[0]!.username
+          : user,
+      );
+      setFlowId((id) => (flowList.some((flow) => flow.id === id) ? id : flowList[0]?.id));
+    } catch (error) {
+      if (seq === catalogSeq.current) setOffline(errorText(error));
+    }
+  }, []);
+
+  useEffect(() => {
+    void reloadCatalog();
+    return invalidateCatalog;
+  }, [reloadCatalog, invalidateCatalog]);
 
   useEffect(() => {
     void refresh(currentUser);
@@ -293,14 +299,19 @@ export function MySQLRuntimePage() {
   }, [detailFlow]);
 
   useEffect(() => {
-    setApplyForm(undefined);
     if (tab !== 'apply' || !selectedFlow) return;
+    setApplyForm((old) => (old?.flowId === selectedFlow.id ? old : undefined));
     let cancelled = false;
     void loadFlowForm(selectedFlow).then(
       (form) => {
         if (!cancelled) setApplyForm({ flowId: selectedFlow.id, form });
       },
-      () => {},
+      () => {
+        if (!cancelled) {
+          setApplyForm(undefined);
+          message.warning('此流程没有可用的表单。请绑定表单后发布，或点击「用当前表单」。');
+        }
+      },
     );
     return () => {
       cancelled = true;
@@ -569,7 +580,16 @@ export function MySQLRuntimePage() {
       size="small"
       title="填表发起"
       extra={
-        <Space size={6}>
+        <Space size={6} wrap>
+          <CanvasApplication
+            actor={currentUser}
+            users={users}
+            onPublished={(flow) => {
+                invalidateCatalog();
+              setFlows((old) => [flow, ...old.filter((item) => item.id !== flow.id)]);
+              setFlowId(flow.id);
+            }}
+          />
           <Text type="secondary">应用</Text>
           <Select
             size="small"
@@ -633,6 +653,7 @@ export function MySQLRuntimePage() {
                 onChange={(value) => {
                   try {
                     localStorage.setItem('workspace_current_user', value);
+                    window.dispatchEvent(new Event('form-user-changed'));
                   } catch {
                     // 忽略本地存储失败
                   }
@@ -644,14 +665,24 @@ export function MySQLRuntimePage() {
           </Space>
         }
         extra={
-          <Button size="small" loading={busy} onClick={() => void refresh(currentUser)}>
+          <Button
+            size="small"
+            loading={busy}
+            onClick={() => {
+              void reloadCatalog();
+              void refresh(currentUser);
+            }}
+          >
             刷新
           </Button>
         }
       >
         <Tabs
           activeKey={tab}
-          onChange={setTab}
+          onChange={(key) => {
+            if (key === 'apply') void reloadCatalog();
+            setTab(key);
+          }}
           items={[
             { key: 'todo', label: `待办（${todos.length}）`, children: todoList },
             { key: 'done', label: `已办（${done.length}）`, children: doneList },

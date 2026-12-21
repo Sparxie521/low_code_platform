@@ -34,78 +34,68 @@ export function FormDesignerWidget() {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    if (ready) return;
     void loadDraftFull().then((draft: { fields: unknown[] } | null) => {
       if (draft && draft.fields.length > 0) {
         store.dispatch(loadFields(draft.fields as never));
       }
       setReady(true);
     });
-  }, []);
+  }, [ready]);
 
   /**
    * R02：统一工作台（widget）里也要持有编辑锁。
    * 跟随 store 的 formId：首次保存创建表单后加锁 + 10 秒心跳；换表单/卸载释放旧锁。
    */
   useEffect(() => {
-    let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
-    let currentLockId: number | null = null;
+    let current: { id: number; user: string } | undefined;
     let disposed = false;
+    let pending = Promise.resolve();
 
-    const stopHeartbeat = () => {
-      if (heartbeatTimer) {
-        clearInterval(heartbeatTimer);
-        heartbeatTimer = null;
-      }
-    };
-    const releaseCurrent = () => {
-      stopHeartbeat();
-      if (currentLockId !== null) {
-        void releaseLock(currentLockId, getFormActor(), getLockToken());
-        currentLockId = null;
-        setCurrentLockToken(undefined);
-      }
-    };
-    const startHeartbeat = (formId: number, user: string, token?: string) => {
-      stopHeartbeat();
-      heartbeatTimer = setInterval(() => {
-        void heartbeatLock(formId, user, token).then((hb) => {
-          if (!hb.ok && hb.status !== 0) {
-            // 失锁自愈：重新获取并更新 token（租约被回收/服务重启等）
-            void acquireLock(formId, user).then((re) => {
-              if (re.ok && !disposed && currentLockId === formId) {
-                token = re.token;
-                setCurrentLockToken(re.token);
-              }
-            });
-          }
-        });
-      }, 10000);
-    };
-    const syncLock = (formId: number | null) => {
-      if (disposed) return;
-      if (formId === null) {
-        releaseCurrent();
-        return;
-      }
-      if (formId === currentLockId) return;
-      releaseCurrent();
-      currentLockId = formId;
+    // 切换身份时必须用原持有者和原 token 解锁，释放完成后再申请新锁。
+    const syncLock = (heartbeat = false) => {
+      const id = disposed ? null : store.getState().designer.formId;
       const user = getFormActor();
-      void acquireLock(formId, user).then((result) => {
-        if (disposed || currentLockId !== formId) return;
-        if (result.ok && result.token) {
-          setCurrentLockToken(result.token);
-          startHeartbeat(formId, user, result.token);
+      const previous = current;
+      const changed = (previous?.id ?? null) !== id || (!!previous && previous.user !== user);
+      if (!changed && (!heartbeat || !previous)) return;
+      const oldToken = getLockToken();
+      if (changed) {
+        setCurrentLockToken(undefined);
+        current = id === null ? undefined : { id, user };
+      }
+      const next = current;
+      pending = pending.then(async () => {
+        if (changed && previous && oldToken) {
+          await releaseLock(previous.id, previous.user, oldToken);
         }
+        if (disposed || !next || current !== next) return;
+        const token = getLockToken();
+        if (token) {
+          const hb = await heartbeatLock(next.id, next.user, token);
+          if (hb.ok || hb.status === 0 || current !== next || getLockToken() !== token) return;
+          setCurrentLockToken(undefined);
+        }
+        const result = await acquireLock(next.id, next.user);
+        if (!result.ok || !result.token) return;
+        if (current === next && !disposed) setCurrentLockToken(result.token);
+        else if (!disposed) await releaseLock(next.id, next.user, result.token);
       });
     };
 
-    syncLock(store.getState().designer.formId);
-    const unsubscribe = store.subscribe(() => syncLock(store.getState().designer.formId));
+    const sync = () => syncLock();
+    sync();
+    const unsubscribe = store.subscribe(sync);
+    const timer = setInterval(() => syncLock(true), 10000);
+    window.addEventListener('form-user-changed', sync);
+    window.addEventListener('storage', sync);
     return () => {
       disposed = true;
       unsubscribe();
-      releaseCurrent();
+      clearInterval(timer);
+      window.removeEventListener('form-user-changed', sync);
+      window.removeEventListener('storage', sync);
+      sync();
     };
   }, []);
 
