@@ -3,6 +3,9 @@ import { fileURLToPath, URL } from 'node:url';
 import { defineConfig } from 'vite';
 
 export default defineConfig({
+  // 独立构建产物由 nginx 挂在 /form-designer/ 下（见 apps/web/nginx.conf）；
+  // 之前缺 base 导致产出的 /assets/* 找不到、/form-designer/ 白屏。
+  base: '/form-designer/',
   plugins: [react()],
   resolve: {
     alias: {
