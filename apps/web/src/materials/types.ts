@@ -16,6 +16,7 @@ export interface DateRangeValue {
 
 /** 预览控件由 Form.Item 注入 value / onChange。 */
 export interface FieldControlProps {
+  id?: string;
   value?: unknown;
   onChange?: (value: unknown) => void;
   placeholder?: string;

@@ -9,8 +9,9 @@ export const textMaterial: FieldMaterial = {
   group: '基础组件',
   propsSchema: { label: 'string', placeholder: 'string', required: 'boolean' },
   defaultProps: { label: '单行文本', placeholder: '请输入' },
-  runtime: ({ value, onChange, placeholder, disabled }) => (
+  runtime: ({ id, value, onChange, placeholder, disabled }) => (
     <Input
+      id={id}
       value={typeof value === 'string' ? value : ''}
       onChange={(event) => {
         onChange?.(event.target.value);
