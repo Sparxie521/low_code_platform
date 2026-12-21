@@ -397,7 +397,7 @@ export function generateSampleDsl(): string {
                   id: 'number_total',
                   type: 'number',
                   name: 'value',
-                  label: '设备总价值(元)',
+                  label: '总价(元)',
                   props: { min: 0, readOnly: true },
                   min: 0,
                   computed: 'unitPrice * quantity',
