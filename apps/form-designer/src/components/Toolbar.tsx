@@ -40,6 +40,7 @@ import {
   breakHistoryMerge,
 } from '../store/designerSlice';
 import { PreviewPanel } from './PreviewPanel';
+import { createClientMutationId } from '../utils/clientMutationId';
 import { DslEditorPanel } from './DslEditorPanel';
 import { ConflictMergeModal, type ConflictServerSnapshot } from './ConflictMergeModal';
 import type { MaterialNode } from '../types/designer';
@@ -559,15 +560,14 @@ export const Toolbar: React.FC = () => {
       return;
     }
 
-    const plainFields = JSON.parse(JSON.stringify(fields));
-    const currentFormId = formIdRef.current;
-    const payload: Record<string, unknown> = {
-      name: formInfo.name,
-      dslJson: { fields: plainFields },
-      clientMutationId: crypto.randomUUID(),
-    };
-
     try {
+      const plainFields = JSON.parse(JSON.stringify(fields));
+      const currentFormId = formIdRef.current;
+      const payload = {
+        name: formInfo.name,
+        dslJson: { fields: plainFields },
+        clientMutationId: createClientMutationId(),
+      };
       let response: Response;
       if (currentFormId === null) {
         response = await fetch(`${API_BASE_URL}/api/forms`, {
