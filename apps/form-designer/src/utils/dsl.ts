@@ -302,7 +302,7 @@ export function generateSampleDsl(): string {
             {
               id: 'number_days',
               type: 'number',
-              name: 'borrowDays',
+              name: 'days',
               label: '借用天数',
               props: { min: 1, max: 90, defaultValue: 1 },
               min: 1,
@@ -316,8 +316,8 @@ export function generateSampleDsl(): string {
               label: '延期理由',
               props: { placeholder: '超过 7 天需要说明原因', rows: 3 },
               rules: [
-                { triggerField: 'borrowDays', operator: '>', value: 7, action: 'show' },
-                { triggerField: 'borrowDays', operator: '>', value: 7, action: 'required' },
+                { triggerField: 'days', operator: '>', value: 7, action: 'show' },
+                { triggerField: 'days', operator: '>', value: 7, action: 'required' },
               ],
               minLength: 0,
             },
@@ -396,8 +396,8 @@ export function generateSampleDsl(): string {
                 {
                   id: 'number_total',
                   type: 'number',
-                  name: 'totalPrice',
-                  label: '总价(元)',
+                  name: 'value',
+                  label: '设备总价值(元)',
                   props: { min: 0, readOnly: true },
                   min: 0,
                   computed: 'unitPrice * quantity',

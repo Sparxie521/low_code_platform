@@ -404,7 +404,7 @@ export default function App() {
           nodeType: 'userTask',
           label: '院系领导审批',
           assignee: { source: 'user', value: 'u-1002' },
-          fieldPermissions: [{ field: 'amount', readonly: true }],
+          fieldPermissions: [{ field: 'value', readonly: true }],
           reject: { enabled: true, target: 'previous' },
         },
       },
@@ -485,7 +485,6 @@ export default function App() {
         { name: 'deviceName', label: '设备名称' },
         { name: 'value', label: '设备价值' },
         { name: 'days', label: '借用天数' },
-        { name: 'amount', label: '设备金额' },
       ],
     });
     setServer(undefined);
