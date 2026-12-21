@@ -17,7 +17,7 @@ import {
   type TemplateApplication,
 } from './templates/TemplatesHelpTab';
 
-function toFlowFields(nodes: MaterialNode[]) {
+export function toFlowFields(nodes: MaterialNode[]) {
   const result: Array<Record<string, unknown>> = [];
   const walk = (items: MaterialNode[]) => {
     for (const node of items) {
