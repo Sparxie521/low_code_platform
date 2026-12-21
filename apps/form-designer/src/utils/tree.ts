@@ -1,5 +1,13 @@
 import type { MaterialNode } from '../types/designer';
 
+export function withDefaultMaterialProps(fields: MaterialNode[]): MaterialNode[] {
+  return fields.map((field) => ({
+    ...field,
+    props: field.props ?? {},
+    ...(field.children ? { children: withDefaultMaterialProps(field.children) } : {}),
+  }));
+}
+
 export const findNode = (nodes: MaterialNode[], id: string): MaterialNode | null => {
   for (const node of nodes) {
     if (node.id === id) return node;

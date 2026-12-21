@@ -1,5 +1,6 @@
 import { configureStore } from '@reduxjs/toolkit';
 import designerReducer from './designerSlice';
+import { withDefaultMaterialProps } from '../utils/tree';
 import {
   saveDraftToIDB,
   loadDraftFromIDB,
@@ -21,14 +22,15 @@ function loadDraft() {
     if (!raw) return undefined;
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed?.fields)) {
+      const fields = withDefaultMaterialProps(parsed.fields);
       return {
         designer: {
-          fields: parsed.fields,
+          fields,
           selectedId: null,
-          history: [parsed.fields],
+          history: [fields],
           historyIndex: 0,
           clipboard: null,
-          lastValidFields: parsed.fields,
+          lastValidFields: fields,
           dslText: '',
           dslError: null,
           isOffline: false,

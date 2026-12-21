@@ -29,8 +29,8 @@ function toFlowFields(nodes: MaterialNode[]) {
         name: node.name,
         label: node.label,
         type: node.type,
-        required: node.required ?? node.props.required === true,
-        ...(node.props.options ? { options: node.props.options } : {}),
+        required: node.required ?? node.props?.required === true,
+        ...(node.props?.options ? { options: node.props.options } : {}),
         ...(node.rules ? { rules: node.rules } : {}),
       });
     }

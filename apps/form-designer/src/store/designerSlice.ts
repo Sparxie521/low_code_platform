@@ -1,7 +1,13 @@
 import { createSlice } from '@reduxjs/toolkit';
 import type { PayloadAction } from '@reduxjs/toolkit';
 import type { DesignerState, FormMaterial, MaterialNode, DslError } from '../types/designer';
-import { findNode, removeNode, updateNode, generateCopyName } from '../utils/tree';
+import {
+  findNode,
+  removeNode,
+  updateNode,
+  generateCopyName,
+  withDefaultMaterialProps,
+} from '../utils/tree';
 import { pushHistory, resetMergeKey } from '../utils/history';
 
 export const DEFAULT_MATERIALS: FormMaterial[] = [
@@ -253,7 +259,7 @@ const designerSlice = createSlice({
       updateLastValid(state);
     },
     loadFields: (state, action: PayloadAction<MaterialNode[]>) => {
-      state.fields = action.payload;
+      state.fields = withDefaultMaterialProps(action.payload);
       state.selectedId = null;
       resetMergeKey();
       pushHistory(state);
@@ -267,7 +273,8 @@ const designerSlice = createSlice({
         revision: number;
       }>,
     ) => {
-      const { fields, formId, revision } = action.payload;
+      const { formId, revision } = action.payload;
+      const fields = withDefaultMaterialProps(action.payload.fields);
       state.fields = fields;
       state.formId = formId;
       state.revision = revision;
@@ -308,7 +315,7 @@ const designerSlice = createSlice({
     },
     /** 从 DSL 恢复字段（合法时调用） */
     applyDsl: (state, action: PayloadAction<MaterialNode[]>) => {
-      state.fields = action.payload;
+      state.fields = withDefaultMaterialProps(action.payload);
       state.selectedId = null;
       state.dslError = null;
       resetMergeKey();
