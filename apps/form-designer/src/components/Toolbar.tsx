@@ -581,6 +581,7 @@ export const Toolbar: React.FC = () => {
         clientMutationId: createClientMutationId(),
       };
       let response: Response;
+      let lockToken: string | undefined;
       if (currentFormId === null) {
         response = await fetch(`${API_BASE_URL}/api/forms`, {
           method: 'POST',
@@ -589,23 +590,26 @@ export const Toolbar: React.FC = () => {
         });
       } else {
         // R02：已有表单走 PUT（带编辑锁 + baseRevision），不再 POST 新建一份
-        // 手动保存前续取当前账号的锁，避免复用休眠前或切换身份前的 token。
-        const actor = getFormActor();
-        const lock = await acquireLock(currentFormId, actor);
-        if (actor !== getFormActor() || currentFormId !== formIdRef.current) {
-          message.warning('身份或表单已切换，请再次保存');
-          return;
+        // 已有锁须交由服务端校验，不能在保存前重新取锁覆盖管理员的强制解锁。
+        lockToken = getLockToken();
+        if (!lockToken) {
+          const actor = getFormActor();
+          const lock = await acquireLock(currentFormId, actor);
+          if (actor !== getFormActor() || currentFormId !== formIdRef.current) {
+            message.warning('身份或表单已切换，请再次保存');
+            return;
+          }
+          if (!lock.ok || !lock.token) {
+            message.warning(
+              lock.status === 409 || lock.status === 423
+                ? '表单仍被占用，修改保留在本地。请等待原编辑者释放后再保存'
+                : '暂时无法获取编辑锁，请检查后端连接后再保存',
+            );
+            return;
+          }
+          lockToken = lock.token;
+          setCurrentLockToken(lockToken);
         }
-        if (!lock.ok || !lock.token) {
-          message.warning(
-            lock.status === 409 || lock.status === 423
-              ? '表单仍被占用，修改保留在本地。请等待原编辑者释放后再保存'
-              : '暂时无法获取编辑锁，请检查后端连接后再保存',
-          );
-          return;
-        }
-        const lockToken = lock.token;
-        setCurrentLockToken(lockToken);
         message.destroy('draft-sync-conflict');
         response = await fetch(`${API_BASE_URL}/api/forms/${currentFormId}`, {
           method: 'PUT',
@@ -624,7 +628,8 @@ export const Toolbar: React.FC = () => {
         return;
       }
       if (response.status === 423) {
-        message.error('保存被拒：编辑锁已失效，请重新取锁或刷新后再保存');
+        if (lockToken && getLockToken() === lockToken) setCurrentLockToken(undefined);
+        message.error('保存被拒：编辑锁已失效，请确认修改后再次保存以重新取锁');
         return;
       }
       if (response.status === 409) {

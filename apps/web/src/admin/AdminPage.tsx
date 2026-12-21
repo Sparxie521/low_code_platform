@@ -93,6 +93,7 @@ export function AdminPage() {
     }
   });
   const [users, setUsers] = useState<PlatformUser[]>([]);
+  const [userPage, setUserPage] = useState(1);
   const [departments, setDepartments] = useState<PlatformDepartment[]>([]);
   const [roles, setRoles] = useState<PlatformRoleOption[]>([]);
   const [delegations, setDelegations] = useState<PlatformDelegation[]>([]);
@@ -116,7 +117,7 @@ export function AdminPage() {
     toLocalInput(new Date(Date.now() + 2 * 24 * 60 * 60 * 1000)),
   );
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (createdId?: PlatformUser['id']) => {
     setLoading(true);
     try {
       const [userList, departmentList, roleList, delegationList] = await Promise.all([
@@ -125,7 +126,10 @@ export function AdminPage() {
         listPlatformRoles(),
         listPlatformDelegations(),
       ]);
-      setUsers(userList);
+      // 新账号可能排在后续分页，创建后先在首页展示，方便核对。
+      const created = userList.find((user) => user.id === createdId);
+      if (created) setUserPage(1);
+      setUsers(created ? [created, ...userList.filter((user) => user.id !== createdId)] : userList);
       setDepartments(departmentList);
       setRoles(roleList);
       setDelegations(delegationList);
@@ -189,15 +193,16 @@ export function AdminPage() {
         realName: values.realName?.trim() ?? '',
         departmentId: values.departmentId ?? null,
       };
+      let createdId: PlatformUser['id'] | undefined;
       if (userModal.editing) {
         await updatePlatformUser(adminUser, userModal.editing.id, payload);
         message.success('用户已更新');
       } else {
-        await createPlatformUser(adminUser, payload);
+        createdId = (await createPlatformUser(adminUser, payload)).id;
         message.success('用户已创建');
       }
       setUserModal({ open: false });
-      await refresh();
+      await refresh(createdId);
     } catch (error) {
       if ((error as { errorFields?: unknown }).errorFields) return; // 表单校验提示由 antd 展示
       message.error(errorText(error));
@@ -520,7 +525,12 @@ export function AdminPage() {
                     loading={loading}
                     dataSource={users}
                     columns={userColumns}
-                    pagination={{ pageSize: 10, hideOnSinglePage: true }}
+                    pagination={{
+                      current: userPage,
+                      onChange: setUserPage,
+                      pageSize: 10,
+                      hideOnSinglePage: true,
+                    }}
                   />
                 </Space>
               ),
