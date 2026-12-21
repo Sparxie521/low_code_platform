@@ -87,7 +87,7 @@ for (const priceField of ['value', 'totalPrice']) {
     }
     await item('单价').getByRole('spinbutton').fill('30000');
     await item('数量').getByRole('spinbutton').fill('2');
-    await expect(item('设备总价值').locator('input')).toHaveValue('60000');
+    await expect(item('总价').locator('input')).toHaveValue('60000');
     const started = page.waitForResponse((r) => r.url().endsWith('/api/instances'));
     await card.getByRole('button', { name: '发起申请' }).click();
     const result = await started;
