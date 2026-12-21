@@ -178,7 +178,7 @@ export const Toolbar: React.FC = () => {
           body: JSON.stringify({
             name: formInfoRef.current.name || '未命名表单',
             dslJson: { fields: fieldsToCreate },
-            clientMutationId: crypto.randomUUID(),
+            clientMutationId: createClientMutationId(),
           }),
         });
         if (response.ok) {
@@ -283,6 +283,7 @@ export const Toolbar: React.FC = () => {
       const id = formIdRef.current;
       if (id === null) return false;
       try {
+        const clientMutationId = createClientMutationId();
         const put = (lockToken?: string) =>
           fetch(`${API_BASE_URL}/api/forms/${id}`, {
             method: 'PUT',
@@ -290,7 +291,7 @@ export const Toolbar: React.FC = () => {
             body: JSON.stringify({
               name: formInfoRef.current.name || '未命名表单',
               dslJson: { fields: merged },
-              clientMutationId: crypto.randomUUID(),
+              clientMutationId,
               lockToken,
               baseRevision,
               revision: baseRevision,
@@ -344,7 +345,7 @@ export const Toolbar: React.FC = () => {
           body: JSON.stringify({
             name: `${formInfoRef.current.name || '未命名表单'}（冲突副本）`,
             dslJson: { fields: local },
-            clientMutationId: crypto.randomUUID(),
+            clientMutationId: createClientMutationId(),
           }),
         });
         if (!res.ok) {
@@ -399,7 +400,7 @@ export const Toolbar: React.FC = () => {
         fields: snapshot,
         actor: getFormActor(),
         timestamp: Date.now(),
-        clientMutationId: crypto.randomUUID(),
+        clientMutationId: createClientMutationId(),
       });
       lastOfflineSnapshot.current = snapshot;
     } catch {
@@ -414,29 +415,32 @@ export const Toolbar: React.FC = () => {
     if (snapshot.length === 0) return;
     syncInProgress.current = true;
     setSyncing(true);
-    const actor = getFormActor();
     const startId = formIdRef.current;
-    const pending = (await getOfflinePending().catch(() => [])).filter(
-      (item) => item.formId === startId && item.actor === actor,
-    );
-    const retry = pending.find((item) => item.attempted);
-    const latest = pending.at(-1);
-    // RT-02：失败重试沿用原 clientMutationId + 原快照（幂等；旧回执只确认到该序号，之后的编辑仍待同步）；
-    // 非重试时用最新快照与已确认的 revision，避免多个待同步批次用旧 revision 再次 409。
-    const record = retry ?? {
-      formId: startId,
-      actor,
-      revision: revisionRef.current ?? latest?.revision ?? null,
-      fields: snapshot,
-      timestamp: latest?.timestamp ?? Date.now(),
-      clientMutationId: latest?.clientMutationId ?? crypto.randomUUID(),
-    };
-    const stillCurrent = (id: number | null) =>
-      formIdRef.current === id && getFormActor() === actor;
+    let failedAttempt: Parameters<typeof queueOfflineSync>[0] | undefined;
+    let activeId = startId;
     try {
+      const actor = getFormActor();
+      const pending = (await getOfflinePending().catch(() => [])).filter(
+        (item) => item.formId === startId && item.actor === actor,
+      );
+      const retry = pending.find((item) => item.attempted);
+      const latest = pending.at(-1);
+      // 重试保留原请求键与快照，新同步使用最新字段及已确认的修订号。
+      const record = retry ?? {
+        formId: startId,
+        actor,
+        revision: revisionRef.current ?? latest?.revision ?? null,
+        fields: snapshot,
+        timestamp: latest?.timestamp ?? Date.now(),
+        clientMutationId: latest?.clientMutationId ?? createClientMutationId(),
+      };
+      if (!retry) failedAttempt = record;
+      const stillCurrent = (id: number | null) =>
+        formIdRef.current === id && getFormActor() === actor;
       if (!stillCurrent(startId)) return;
       const saved = await ensureFormId(record.fields);
       if (!saved) throw new Error('无法取得表单编号');
+      activeId = saved.id;
       if (!stillCurrent(saved.id)) return;
       let confirmedRevision = revisionRef.current;
       if (!saved.created) {
@@ -497,10 +501,10 @@ export const Toolbar: React.FC = () => {
       if (unchanged) await saveDraftFull(snapshot, true, draftMeta());
       else await persistDraft(fieldsRef.current);
     } catch {
-      if (!retry) {
-        await queueOfflineSync({ ...record, attempted: true }).catch(() => undefined);
+      if (failedAttempt) {
+        await queueOfflineSync({ ...failedAttempt, attempted: true }).catch(() => undefined);
       }
-      if (stillCurrent(formIdRef.current)) dispatch(setPendingSync(true));
+      if (formIdRef.current === activeId) dispatch(setPendingSync(true));
     } finally {
       syncInProgress.current = false;
       setSyncing(false);
