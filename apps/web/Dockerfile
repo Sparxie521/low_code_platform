@@ -1,6 +1,7 @@
 FROM node:24-bookworm-slim AS build
 WORKDIR /app
-RUN npm install -g pnpm@11.28.5
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN npm install -g pnpm@11.28.5 --registry=$NPM_REGISTRY
 COPY . .
 RUN pnpm install --frozen-lockfile
 RUN pnpm --filter @lowcode/web --filter @lowcode/form-designer --filter @lowcode/flow-designer build

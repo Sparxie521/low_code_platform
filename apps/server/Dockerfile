@@ -2,7 +2,8 @@ FROM node:24-bookworm-slim
 
 WORKDIR /app
 
-RUN npm install -g pnpm@11.28.5
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+RUN npm install -g pnpm@11.28.5 --registry=$NPM_REGISTRY
 
 # 安装依赖（保留 devDependencies 以便构建与执行 prisma migrate）
 COPY . .
