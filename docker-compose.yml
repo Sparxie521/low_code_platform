@@ -29,6 +29,8 @@ services:
       PORT: '3000'
       TZ: Asia/Shanghai
       TRANSFER_ALLOWED_ROLES: 'approver,admin'
+      # 课堂演示保留身份下拉（x-user-id）；正式部署改 AUTH_MODE=password 并配置 HTTPS/AUTH_COOKIE_SECURE
+      AUTH_MODE: 'demo'
     ports:
       - '3001:3000'
     depends_on:
